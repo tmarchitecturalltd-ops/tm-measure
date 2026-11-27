@@ -58,6 +58,11 @@ import type { RoomDraft } from "@tm-designs/measure-core";
 const ENDPOINT_KEY = "tm.architect.endpoint";
 const SECRET_KEY = "tm.architect.secret";
 
+/* Prefilled for the same reasons as the console -- see app/architect/page.tsx.
+   The secret is not prefilled: this bundle ships inside the customer app. */
+const DEFAULT_ENDPOINT =
+  "https://script.google.com/macros/s/AKfycbxHHqUOQ__4RFdxyWKdN2wYi9FgG0bI6MqPtEO9FaiUst52erlLM-fp4O-stup8moQW/exec";
+
 type Placement = {
   floor?: number;
   rotationDeg?: number;
@@ -217,7 +222,7 @@ export default function ProposalPage() {
   const [zoom, setZoom] = useState(1);
 
   useEffect(() => {
-    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
+    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) || DEFAULT_ENDPOINT);
     setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
   }, []);
 

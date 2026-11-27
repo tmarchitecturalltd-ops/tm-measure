@@ -31,6 +31,22 @@ type SubmissionSummary = {
 const ENDPOINT_KEY = "tm.architect.endpoint";
 const SECRET_KEY = "tm.architect.secret";
 
+/*
+ * The endpoint, prefilled.
+ *
+ * It is the same URL the app already posts every survey to, so it is
+ * not a secret by any reading -- it ships inside the app on every
+ * phone. Having to go and find it in Apps Script before the console
+ * will show anything is friction for no gain.
+ *
+ * The admin secret is deliberately NOT prefilled. This same bundle is
+ * built into the iOS and Android app that customers install, so a
+ * secret written here would be handed to every customer. It stays
+ * typed once per browser and kept in localStorage.
+ */
+const DEFAULT_ENDPOINT =
+  "https://script.google.com/macros/s/AKfycbxHHqUOQ__4RFdxyWKdN2wYi9FgG0bI6MqPtEO9FaiUst52erlLM-fp4O-stup8moQW/exec";
+
 /**
  * Allow only Google Apps Script web-app URLs. Anything else would be
  * either a typo or an attempted phishing redirect (since the Apps
@@ -60,8 +76,9 @@ export default function ArchitectListPage() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
-    setEndpointInput(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
+    const saved = window.localStorage.getItem(ENDPOINT_KEY) || DEFAULT_ENDPOINT;
+    setEndpoint(saved);
+    setEndpointInput(saved);
     setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
     setSecretInput(window.localStorage.getItem(SECRET_KEY) ?? "");
   }, []);
