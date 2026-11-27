@@ -20,6 +20,11 @@
 import Link from "next/link";
 import PhotoAnnotator from "@/components/PhotoAnnotator";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  buildDetailedPlanDxf,
+  dxfToSvg,
+} from "@tm-designs/measure-core";
+import type { RoomDraft } from "@tm-designs/measure-core";
 
 const ENDPOINT_KEY = "tm.architect.endpoint";
 const SECRET_KEY = "tm.architect.secret";
@@ -231,6 +236,69 @@ export default function ArchitectReviewPage() {
     }
   }, [submission, endpoint, secret, downloadJson]);
 
+  /**
+   * The drawing, rebuilt here from the submitted rooms.
+   *
+   * This page listed every wall length and nothing else, which is
+   * the one thing nobody reads: a survey is judged by looking at
+   * the plan. The DXF is generated with exactly the same builder the
+   * app emails out, so what is on screen is the file -- and the
+   * preview is parsed back out of that file rather than drawn
+   * separately, so a wall missing here is missing in CAD.
+   */
+  const dxfText = useMemo(() => {
+    const rooms = submission?.rooms ?? [];
+    const entries = rooms
+      .map((r) => {
+        const p = r.placement;
+        if (!p?.positionM || typeof p.positionM.x !== "number") return null;
+        const hasOutline = false;
+        void hasOutline;
+        return {
+          room: {
+            id: r.id ?? "",
+            name: r.name ?? "Room",
+            walls: (r.walls ?? []).map((w, i) => ({
+              id: `${r.id}-w${i}`,
+              label: w.label ?? `Wall ${i + 1}`,
+              lengthM: String(w.lengthM ?? ""),
+            })),
+            ceilingHeightM: String(r.ceilingHeightM ?? ""),
+            doors: [],
+            windows: [],
+            irregularNotes: "",
+            notes: "",
+            photos: [],
+            shape: "rectangle",
+          } as unknown as RoomDraft,
+          anchor: { x: p.positionM.x, z: p.positionM.z ?? 0 },
+          rotationDeg: (p.rotationDeg ?? 0) as never,
+          floor: p.floor ?? 0,
+        };
+      })
+      .filter((e): e is NonNullable<typeof e> => e !== null);
+    if (!entries.length) return "";
+    return buildDetailedPlanDxf(entries, {
+      projectName: submission?.projectName || "Survey",
+      detailed: true,
+    });
+  }, [submission]);
+
+  const planSvg = useMemo(
+    () => (dxfText ? dxfToSvg(dxfText, { width: 1400, height: 820 }) : ""),
+    [dxfText],
+  );
+
+  const downloadDxf = useCallback(() => {
+    if (!dxfText) return;
+    const blob = new Blob([dxfText], { type: "application/dxf" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `tm-${submission?.submissionId || "survey"}.dxf`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }, [dxfText, submission]);
+
   const totalArea = useMemo(() => {
     if (!submission?.rooms) return 0;
     return submission.rooms.reduce((sum, r) => {
@@ -299,6 +367,14 @@ export default function ArchitectReviewPage() {
                   className="rounded-full border border-primary px-5 py-2 text-xs font-bold uppercase tracking-widest text-primary"
                 >
                   Download JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadDxf}
+                  disabled={!dxfText}
+                  className="rounded-full border border-primary px-5 py-2 text-xs font-bold uppercase tracking-widest text-primary disabled:opacity-40"
+                >
+                  Download DXF
                 </button>
                 <button
                   type="button"
@@ -375,9 +451,36 @@ export default function ArchitectReviewPage() {
               />
             </section>
 
-            {/* Rooms */}
-            <section className="space-y-4">
-              <h2 className="font-headline text-xl text-on-surface">Rooms</h2>
+            {/* ── The drawing ─────────────────────────────────── */}
+            {planSvg && (
+              <section className="mb-6">
+                <h2 className="font-headline mb-2 text-xl text-on-surface">
+                  Floor plan
+                </h2>
+                <div
+                  className="overflow-auto rounded-xl border border-outline-variant/30"
+                  style={{ background: "#13161a" }}
+                  dangerouslySetInnerHTML={{
+                    __html: planSvg.replace(
+                      /^<svg /,
+                      '<svg style="width:100%;height:auto;display:block" ',
+                    ),
+                  }}
+                />
+                <p className="mt-1 text-xs text-on-surface-variant">
+                  Drawn from the DXF itself. Download DXF above opens in
+                  BricsCAD.
+                </p>
+              </section>
+            )}
+
+            {/* Rooms — secondary. The plan above is the thing that
+                gets looked at; the numbers are for checking one
+                wall when something looks wrong. */}
+            <details className="space-y-4 text-sm">
+              <summary className="font-headline cursor-pointer text-base text-on-surface-variant">
+                Measurements ({submission.rooms?.length ?? 0} rooms)
+              </summary>
               {(submission.rooms ?? []).map((r, ri) => (
                 <article
                   key={r.id ?? ri}
@@ -519,7 +622,7 @@ export default function ArchitectReviewPage() {
                   )}
                 </article>
               ))}
-            </section>
+            </details>
 
             {/* Exterior 2×2 grid */}
             {submission.exterior?.bySide && (
