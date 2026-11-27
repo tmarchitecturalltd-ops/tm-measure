@@ -20,7 +20,6 @@
  * opening this page is actually asking.
  */
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 
 const IMAGES = [
@@ -89,7 +88,20 @@ export default function InternalHome() {
 
         <div className="grid gap-3 sm:grid-cols-2">
           {TOOLS.map((t) => (
-            <Link
+            /*
+             * A plain anchor, not next/link.
+             *
+             * The cards did nothing when clicked on the hosted site:
+             * the client router intercepts the click and then has
+             * nothing to navigate with -- the service worker from the
+             * app build is in front of a static export, so the route
+             * payload never arrives and the click is simply eaten.
+             *
+             * A real anchor asks the server for the page, which is
+             * what this host actually serves. There is nothing to
+             * prefetch on a four-link index anyway.
+             */
+            <a
               key={t.href}
               href={t.href}
               className="tm-lift rounded-2xl border border-outline-variant/40 bg-surface-container-low p-5"
@@ -99,7 +111,7 @@ export default function InternalHome() {
                 {t.body}
               </p>
               <p className="mt-3 text-sm font-bold text-primary">Open &rarr;</p>
-            </Link>
+            </a>
           ))}
         </div>
 
