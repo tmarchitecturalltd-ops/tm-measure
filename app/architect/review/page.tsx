@@ -30,7 +30,13 @@ const ENDPOINT_KEY = "tm.architect.endpoint";
 const SECRET_KEY = "tm.architect.secret";
 
 type Wall = { id?: string; label?: string; lengthM?: number | string };
-type Opening = { id?: string; widthM?: number | string; note?: string };
+type Opening = {
+  id?: string;
+  widthM?: number | string;
+  note?: string;
+  wallIndex?: number;
+  positionM?: number | string;
+};
 type Photo = { id?: string; name?: string; uri?: string; driveUrl?: string };
 type VoiceMemo = {
   id?: string;
@@ -122,6 +128,7 @@ export default function ArchitectReviewPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
+  const [zoom, setZoom] = useState(1);
   /** Currently-open annotation target: the Drive URL of the photo
    *  being drawn on plus a friendly name for the saved copy. */
   const [annotating, setAnnotating] = useState<
@@ -264,8 +271,29 @@ export default function ArchitectReviewPage() {
               lengthM: String(w.lengthM ?? ""),
             })),
             ceilingHeightM: String(r.ceilingHeightM ?? ""),
-            doors: [],
-            windows: [],
+            /*
+             * The openings, carried through.
+             *
+             * These were empty arrays, which is why the elevations
+             * came out as four blank boxes: a face with no doors and
+             * no windows on it is a rectangle. The survey has them --
+             * the scan detects them -- they just were not being
+             * passed to the drawing.
+             */
+            doors: (r.doors ?? []).map((o, i) => ({
+              id: o.id ?? `${r.id}-d${i}`,
+              widthM: String(o.widthM ?? ""),
+              note: o.note ?? "",
+              wallIndex: o.wallIndex,
+              positionM: o.positionM == null ? undefined : String(o.positionM),
+            })),
+            windows: (r.windows ?? []).map((o, i) => ({
+              id: o.id ?? `${r.id}-w${i}`,
+              widthM: String(o.widthM ?? ""),
+              note: o.note ?? "",
+              wallIndex: o.wallIndex,
+              positionM: o.positionM == null ? undefined : String(o.positionM),
+            })),
             irregularNotes: "",
             notes: "",
             photos: [],
@@ -285,7 +313,10 @@ export default function ArchitectReviewPage() {
   }, [submission]);
 
   const planSvg = useMemo(
-    () => (dxfText ? dxfToSvg(dxfText, { width: 1400, height: 820 }) : ""),
+    () =>
+      dxfText
+        ? dxfToSvg(dxfText, { width: 1400, height: 820, scaleBar: true })
+        : "",
     [dxfText],
   );
 
@@ -454,19 +485,47 @@ export default function ArchitectReviewPage() {
             {/* ── The drawing ─────────────────────────────────── */}
             {planSvg && (
               <section className="mb-6">
-                <h2 className="font-headline mb-2 text-xl text-on-surface">
-                  Floor plan
-                </h2>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="font-headline text-xl text-on-surface">
+                    Floor plan
+                  </h2>
+                  {/* Zoom scrolls rather than scales the page: the
+                      drawing is vector, so magnifying it stays sharp
+                      and the box is what moves. */}
+                  <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+                    <span>Zoom</span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={8}
+                      step={0.25}
+                      value={zoom}
+                      onChange={(e) => setZoom(Number(e.target.value))}
+                    />
+                    <span className="tabular-nums">{zoom.toFixed(2)}×</span>
+                    <button
+                      type="button"
+                      onClick={() => setZoom(1)}
+                      className="rounded border border-outline-variant/50 px-2 py-0.5 text-xs"
+                    >
+                      Fit
+                    </button>
+                  </div>
+                </div>
                 <div
                   className="overflow-auto rounded-xl border border-outline-variant/30"
-                  style={{ background: "#13161a" }}
-                  dangerouslySetInnerHTML={{
-                    __html: planSvg.replace(
-                      /^<svg /,
-                      '<svg style="width:100%;height:auto;display:block" ',
-                    ),
-                  }}
-                />
+                  style={{ background: "#13161a", maxHeight: 700 }}
+                >
+                  <div
+                    style={{ width: `${zoom * 100}%` }}
+                    dangerouslySetInnerHTML={{
+                      __html: planSvg.replace(
+                        /^<svg /,
+                        '<svg style="width:100%;height:auto;display:block" ',
+                      ),
+                    }}
+                  />
+                </div>
                 <p className="mt-1 text-xs text-on-surface-variant">
                   Drawn from the DXF itself. Download DXF above opens in
                   BricsCAD.

@@ -121,6 +121,15 @@ export type DxfSvgOptions = {
   width?: number;
   height?: number;
   background?: string;
+  /**
+   * Draw a metric scale bar in the bottom-left.
+   *
+   * A CAD drawing with no scale on it is a picture. The bar is drawn
+   * in drawing units (mm), so it rescales with everything else and
+   * stays honest at any zoom -- unlike a printed "1:50", which stops
+   * being true the moment the view is resized.
+   */
+  scaleBar?: boolean;
 };
 
 /**
@@ -167,6 +176,29 @@ export function dxfToSvg(dxf: string, opts: DxfSvgOptions = {}): string {
     if (!t.value) continue;
     body.push(
       `<text x="0" y="0" transform="translate(${t.x.toFixed(1)} ${t.y.toFixed(1)}) scale(1 -1)" font-family="ui-monospace, monospace" font-size="${t.h.toFixed(1)}" fill="${colourFor(t.layer)}">${esc(t.value)}</text>`,
+    );
+  }
+
+  /*
+   * The scale bar.
+   *
+   * Its length is the largest round number of metres that fits in a
+   * sixth of the view, so a single room gets a 1 m bar and a whole
+   * site gets 10 m, without anyone choosing.
+   */
+  if (opts.scaleBar) {
+    const target = w / 6;
+    const steps = [1000, 2000, 5000, 10000, 20000, 50000];
+    const barMm = steps.reduce((best, s) => (s <= target ? s : best), 1000);
+    const x0 = minX + pad * 0.5;
+    const y0 = minY + pad * 0.5;
+    const tick = Math.max(h / 90, 60);
+    const col = "#b9c0c8";
+    body.push(
+      `<line x1="${x0}" y1="${y0}" x2="${x0 + barMm}" y2="${y0}" stroke="${col}" stroke-width="${(stroke * 2).toFixed(2)}" />`,
+      `<line x1="${x0}" y1="${y0 - tick / 2}" x2="${x0}" y2="${y0 + tick / 2}" stroke="${col}" stroke-width="${(stroke * 2).toFixed(2)}" />`,
+      `<line x1="${x0 + barMm}" y1="${y0 - tick / 2}" x2="${x0 + barMm}" y2="${y0 + tick / 2}" stroke="${col}" stroke-width="${(stroke * 2).toFixed(2)}" />`,
+      `<text x="0" y="0" transform="translate(${x0} ${y0 + tick}) scale(1 -1)" font-family="ui-monospace, monospace" font-size="${(tick * 1.4).toFixed(0)}" fill="${col}">${barMm / 1000} m</text>`,
     );
   }
 
