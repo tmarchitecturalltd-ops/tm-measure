@@ -191,6 +191,37 @@ function doPost(e) {
         submission: getSubmission_(String(payload.id || '')),
       });
     }
+    // Jobs created from labelled email. Same secret as the rest of
+    // the console: these carry clients' drawings.
+    if (action === 'jobs') {
+      requireAdminSecret_(payload.secret);
+      return jsonResponse_({ ok: true, jobs: listJobs_() });
+    }
+    if (action === 'job_file') {
+      requireAdminSecret_(payload.secret);
+      return jsonResponse_({
+        ok: true,
+        file: jobFile_(String(payload.id || ''), String(payload.name || '')),
+      });
+    }
+    if (action === 'job_status') {
+      requireAdminSecret_(payload.secret);
+      return jsonResponse_({
+        ok: true,
+        updated: setJobStatus_(
+          String(payload.id || ''),
+          String(payload.status || ''),
+          payload.notes == null ? null : String(payload.notes)
+        ),
+      });
+    }
+    // Pull anything labelled right now, rather than waiting for the
+    // quarter-hour trigger: the dashboard calls this on open so a
+    // thread labelled a minute ago is already there.
+    if (action === 'ingest') {
+      requireAdminSecret_(payload.secret);
+      return jsonResponse_(ingestLabelledEmails());
+    }
     if (action === 'approve') {
       requireAdminSecret_(payload.secret);
       return jsonResponse_({
@@ -1839,4 +1870,222 @@ function testSubmission() {
   };
   appendRows_(fake, 'TEST1234');
   sendEmail_(fake, 'TEST1234');
+}
+
+// ─── JOBS FROM EMAIL ───────────────────────────────────────
+/*
+ * A job starts as an email.
+ *
+ * Most work does not arrive through the app. It arrives as a message
+ * with the client's own drawings attached -- an estate agent's floor
+ * plan, a previous architect's set, a measured sketch issued for
+ * quotation. Those PDFs are usually vector, which means the geometry
+ * is already in them and the dashboard can read it.
+ *
+ * Ingest is deliberately opt-in: a thread becomes a job when someone
+ * puts the label on it, and not before. The alternative -- every
+ * inbound PDF -- fills the board with council letters, invoices and
+ * quotes nobody asked for, and a dashboard that is mostly noise stops
+ * being read.
+ */
+const JOBS = {
+  sheetName: 'Jobs',
+  // Applied by hand to a thread to queue it.
+  label: 'TM/job',
+  // Applied by this script once the thread has been taken, so a
+  // second run cannot create the same job twice.
+  doneLabel: 'TM/imported',
+  folderName: 'TM Measure Jobs',
+  maxAttachmentBytes: 25 * 1024 * 1024,
+};
+
+function jobsSheet_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(JOBS.sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(JOBS.sheetName);
+    sheet
+      .getRange(1, 1, 1, 9)
+      .setValues([[
+        'Job ID', 'Created', 'Client', 'Client email', 'Address',
+        'Thread', 'Files', 'Status', 'Notes',
+      ]])
+      .setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function labelNamed_(name) {
+  return GmailApp.getUserLabelByName(name) || GmailApp.createLabel(name);
+}
+
+/**
+ * The address, guessed from the subject.
+ *
+ * Enquiry subjects nearly always carry it -- "Quotation request:
+ * survey and drawings ... 65 Beverstone Road, Thornton Heath CR7 7LX".
+ * A UK postcode is the one thing in that line that can be found
+ * reliably, so the address is whatever surrounds it. When there is no
+ * postcode the whole subject is kept and Charlie fixes it; a wrong
+ * guess shown in a field is easier to correct than a blank.
+ */
+function addressFromSubject_(subject) {
+  const s = String(subject || '').replace(/^(re|fwd):\s*/i, '').trim();
+  const pc = s.match(/\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i);
+  if (!pc) return s.slice(0, 120);
+  const before = s.slice(0, pc.index).split(/[:–—,]\s*/).pop() || '';
+  return (before.trim() + ' ' + pc[0].toUpperCase()).trim().slice(0, 120);
+}
+
+function jobId_() {
+  return Utilities.getUuid().replace(/-/g, '').slice(0, 8).toUpperCase();
+}
+
+/**
+ * Turn every labelled thread into a job. Runs on a time trigger.
+ *
+ * Idempotent by construction: the queue label is removed and the done
+ * label added in the same pass, so a run that overlaps the next one
+ * cannot duplicate a job.
+ */
+function ingestLabelledEmails() {
+  const queue = GmailApp.getUserLabelByName(JOBS.label);
+  if (!queue) {
+    labelNamed_(JOBS.label);
+    labelNamed_(JOBS.doneLabel);
+    return { ok: true, created: 0, note: 'Labels created. Apply ' + JOBS.label + ' to a thread.' };
+  }
+  const done = labelNamed_(JOBS.doneLabel);
+  const sheet = jobsSheet_();
+  const root = findOrCreateFolder_(DriveApp.getRootFolder(), JOBS.folderName);
+
+  let created = 0;
+  const threads = queue.getThreads(0, 25);
+  for (const thread of threads) {
+    try {
+      const messages = thread.getMessages();
+      const first = messages[0];
+      const id = jobId_();
+      const folder = findOrCreateFolder_(root, id + ' ' + addressFromSubject_(thread.getFirstMessageSubject()));
+
+      const saved = [];
+      for (const message of messages) {
+        for (const att of message.getAttachments()) {
+          if (att.getSize() > JOBS.maxAttachmentBytes) continue;
+          const file = folder.createFile(att.copyBlob().setName(att.getName()));
+          saved.push(att.getName() + ' ' + file.getUrl());
+        }
+      }
+
+      const from = first.getFrom();
+      const email = (from.match(/<([^>]+)>/) || [null, from])[1];
+      const name = from.replace(/<[^>]*>/, '').replace(/"/g, '').trim() || email;
+
+      sheet.appendRow([
+        id,
+        new Date(),
+        name,
+        email,
+        addressFromSubject_(thread.getFirstMessageSubject()),
+        thread.getPermalink(),
+        saved.join('\n'),
+        'new',
+        '',
+      ]);
+      created += 1;
+
+      thread.addLabel(done);
+      thread.removeLabel(queue);
+    } catch (err) {
+      // One bad thread must not stop the rest. It keeps its queue
+      // label, so the next run tries again.
+      console.error('Ingest failed for a thread: ' + err);
+    }
+  }
+  return { ok: true, created: created };
+}
+
+/** Every job, newest first. Read by the dashboard. */
+function listJobs_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(JOBS.sheetName);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 9).getValues();
+  return rows
+    .filter(function (r) { return r[0]; })
+    .map(function (r) {
+      return {
+        jobId: String(r[0]),
+        createdAt: r[1] ? new Date(r[1]).toISOString() : '',
+        client: String(r[2] || ''),
+        clientEmail: String(r[3] || ''),
+        address: String(r[4] || ''),
+        threadUrl: String(r[5] || ''),
+        files: String(r[6] || '')
+          .split('\n')
+          .filter(Boolean)
+          .map(function (line) {
+            const i = line.lastIndexOf(' http');
+            return i < 0
+              ? { name: line, url: '' }
+              : { name: line.slice(0, i), url: line.slice(i + 1) };
+          }),
+        status: String(r[7] || 'new'),
+        notes: String(r[8] || ''),
+      };
+    })
+    .reverse();
+}
+
+/**
+ * One job's PDF, as base64, so the browser can parse it locally.
+ *
+ * The extraction runs in the dashboard, not here: Apps Script has no
+ * business reading drawing geometry, and a client's plans should not
+ * be shuttled around more than they have to be.
+ */
+function jobFile_(jobId, name) {
+  const job = listJobs_().filter(function (j) { return j.jobId === jobId; })[0];
+  if (!job) throw new Error('Job not found: ' + jobId);
+  const wanted = job.files.filter(function (f) { return !name || f.name === name; })[0];
+  if (!wanted || !wanted.url) throw new Error('No such file on that job.');
+  const fileId = (wanted.url.match(/[-\w]{25,}/) || [])[0];
+  if (!fileId) throw new Error('Could not read the file id.');
+  const blob = DriveApp.getFileById(fileId).getBlob();
+  return {
+    name: wanted.name,
+    mimeType: blob.getContentType(),
+    base64: Utilities.base64Encode(blob.getBytes()),
+  };
+}
+
+function setJobStatus_(jobId, status, notes) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(JOBS.sheetName);
+  if (!sheet) throw new Error('No Jobs sheet yet.');
+  const ids = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), 1).getValues();
+  for (let i = 0; i < ids.length; i += 1) {
+    if (String(ids[i][0]) === String(jobId)) {
+      if (status) sheet.getRange(i + 2, 8).setValue(status);
+      if (notes != null) sheet.getRange(i + 2, 9).setValue(notes);
+      return true;
+    }
+  }
+  throw new Error('Job not found: ' + jobId);
+}
+
+/**
+ * Install the trigger. Run once, by hand, from the editor.
+ *
+ * Fifteen minutes is often enough that labelling a thread feels
+ * immediate and rare enough to stay far inside the Gmail read quota.
+ */
+function installJobTrigger() {
+  const existing = ScriptApp.getProjectTriggers();
+  for (const t of existing) {
+    if (t.getHandlerFunction() === 'ingestLabelledEmails') ScriptApp.deleteTrigger(t);
+  }
+  ScriptApp.newTrigger('ingestLabelledEmails').timeBased().everyMinutes(15).create();
+  labelNamed_(JOBS.label);
+  labelNamed_(JOBS.doneLabel);
+  return 'Trigger installed. Apply the "' + JOBS.label + '" label to a thread.';
 }
