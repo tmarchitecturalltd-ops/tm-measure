@@ -210,7 +210,30 @@ export function calibrateScale(page: PdfPage): Calibration | null {
   const labels: { at: PdfPt; metres: number }[] = [];
   for (const t of page.texts) {
     // "5.24 m", "13.19m", "5.24 m" with a trailing glyph for the arrow.
-    const m = /^(\d+(?:\.\d+)?)\s*m\b/.exec(t.value.trim());
+    const v = t.value.trim();
+
+    /*
+     * Bare millimetres are the dimensions that matter.
+     *
+     * "5.24 m" reads like a dimension and mostly is not: on this
+     * drawing those sit inside the rooms as part of the room label
+     * ("CONSERVATORY 5.24 m"), nowhere near a dimension line, and
+     * matching them to the nearest line produced a scale 46% out --
+     * which then rejected every real wall as too thick and detected
+     * the stubs between them instead.
+     *
+     * A bare 3-to-5 digit number is what a dimension line is
+     * annotated with in millimetres: 2120, 2470, 2550. Those do sit
+     * on their own line, which is exactly what the matcher needs.
+     */
+    const mm = /^(\d{3,5})$/.exec(v);
+    if (mm) {
+      const metres = Number(mm[1]) / 1000;
+      if (metres > 0.3 && metres < 60) labels.push({ at: t.at, metres });
+      continue;
+    }
+
+    const m = /^(\d+(?:\.\d+)?)\s*m\b/.exec(v);
     if (m) {
       const metres = Number(m[1]);
       if (metres > 0.3 && metres < 60) labels.push({ at: t.at, metres });
@@ -323,7 +346,22 @@ export function detectWalls(
    */
   const maxL = (opts.maxLengthM ?? 20) * ptPerM;
 
-  const long = page.lines.filter((l) => len(l) >= minL && len(l) <= maxL);
+  /*
+   * Longest first.
+   *
+   * Pairing walked the lines in the order the PDF wrote them, which
+   * meant a 0.6 m hatch tick could claim a wall face as its partner
+   * before the wall's own opposite face got a look. On a real sheet
+   * the result was a drawing covered in short red stubs lying across
+   * the openings, while the long walls either side went undetected.
+   *
+   * Taking the longest line first makes the strongest evidence win:
+   * a 5 m face pairs with the 5 m face opposite, and the ticks are
+   * left with nothing to pair with, which is correct.
+   */
+  const long = page.lines
+    .filter((l) => len(l) >= minL && len(l) <= maxL)
+    .sort((a, b) => len(b) - len(a));
   const used = new Set<number>();
   const out: DetectedWall[] = [];
 
@@ -335,7 +373,8 @@ export function detectWalls(
     const dy = (A.b.y - A.a.y) / len(A);
 
     let partner = -1;
-    let partnerGap = Infinity;
+    let partnerGap = -Infinity; // best score; see the note below
+    let partnerDistance = 0;
     for (let j = i + 1; j < long.length; j += 1) {
       if (used.has(j)) continue;
       const B = long[j];
@@ -357,28 +396,43 @@ export function detectWalls(
         Math.min(sA1, Math.max(sB0, sB1)) - Math.max(sA0, Math.min(sB0, sB1));
       if (overlap < minL * 0.6) continue;
 
-      if (gap < partnerGap) {
+      /*
+       * The closest face, not the first.
+       *
+       * A hatched wall has lines inside it, and the nearest parallel
+       * line to a face is often one of those rather than the face
+       * opposite -- which produced two half-thickness centrelines
+       * per wall, drawn one above the other. Preferring the pair
+       * with the longest shared run picks the real pair: hatching is
+       * short, the opposite face runs the whole wall.
+       */
+      const score = overlap - gap;
+      if (score > partnerGap) {
         partner = j;
-        partnerGap = gap;
+        partnerGap = score;
       }
     }
 
     if (partner < 0) continue;
     const B = long[partner];
+    {
+      const mB = mid(B);
+      partnerDistance = Math.abs((mB.x - A.a.x) * -dy + (mB.y - A.a.y) * dx);
+    }
     used.add(i);
     used.add(partner);
 
     // The centreline runs between the two faces, over the length the
     // two share -- not the union, which would run a wall past the
     // corner it stops at.
-    const half = partnerGap / 2;
+    const half = partnerDistance / 2;
     const side =
       (mid(B).x - A.a.x) * -dy + (mid(B).y - A.a.y) * dx > 0 ? 1 : -1;
     const shift = { x: -dy * half * side, y: dx * half * side };
     out.push({
       a: { x: A.a.x + shift.x, y: A.a.y + shift.y },
       b: { x: A.b.x + shift.x, y: A.b.y + shift.y },
-      thicknessM: partnerGap / ptPerM,
+      thicknessM: partnerDistance / ptPerM,
     });
   }
 
