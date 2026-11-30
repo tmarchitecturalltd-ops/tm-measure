@@ -63,6 +63,7 @@ import {
 } from "./src/proposalPlan.ts";
 import { buildProposalDxf } from "./src/proposalDxf.ts";
 import { parseDxf, dxfToSvg } from "./src/dxfPreview.ts";
+import { parseContentStream, calibrateScale, detectWalls } from "./src/pdfPlan.ts";
 import {
   buildProposedElevations,
   proposedElevationName,
@@ -3893,4 +3894,55 @@ test("dxfPreview parses back the lines it was given", () => {
   assert.ok(svg.startsWith("<svg"));
   assert.ok(svg.includes("A &lt; B &amp; C"), "text is escaped");
   assert.ok(!svg.includes("A < B & C"), "raw text never reaches the markup");
+});
+
+/*
+ * Reading a client's PDF.
+ *
+ * The stream below is the shape a real one takes: a q/cm/Q block
+ * positioning text, and two parallel pairs of lines that are a wall
+ * 300 mm thick at 1:100 -- 8.5 points apart, with a printed
+ * dimension to calibrate from.
+ */
+test("pdfPlan parses a content stream and finds the scale", () => {
+  const ptPerM = 28.35; // 1:100
+  const stream = [
+    "q 1 0 0 1 0 0 cm",
+    // two faces of a 5 m wall, 300 mm apart
+    `0 0 m ${(5 * ptPerM).toFixed(2)} 0 l S`,
+    `0 ${(0.3 * ptPerM).toFixed(2)} m ${(5 * ptPerM).toFixed(2)} ${(0.3 * ptPerM).toFixed(2)} l S`,
+    // a dimension line of the same length, with its label on it
+    `0 -20 m ${(5 * ptPerM).toFixed(2)} -20 l S`,
+    `BT 1 0 0 1 ${((5 * ptPerM) / 2).toFixed(2)} -20 Tm (5.00 m) Tj ET`,
+    "Q",
+  ].join("\n");
+
+  const page = parseContentStream(stream);
+  assert.ok(page.lines.length >= 3, "lines are read");
+  assert.equal(page.texts.length, 1);
+  assert.equal(page.texts[0].value, "5.00 m");
+
+  const cal = calibrateScale(page);
+  assert.ok(cal, "a scale is found");
+  assert.ok(
+    Math.abs(cal!.ptPerM - ptPerM) / ptPerM < 0.05,
+    `scale within 5% (got ${cal!.ptPerM})`,
+  );
+  assert.equal(cal!.nearestScale, 100);
+
+  const walls = detectWalls(page, ptPerM, { minLengthM: 1 });
+  assert.equal(walls.length, 1, "one wall, not three lines");
+  assert.ok(Math.abs(walls[0].thicknessM - 0.3) < 0.02);
+});
+
+test("pdfPlan ignores the sheet border", () => {
+  const ptPerM = 28.35;
+  // A 38 m pair: the drawing border, which is parallel and the right
+  // distance apart but is not a wall.
+  const stream = [
+    `0 0 m ${(38 * ptPerM).toFixed(2)} 0 l S`,
+    `0 ${(0.3 * ptPerM).toFixed(2)} m ${(38 * ptPerM).toFixed(2)} ${(0.3 * ptPerM).toFixed(2)} l S`,
+  ].join("\n");
+  const walls = detectWalls(parseContentStream(stream), ptPerM);
+  assert.equal(walls.length, 0);
 });
