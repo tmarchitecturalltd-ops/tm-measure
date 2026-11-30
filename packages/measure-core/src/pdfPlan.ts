@@ -1,3 +1,4 @@
+import { splitRoomsByWalls, polygonAreaXZ } from "./splitRooms.ts";
 /**
  * Reading a client's PDF plan as geometry.
  *
@@ -427,4 +428,106 @@ export function wallsToMetres(
     b: { x: w.b.x / ptPerM, z: -w.b.y / ptPerM },
     thicknessM: w.thicknessM,
   }));
+}
+
+/**
+ * Detected walls, as rooms the rest of the pipeline understands.
+ *
+ * splitRoomsByWalls was written for RoomPlan's wall centrelines and
+ * takes exactly the same input, so a PDF's walls go through the same
+ * door as a scan's. The rooms come back as polygons; naming them is
+ * the architect's job, so they arrive as "Room 1", "Room 2" and are
+ * renamed on screen.
+ */
+/**
+ * Join wall segments that a doorway split in two.
+ *
+ * A wall with a door in it is drawn as two pieces with a gap, and on
+ * a real sheet that gap is 0.8–1.0 m -- far wider than the 0.3 m
+ * corner snap the room finder uses. Left alone, every room has holes
+ * in its boundary and no room is found at all: the first run on a
+ * real plan produced 75 walls and zero rooms.
+ *
+ * So collinear neighbours are bridged before rooms are looked for. A
+ * doorway is a hole in a wall, not the end of it; the wall is one
+ * wall, and the opening is drawn separately.
+ */
+function bridgeOpenings<T extends { a: { x: number; z: number }; b: { x: number; z: number }; thicknessM: number }>(
+  walls: T[],
+  maxGapM = 1.6,
+): T[] {
+  const out = walls.map((w) => ({ ...w }));
+  let merged = true;
+  while (merged) {
+    merged = false;
+    for (let i = 0; i < out.length && !merged; i += 1) {
+      for (let j = i + 1; j < out.length && !merged; j += 1) {
+        const A = out[i];
+        const B = out[j];
+        const dA = Math.atan2(A.b.z - A.a.z, A.b.x - A.a.x);
+        const dB = Math.atan2(B.b.z - B.a.z, B.b.x - B.a.x);
+        const da = Math.abs(((dA - dB) * 180) / Math.PI) % 180;
+        if (Math.min(da, 180 - da) > 2) continue;
+
+        // Perpendicular offset between the two lines must be tiny:
+        // parallel is not enough, they must be the same wall.
+        const ux = Math.cos(dA);
+        const uz = Math.sin(dA);
+        const off = Math.abs((B.a.x - A.a.x) * -uz + (B.a.z - A.a.z) * ux);
+        if (off > 0.12) continue;
+
+        const ends: [{ x: number; z: number }, { x: number; z: number }][] = [
+          [A.a, B.a],
+          [A.a, B.b],
+          [A.b, B.a],
+          [A.b, B.b],
+        ];
+        let best = Infinity;
+        for (const [p, q] of ends) {
+          best = Math.min(best, Math.hypot(p.x - q.x, p.z - q.z));
+        }
+        if (best > maxGapM) continue;
+
+        // One line through the four endpoints, longest span wins.
+        const pts = [A.a, A.b, B.a, B.b];
+        let far: [typeof A.a, typeof A.a] = [pts[0], pts[1]];
+        let span = -1;
+        for (let p = 0; p < pts.length; p += 1) {
+          for (let q = p + 1; q < pts.length; q += 1) {
+            const d = Math.hypot(pts[p].x - pts[q].x, pts[p].z - pts[q].z);
+            if (d > span) {
+              span = d;
+              far = [pts[p], pts[q]];
+            }
+          }
+        }
+        out[i] = { ...A, a: far[0], b: far[1] };
+        out.splice(j, 1);
+        merged = true;
+      }
+    }
+  }
+  return out;
+}
+
+export function roomsFromWalls(
+  wallsM: { a: { x: number; z: number }; b: { x: number; z: number }; thicknessM: number }[],
+  minAreaM2 = 2,
+): { name: string; outline: { x: number; z: number }[]; areaM2: number }[] {
+  const lines = bridgeOpenings(wallsM).map((w) => ({
+    start: w.a,
+    end: w.b,
+    thicknessM: w.thicknessM,
+  }));
+  const faces = splitRoomsByWalls(lines, null, { minAreaM2 });
+  if (!faces) return [];
+  return faces
+    .map((outline) => ({
+      name: "",
+      outline,
+      areaM2: Math.abs(polygonAreaXZ(outline)),
+    }))
+    .filter((r) => r.areaM2 >= minAreaM2)
+    .sort((a, b) => b.areaM2 - a.areaM2)
+    .map((r, i) => ({ ...r, name: `Room ${i + 1}` }));
 }
