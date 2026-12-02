@@ -27,7 +27,19 @@ import { splitRoomsByWalls, polygonAreaXZ } from "./splitRooms.ts";
 export type PdfPt = { x: number; y: number };
 export type PdfLine = { a: PdfPt; b: PdfPt };
 export type PdfText = { at: PdfPt; value: string };
-export type PdfPage = { lines: PdfLine[]; texts: PdfText[] };
+export type PdfPage = {
+  lines: PdfLine[];
+  texts: PdfText[];
+  /**
+   * Closed subpaths, as point loops.
+   *
+   * Kept separately from the flattened lines because a wall is often
+   * one of these: this exporter draws every wall as a closed
+   * rectangle, and knowing that four lines belong to one shape is
+   * the difference between finding the wall and finding four lines.
+   */
+  paths: PdfPt[][];
+};
 
 type Matrix = [number, number, number, number, number, number];
 
@@ -61,6 +73,12 @@ function multiply(m: Matrix, n: Matrix): Matrix {
 export function parseContentStream(stream: string): PdfPage {
   const lines: PdfLine[] = [];
   const texts: PdfText[] = [];
+  const paths: PdfPt[][] = [];
+  let sub: PdfPt[] = [];
+  const closeSub = (closed: boolean) => {
+    if (closed && sub.length >= 3) paths.push(sub);
+    sub = [];
+  };
 
   const tokens = stream.match(/\((?:\\.|[^\\)])*\)|<[^>]*>|[^\s]+/g) ?? [];
   let ctm: Matrix = IDENTITY;
@@ -101,14 +119,17 @@ export function parseContentStream(stream: string): PdfPage {
         break;
       case "m":
         if (nums.length >= 2) {
+          closeSub(false);
           cur = apply(ctm, nums[nums.length - 2], nums[nums.length - 1]);
           start = cur;
+          sub = [cur];
         }
         break;
       case "l":
         if (nums.length >= 2 && cur) {
           const p = apply(ctm, nums[nums.length - 2], nums[nums.length - 1]);
           lines.push({ a: cur, b: p });
+          sub.push(p);
           cur = p;
         }
         break;
@@ -132,6 +153,8 @@ export function parseContentStream(stream: string): PdfPage {
         if (cur && start) {
           lines.push({ a: cur, b: start });
           cur = start;
+          closeSub(true);
+          sub = [start];
         }
         break;
       case "re":
@@ -147,6 +170,7 @@ export function parseContentStream(stream: string): PdfPage {
             { a: c2, b: c3 },
             { a: c3, b: c0 },
           );
+          paths.push([c0, c1, c2, c3]);
         }
         break;
       case "Tm":
@@ -166,7 +190,15 @@ export function parseContentStream(stream: string): PdfPage {
     nums = [];
   }
 
-  return { lines, texts };
+  // A path left open at the end of the stream is still a shape if
+  // its ends meet; painting operators close it implicitly.
+  if (sub.length >= 3) {
+    const first = sub[0];
+    const last = sub[sub.length - 1];
+    if (Math.hypot(first.x - last.x, first.y - last.y) < 0.5) paths.push(sub);
+  }
+
+  return { lines, texts, paths };
 }
 
 const len = (l: PdfLine) => Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y);
@@ -584,4 +616,226 @@ export function roomsFromWalls(
     .filter((r) => r.areaM2 >= minAreaM2)
     .sort((a, b) => b.areaM2 - a.areaM2)
     .map((r, i) => ({ ...r, name: `Room ${i + 1}` }));
+}
+
+/**
+ * Walls, from the rectangles they are drawn as.
+ *
+ * Generic parallel-line pairing was the first attempt and it failed
+ * on a real drawing in an instructive way: it found every little box
+ * at a door or window -- those are rectangles too, and small ones are
+ * easy to pair -- while missing the long wall runs either side, and
+ * finding several of them twice. Nothing it detected was a wall, so
+ * no room could close.
+ *
+ * This exporter, like most, draws a wall as a closed rectangle. Read
+ * the rectangles and the ambiguity disappears: the long axis is the
+ * wall, the short side is its thickness, and a shape that is not a
+ * long thin rectangle is not considered at all.
+ */
+export function detectWallRects(
+  page: PdfPage,
+  ptPerM: number,
+  opts: { minThicknessM?: number; maxThicknessM?: number; minLengthM?: number; maxLengthM?: number } = {},
+): DetectedWall[] {
+  const minT = (opts.minThicknessM ?? 0.06) * ptPerM;
+  const maxT = (opts.maxThicknessM ?? 0.45) * ptPerM;
+  const minL = (opts.minLengthM ?? 0.5) * ptPerM;
+  const maxL = (opts.maxLengthM ?? 25) * ptPerM;
+
+  const out: DetectedWall[] = [];
+
+  for (const path of page.paths) {
+    // Drop a repeated closing point, then require four corners.
+    const pts = path.slice();
+    if (
+      pts.length > 1 &&
+      Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) < 0.5
+    ) {
+      pts.pop();
+    }
+    if (pts.length !== 4) continue;
+
+    const side = (i: number) => ({
+      a: pts[i],
+      b: pts[(i + 1) % 4],
+      len: Math.hypot(pts[(i + 1) % 4].x - pts[i].x, pts[(i + 1) % 4].y - pts[i].y),
+    });
+    const s = [side(0), side(1), side(2), side(3)];
+
+    // Opposite sides equal, adjacent sides square: a rectangle.
+    const nearly = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 0.08 + 0.5;
+    if (!nearly(s[0].len, s[2].len) || !nearly(s[1].len, s[3].len)) continue;
+    const dot =
+      ((s[0].b.x - s[0].a.x) * (s[1].b.x - s[1].a.x) +
+        (s[0].b.y - s[0].a.y) * (s[1].b.y - s[1].a.y)) /
+      ((s[0].len || 1) * (s[1].len || 1));
+    if (Math.abs(dot) > 0.08) continue;
+
+    const long = s[0].len >= s[1].len ? s[0] : s[1];
+    const short = s[0].len >= s[1].len ? s[1] : s[0];
+    if (long.len < minL || long.len > maxL) continue;
+    if (short.len < minT || short.len > maxT) continue;
+    // A wall is longer than it is thick. A square pier is not a wall.
+    if (long.len < short.len * 1.6) continue;
+
+    // The centreline: the long side, moved in by half the thickness.
+    const ux = (long.b.x - long.a.x) / long.len;
+    const uy = (long.b.y - long.a.y) / long.len;
+    const inward = { x: short.b.x - short.a.x, y: short.b.y - short.a.y };
+    const sign =
+      inward.x * -uy + inward.y * ux > 0 ? 1 : -1;
+    const half = short.len / 2;
+    const ox = -uy * half * sign;
+    const oy = ux * half * sign;
+
+    out.push({
+      a: { x: long.a.x + ox, y: long.a.y + oy },
+      b: { x: long.b.x + ox, y: long.b.y + oy },
+      thicknessM: short.len / ptPerM,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Whichever reading of the drawing finds more wall.
+ *
+ * Rectangles are how most exporters draw walls, but not all: some
+ * write two separate face lines and no closed shape. Rather than ask
+ * which kind of file this is, run both and keep the one that found
+ * more total wall length -- the wrong reading of a drawing finds
+ * scraps, the right one finds the building.
+ */
+export function detectWallsBest(
+  page: PdfPage,
+  ptPerM: number,
+): { walls: DetectedWall[]; how: "rectangles" | "line pairs" } {
+  const rects = detectWallRects(page, ptPerM);
+  const pairs = detectWalls(page, ptPerM);
+  const total = (w: DetectedWall[]) =>
+    w.reduce((s, x) => s + Math.hypot(x.b.x - x.a.x, x.b.y - x.a.y), 0);
+  return total(rects) >= total(pairs)
+    ? { walls: rects, how: "rectangles" }
+    : { walls: pairs, how: "line pairs" };
+}
+
+/**
+ * Walls from any closed polygon, however many corners it has.
+ *
+ * The four-corner rule found the small boxes at doors and windows
+ * and skipped the long runs, because this exporter draws the
+ * external and party walls as a single polygon tracing right round
+ * the house -- twenty or thirty corners, not four.
+ *
+ * So instead of recognising whole shapes, walk the sides. For each
+ * side long enough to be a wall, look for the side opposite: the one
+ * running parallel, within a wall's thickness, overlapping along its
+ * length. That is the other face of the same wall whether the
+ * polygon is a rectangle, an L, or the whole perimeter.
+ *
+ * Working within one polygon at a time is what makes this safe. Two
+ * sides of the same shape that face each other across 250 mm are a
+ * wall; two unrelated lines that happen to be 250 mm apart, which is
+ * what tripped up the first attempt, never get compared.
+ */
+export function detectWallsInPaths(
+  page: PdfPage,
+  ptPerM: number,
+  opts: { minThicknessM?: number; maxThicknessM?: number; minLengthM?: number; maxLengthM?: number } = {},
+): DetectedWall[] {
+  const minT = (opts.minThicknessM ?? 0.06) * ptPerM;
+  const maxT = (opts.maxThicknessM ?? 0.45) * ptPerM;
+  const minL = (opts.minLengthM ?? 0.5) * ptPerM;
+  const maxL = (opts.maxLengthM ?? 25) * ptPerM;
+
+  const out: DetectedWall[] = [];
+
+  for (const path of page.paths) {
+    const pts = path.slice();
+    if (
+      pts.length > 1 &&
+      Math.hypot(
+        pts[0].x - pts[pts.length - 1].x,
+        pts[0].y - pts[pts.length - 1].y,
+      ) < 0.5
+    ) {
+      pts.pop();
+    }
+    if (pts.length < 4) continue;
+
+    const sides = pts.map((p, i) => {
+      const q = pts[(i + 1) % pts.length];
+      return { a: p, b: q, len: Math.hypot(q.x - p.x, q.y - p.y) };
+    });
+
+    const taken = new Set<number>();
+    // Longest side first, for the same reason as before: the
+    // strongest evidence should claim its partner before a stub can.
+    const order = sides
+      .map((s, i) => i)
+      .filter((i) => sides[i].len >= minL && sides[i].len <= maxL)
+      .sort((a, b) => sides[b].len - sides[a].len);
+
+    for (const i of order) {
+      if (taken.has(i)) continue;
+      const A = sides[i];
+      const ux = (A.b.x - A.a.x) / A.len;
+      const uy = (A.b.y - A.a.y) / A.len;
+
+      let best = -1;
+      let bestScore = -Infinity;
+      let bestGap = 0;
+      for (const j of order) {
+        if (j === i || taken.has(j)) continue;
+        const B = sides[j];
+        const vx = (B.b.x - B.a.x) / B.len;
+        const vy = (B.b.y - B.a.y) / B.len;
+        // Parallel, either direction: the far face of a wall runs
+        // back the other way round the polygon.
+        if (Math.abs(ux * vx + uy * vy) < 0.995) continue;
+
+        const gap = Math.abs((B.a.x - A.a.x) * -uy + (B.a.y - A.a.y) * ux);
+        if (gap < minT || gap > maxT) continue;
+
+        const s0 = (B.a.x - A.a.x) * ux + (B.a.y - A.a.y) * uy;
+        const s1 = (B.b.x - A.a.x) * ux + (B.b.y - A.a.y) * uy;
+        const overlap =
+          Math.min(A.len, Math.max(s0, s1)) - Math.max(0, Math.min(s0, s1));
+        if (overlap < minL * 0.5) continue;
+
+        const score = overlap - gap;
+        if (score > bestScore) {
+          bestScore = score;
+          best = j;
+          bestGap = gap;
+        }
+      }
+
+      if (best < 0) continue;
+      const B = sides[best];
+      taken.add(i);
+      taken.add(best);
+
+      // Centreline over the run the two faces share, so a wall stops
+      // where it stops rather than running past its own corner.
+      const s0 = (B.a.x - A.a.x) * ux + (B.a.y - A.a.y) * uy;
+      const s1 = (B.b.x - A.a.x) * ux + (B.b.y - A.a.y) * uy;
+      const from = Math.max(0, Math.min(s0, s1));
+      const to = Math.min(A.len, Math.max(s0, s1));
+
+      const sign = (B.a.x - A.a.x) * -uy + (B.a.y - A.a.y) * ux > 0 ? 1 : -1;
+      const ox = -uy * (bestGap / 2) * sign;
+      const oy = ux * (bestGap / 2) * sign;
+
+      out.push({
+        a: { x: A.a.x + ux * from + ox, y: A.a.y + uy * from + oy },
+        b: { x: A.a.x + ux * to + ox, y: A.a.y + uy * to + oy },
+        thicknessM: bestGap / ptPerM,
+      });
+    }
+  }
+
+  return out;
 }
