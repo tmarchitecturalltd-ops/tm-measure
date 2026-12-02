@@ -1,0 +1,543 @@
+"use client";
+
+/**
+ * app/architect/import/page.tsx
+ *
+ * A client's PDF, turned into a job's geometry.
+ *
+ * Most work arrives as somebody else's drawing: an estate agent's
+ * floor plan, a previous architect's set, a client's own measured
+ * sketch. Those PDFs are vector, so the walls are already in the
+ * file and tracing them by hand is half an hour spent recovering
+ * information we were given.
+ *
+ * ── Why this is semi-automatic ────────────────────────────────────
+ *
+ * Automatic detection was tried properly, against a real client
+ * file, three ways: parallel line pairs, closed rectangles, and
+ * walking the sides of any polygon. Each found more than the last
+ * and none found everything, because drawings do not agree with each
+ * other -- on that one file some walls are closed boxes, some are
+ * loose face lines, and the sheet border is a 27 m line that looks
+ * exactly like a wall until you measure it.
+ *
+ * Chasing the last third with thresholds produces an extractor
+ * tuned to one client's PDF. So detection proposes, and Charlie
+ * disposes: the walls it found are drawn in red over the original,
+ * and a click adds one it missed or removes one it invented. Thirty
+ * seconds, and the rooms are built from a set a human has agreed
+ * with.
+ *
+ * Nothing leaves the browser. The PDF is fetched from the job's
+ * Drive folder as base64 and parsed here.
+ */
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  extractContentStreams,
+  parseContentStream,
+  calibrateScale,
+  detectWallsInPaths,
+  detectWalls,
+  wallsToMetres,
+  roomsFromWalls,
+  buildDetailedPlanDxf,
+  type PdfPage,
+  type Calibration,
+} from "@tm-designs/measure-core";
+import type { RoomDraft } from "@tm-designs/measure-core";
+
+const ENDPOINT_KEY = "tm.architect.endpoint";
+const SECRET_KEY = "tm.architect.secret";
+const DEFAULT_ENDPOINT =
+  "https://script.google.com/macros/s/AKfycbxHHqUOQ__4RFdxyWKdN2wYi9FgG0bI6MqPtEO9FaiUst52erlLM-fp4O-stup8moQW/exec";
+
+type Job = {
+  jobId: string;
+  createdAt: string;
+  client: string;
+  clientEmail: string;
+  address: string;
+  threadUrl: string;
+  files: { name: string; url: string }[];
+  status: string;
+};
+
+type WallM = {
+  a: { x: number; z: number };
+  b: { x: number; z: number };
+  thicknessM: number;
+};
+
+const card =
+  "rounded-2xl border border-outline-variant/40 bg-surface-container-low p-4";
+const label =
+  "mb-1 block text-xs font-bold uppercase tracking-widest text-on-surface-variant";
+const field =
+  "w-full rounded-lg border border-outline-variant/50 bg-white px-3 py-2 text-base";
+
+export default function ImportPage() {
+  const [endpoint, setEndpoint] = useState("");
+  const [secret, setSecret] = useState("");
+  const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const [job, setJob] = useState<Job | null>(null);
+  const [pages, setPages] = useState<PdfPage[]>([]);
+  const [pageIndex, setPageIndex] = useState(0);
+
+  const [cal, setCal] = useState<Calibration | null>(null);
+  const [ptPerM, setPtPerM] = useState(0);
+  const [walls, setWalls] = useState<WallM[]>([]);
+  const [drawing, setDrawing] = useState<{ x: number; z: number } | null>(null);
+  const [hover, setHover] = useState<{ x: number; z: number } | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) || DEFAULT_ENDPOINT);
+    setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
+  }, []);
+
+  const post = useCallback(
+    async (body: Record<string, unknown>) => {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        body: JSON.stringify({ ...body, secret }),
+      });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "Request failed.");
+      return json;
+    },
+    [endpoint, secret],
+  );
+
+  const loadJobs = useCallback(async () => {
+    setError(null);
+    setBusy("Loading jobs…");
+    try {
+      // Pull anything labelled since the last trigger run first, so a
+      // thread labelled a minute ago is already here.
+      await post({ action: "ingest" }).catch(() => undefined);
+      const json = await post({ action: "jobs" });
+      setJobs(json.jobs as Job[]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy("");
+    }
+  }, [post]);
+
+  /** Fetch a job's PDF and read every page's geometry. */
+  const openJob = useCallback(
+    async (j: Job) => {
+      setError(null);
+      setBusy("Reading the PDF…");
+      setJob(j);
+      setPages([]);
+      setWalls([]);
+      setCal(null);
+      try {
+        const pdf = j.files.find((f) => /\.pdf$/i.test(f.name)) ?? j.files[0];
+        if (!pdf) throw new Error("That job has no file on it.");
+        const json = await post({
+          action: "job_file",
+          id: j.jobId,
+          name: pdf.name,
+        });
+        const binary = atob(json.file.base64 as string);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        const streams = await extractContentStreams(bytes);
+        const parsed = streams.map(parseContentStream);
+        setPages(parsed);
+        // The busiest page is nearly always a plan, so start there
+        // rather than on the drawing register.
+        let best = 0;
+        parsed.forEach((p, i) => {
+          if (p.lines.length > parsed[best].lines.length) best = i;
+        });
+        setPageIndex(best);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy("");
+      }
+    },
+    [post],
+  );
+
+  const page = pages[pageIndex];
+
+  // Scale and first-pass walls, whenever the page changes.
+  useEffect(() => {
+    if (!page) return;
+    const c = calibrateScale(page);
+    setCal(c);
+    const p = c?.ptPerM ?? 0;
+    setPtPerM(p);
+    if (!p) {
+      setWalls([]);
+      return;
+    }
+    /*
+     * Both readings, together.
+     *
+     * Drawings mix conventions -- boxes here, loose face lines
+     * there -- so take what each finds and drop the duplicates.
+     * Over-detecting is the better failure: deleting a wrong wall
+     * is one click, spotting a missing one is work.
+     */
+    const found = [
+      ...detectWallsInPaths(page, p),
+      ...detectWalls(page, p),
+    ];
+    const asM = wallsToMetres(found, p);
+    const kept: WallM[] = [];
+    for (const w of asM) {
+      const dup = kept.some(
+        (k) =>
+          (Math.hypot(k.a.x - w.a.x, k.a.z - w.a.z) < 0.25 &&
+            Math.hypot(k.b.x - w.b.x, k.b.z - w.b.z) < 0.25) ||
+          (Math.hypot(k.a.x - w.b.x, k.a.z - w.b.z) < 0.25 &&
+            Math.hypot(k.b.x - w.a.x, k.b.z - w.a.z) < 0.25),
+      );
+      if (!dup) kept.push(w);
+    }
+    setWalls(kept);
+  }, [page]);
+
+  const rooms = useMemo(
+    () => (walls.length ? roomsFromWalls(walls) : []),
+    [walls],
+  );
+
+  /** Everything in metres, for drawing both the PDF and the walls. */
+  const view = useMemo(() => {
+    if (!page || !ptPerM) return null;
+    const toM = (p: { x: number; y: number }) => ({
+      x: p.x / ptPerM,
+      z: -p.y / ptPerM,
+    });
+    const lines = page.lines.map((l) => ({ a: toM(l.a), b: toM(l.b) }));
+    const pts = lines.flatMap((l) => [l.a, l.b]);
+    if (!pts.length) return null;
+    const minX = Math.min(...pts.map((p) => p.x));
+    const maxX = Math.max(...pts.map((p) => p.x));
+    const minZ = Math.min(...pts.map((p) => p.z));
+    const maxZ = Math.max(...pts.map((p) => p.z));
+    return { lines, minX, maxX, minZ, maxZ };
+  }, [page, ptPerM]);
+
+  /** Where a click landed, in metres. */
+  const pointAt = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      const svg = svgRef.current;
+      if (!svg || !view) return null;
+      const r = svg.getBoundingClientRect();
+      const fx = (e.clientX - r.left) / r.width;
+      const fy = (e.clientY - r.top) / r.height;
+      return {
+        x: view.minX + fx * (view.maxX - view.minX),
+        z: view.minZ + fy * (view.maxZ - view.minZ),
+      };
+    },
+    [view],
+  );
+
+  const onClick = useCallback(
+    (e: React.PointerEvent<SVGSVGElement>) => {
+      const p = pointAt(e);
+      if (!p) return;
+      if (e.shiftKey) {
+        // Shift-click removes the wall nearest the pointer.
+        let best = -1;
+        let bestD = 0.4;
+        walls.forEach((w, i) => {
+          const dx = w.b.x - w.a.x;
+          const dz = w.b.z - w.a.z;
+          const L2 = dx * dx + dz * dz || 1;
+          const t = Math.max(
+            0,
+            Math.min(1, ((p.x - w.a.x) * dx + (p.z - w.a.z) * dz) / L2),
+          );
+          const d = Math.hypot(w.a.x + t * dx - p.x, w.a.z + t * dz - p.z);
+          if (d < bestD) {
+            bestD = d;
+            best = i;
+          }
+        });
+        if (best >= 0) setWalls(walls.filter((_, i) => i !== best));
+        return;
+      }
+      if (!drawing) {
+        setDrawing(p);
+        return;
+      }
+      // Second click finishes a wall. Snap to square: a wall a few
+      // degrees off is a wall that will not close a room.
+      const dx = p.x - drawing.x;
+      const dz = p.z - drawing.z;
+      const end =
+        Math.abs(dx) > Math.abs(dz)
+          ? { x: p.x, z: drawing.z }
+          : { x: drawing.x, z: p.z };
+      if (Math.hypot(end.x - drawing.x, end.z - drawing.z) > 0.3) {
+        setWalls([...walls, { a: drawing, b: end, thicknessM: 0.1 }]);
+      }
+      setDrawing(null);
+    },
+    [pointAt, walls, drawing],
+  );
+
+  const downloadDxf = useCallback(() => {
+    if (!rooms.length) return;
+    const entries = rooms.map((r, i) => ({
+      room: {
+        id: `pdf-${i}`,
+        name: r.name,
+        walls: [],
+        ceilingHeightM: "",
+        doors: [],
+        windows: [],
+        irregularNotes: "",
+        notes: "",
+        photos: [],
+        shape: "custom",
+        floorPolygonM: r.outline,
+      } as unknown as RoomDraft,
+      anchor: { x: 0, z: 0 },
+      rotationDeg: 0 as never,
+      floor: 0,
+    }));
+    const dxf = buildDetailedPlanDxf(entries, {
+      projectName: job?.address || "Imported plan",
+      detailed: true,
+    });
+    const blob = new Blob([dxf], { type: "application/dxf" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${job?.jobId || "import"}-existing.dxf`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }, [rooms, job]);
+
+  const X = (p: { x: number; z: number }) =>
+    view ? ((p.x - view.minX) / (view.maxX - view.minX)) * 1000 : 0;
+  const Y = (p: { x: number; z: number }) =>
+    view
+      ? ((p.z - view.minZ) / (view.maxZ - view.minZ)) *
+        (1000 * ((view.maxZ - view.minZ) / (view.maxX - view.minX)))
+      : 0;
+  const H = view
+    ? 1000 * ((view.maxZ - view.minZ) / (view.maxX - view.minX))
+    : 600;
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-10 md:px-6">
+      <Link href="/architect" className="text-sm font-bold text-primary">
+        &larr; Console
+      </Link>
+      <h1 className="font-headline mt-2 text-3xl">Import a client&apos;s plan</h1>
+      <p className="mt-1 text-sm text-on-surface-variant">
+        Jobs arrive by email. Label a thread <code>TM/job</code> in Gmail and it
+        appears here with its drawings.
+      </p>
+
+      <section className={card + " mt-5"}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className={label}>Apps Script endpoint</label>
+            <input
+              value={endpoint}
+              onChange={(e) => {
+                setEndpoint(e.target.value);
+                window.localStorage.setItem(ENDPOINT_KEY, e.target.value);
+              }}
+              className={field}
+            />
+          </div>
+          <div>
+            <label className={label}>Admin secret</label>
+            <input
+              type="password"
+              value={secret}
+              onChange={(e) => {
+                setSecret(e.target.value);
+                window.localStorage.setItem(SECRET_KEY, e.target.value);
+              }}
+              className={field}
+            />
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadJobs()}
+          className="mt-3 rounded-lg bg-primary px-5 py-2.5 font-bold text-on-primary"
+        >
+          {busy || "Load jobs"}
+        </button>
+        {error && <p className="mt-2 text-sm text-error">{error}</p>}
+      </section>
+
+      {jobs && (
+        <section className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {jobs.map((j) => (
+            <button
+              key={j.jobId}
+              type="button"
+              onClick={() => void openJob(j)}
+              className={`${card} text-left ${job?.jobId === j.jobId ? "ring-2 ring-primary" : ""}`}
+            >
+              <p className="font-headline text-base">{j.address || j.client}</p>
+              <p className="mt-1 text-xs text-on-surface-variant">
+                {j.client} · {j.files.length} file
+                {j.files.length === 1 ? "" : "s"} · {j.status}
+              </p>
+            </button>
+          ))}
+          {!jobs.length && (
+            <p className="text-sm text-on-surface-variant">
+              No jobs yet. Label a thread <code>TM/job</code> in Gmail.
+            </p>
+          )}
+        </section>
+      )}
+
+      {pages.length > 0 && (
+        <section className={card + " mt-5"}>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className={label + " mb-0"}>Sheet</label>
+            <select
+              value={pageIndex}
+              onChange={(e) => setPageIndex(Number(e.target.value))}
+              className="rounded-lg border border-outline-variant/50 bg-white px-3 py-2 text-sm"
+            >
+              {pages.map((p, i) => (
+                <option key={i} value={i}>
+                  Sheet {i + 1} — {p.lines.length} lines
+                </option>
+              ))}
+            </select>
+
+            <label className={label + " mb-0"}>Scale</label>
+            <input
+              value={ptPerM ? ptPerM.toFixed(2) : ""}
+              onChange={(e) => setPtPerM(Number(e.target.value) || 0)}
+              className="w-28 rounded-lg border border-outline-variant/50 bg-white px-3 py-2 text-sm"
+            />
+            <span className="text-xs text-on-surface-variant">
+              pt/m
+              {cal
+                ? ` · read from ${cal.agreed} dimensions, nearest 1:${cal.nearestScale}${
+                    cal.confident ? "" : " — worth checking"
+                  }`
+                : " · no printed dimensions found, set it by hand"}
+            </span>
+
+            <span className="ml-auto text-sm">
+              <strong>{walls.length}</strong> walls ·{" "}
+              <strong>{rooms.length}</strong> rooms
+            </span>
+            <button
+              type="button"
+              onClick={downloadDxf}
+              disabled={!rooms.length}
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-bold text-on-primary disabled:opacity-40"
+            >
+              Download DXF
+            </button>
+          </div>
+
+          <p className="mt-2 text-xs text-on-surface-variant">
+            Click two points to draw a wall it missed. Shift-click a red wall to
+            remove it. Rooms are recounted as you go.
+          </p>
+
+          {view && (
+            <div
+              className="mt-3 overflow-auto rounded-xl border border-outline-variant/30"
+              style={{ background: "#13161a", maxHeight: 640 }}
+            >
+              <svg
+                ref={svgRef}
+                viewBox={`0 0 1000 ${H.toFixed(0)}`}
+                style={{ width: "100%", display: "block", cursor: "crosshair" }}
+                onPointerDown={onClick}
+                onPointerMove={(e) => drawing && setHover(pointAt(e))}
+              >
+                {/* The client's drawing, as supplied. */}
+                {view.lines.map((l, i) => (
+                  <line
+                    key={i}
+                    x1={X(l.a)}
+                    y1={Y(l.a)}
+                    x2={X(l.b)}
+                    y2={Y(l.b)}
+                    stroke="#39414b"
+                    strokeWidth={0.7}
+                  />
+                ))}
+                {/* Rooms found, filled, so a closed room is obvious. */}
+                {rooms.map((r, i) => (
+                  <polygon
+                    key={`r${i}`}
+                    points={r.outline
+                      .map((p) => `${X(p).toFixed(1)},${Y(p).toFixed(1)}`)
+                      .join(" ")}
+                    fill="rgba(54,211,153,0.16)"
+                    stroke="#36d399"
+                    strokeWidth={1}
+                  />
+                ))}
+                {/* Walls: detected or drawn. */}
+                {walls.map((w, i) => (
+                  <line
+                    key={`w${i}`}
+                    x1={X(w.a)}
+                    y1={Y(w.a)}
+                    x2={X(w.b)}
+                    y2={Y(w.b)}
+                    stroke="#ff4d4d"
+                    strokeWidth={2.4}
+                    strokeLinecap="round"
+                  />
+                ))}
+                {drawing && hover && (
+                  <line
+                    x1={X(drawing)}
+                    y1={Y(drawing)}
+                    x2={X(
+                      Math.abs(hover.x - drawing.x) > Math.abs(hover.z - drawing.z)
+                        ? { x: hover.x, z: drawing.z }
+                        : { x: drawing.x, z: hover.z },
+                    )}
+                    y2={Y(
+                      Math.abs(hover.x - drawing.x) > Math.abs(hover.z - drawing.z)
+                        ? { x: hover.x, z: drawing.z }
+                        : { x: drawing.x, z: hover.z },
+                    )}
+                    stroke="#ffd166"
+                    strokeWidth={2}
+                    strokeDasharray="6 4"
+                  />
+                )}
+              </svg>
+            </div>
+          )}
+
+          {rooms.length > 0 && (
+            <ul className="mt-3 grid gap-1 text-sm sm:grid-cols-3">
+              {rooms.map((r, i) => (
+                <li key={i} className="text-on-surface-variant">
+                  {r.name} — {r.areaM2.toFixed(1)} m²
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}

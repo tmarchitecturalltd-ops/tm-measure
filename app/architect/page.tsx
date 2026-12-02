@@ -185,6 +185,15 @@ export default function ArchitectListPage() {
         >
           Proposal tool — draw a rear extension
         </Link>
+        {/* Jobs that arrived as a client's own drawing rather than
+            through the app. Same place, because to the person doing
+            the work they are the same queue. */}
+        <Link
+          href="/architect/import"
+          className="mt-4 ml-2 inline-block rounded-full border border-outline-variant/60 px-4 py-2 text-sm font-bold text-on-surface-variant"
+        >
+          Import a client&apos;s plan
+        </Link>
       </header>
 
       <main className="mx-auto max-w-5xl space-y-6 px-4 md:px-6">
