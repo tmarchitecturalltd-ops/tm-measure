@@ -24,6 +24,7 @@
     "@tm-designs/capacitor-roomplan": "file:packages/capacitor-roomplan",
     "@tm-designs/measure-core": "file:packages/measure-core",
     "next": "16.3.0",
+    "pdfjs-dist": "^4.10.38",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "three": "^0.183.2"

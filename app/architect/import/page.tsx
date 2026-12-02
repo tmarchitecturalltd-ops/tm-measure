@@ -34,9 +34,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readPdfPages } from "@/lib/readPdfPages";
 import {
-  extractContentStreams,
-  parseContentStream,
   calibrateScale,
   detectWallsInPaths,
   detectWalls,
@@ -149,8 +148,7 @@ export default function ImportPage() {
         const binary = atob(json.file.base64 as string);
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-        const streams = await extractContentStreams(bytes);
-        const parsed = streams.map(parseContentStream);
+        const parsed = await readPdfPages(bytes);
         setPages(parsed);
         // The busiest page is nearly always a plan, so start there
         // rather than on the drawing register.

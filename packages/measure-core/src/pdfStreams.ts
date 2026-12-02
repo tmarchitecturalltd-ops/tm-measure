@@ -46,24 +46,26 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array | null> {
   if (!g.DecompressionStream) return null;
   for (const format of ["deflate", "deflate-raw"]) {
     try {
+      /*
+       * Await the writes, and read the whole thing in one go.
+       *
+       * The first version fired the write and close without
+       * awaiting and then pulled from the reader. On a stream the
+       * decompressor rejected, nothing ever came back and nothing
+       * ever errored either: the page sat on "Reading the PDF…"
+       * for ever. Response().arrayBuffer() settles either way.
+       */
       const ds = new g.DecompressionStream(format);
       const writer = ds.writable.getWriter();
-      void writer.write(bytes);
-      void writer.close();
-      const chunks: Uint8Array[] = [];
-      const reader = ds.readable.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) chunks.push(value);
-      }
-      const total = chunks.reduce((s, c) => s + c.length, 0);
-      const out = new Uint8Array(total);
-      let at = 0;
-      for (const c of chunks) {
-        out.set(c, at);
-        at += c.length;
-      }
+      const pump = (async () => {
+        await writer.write(bytes);
+        await writer.close();
+      })().catch(() => undefined);
+      const buf = await new Response(
+        ds.readable as unknown as BodyInit,
+      ).arrayBuffer();
+      await pump;
+      const out = new Uint8Array(buf);
       if (out.length) return out;
     } catch {
       // Wrong format for this stream; try the next, then give up.
@@ -94,7 +96,20 @@ export async function extractContentStreams(
 
   let at = 0;
   for (;;) {
-    const s = indexOfBytes(bytes, "stream", at);
+    /*
+     * "stream", but not the tail of "endstream".
+     *
+     * Searching for the bare word matched inside every endstream
+     * too, so each real stream was followed by a phantom one whose
+     * bytes began mid-file. Nothing inflated and the extractor
+     * found no pages at all.
+     */
+    let s = indexOfBytes(bytes, "stream", at);
+    while (s >= 3) {
+      const prev = DEC.decode(bytes.subarray(s - 3, s));
+      if (prev !== "end") break;
+      s = indexOfBytes(bytes, "stream", s + 6);
+    }
     if (s < 0) break;
     // Skip the EOL after the keyword: \r\n or \n.
     let start = s + 6;
