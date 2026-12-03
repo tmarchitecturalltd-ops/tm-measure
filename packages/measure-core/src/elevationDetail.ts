@@ -1,0 +1,299 @@
+/**
+ * Elevations that look like elevations.
+ *
+ * Ours were outlines: a box for the house, a box for each window, a
+ * line on the ground. Charlie's gallery set is a different thing —
+ * brick coursing across every wall, tile hatching down every roof
+ * slope, windows with frames, mullions and cills, doors with panels,
+ * chimneys with pots, overall dimensions in red and the practice's
+ * NB note in the corner.
+ *
+ * That difference is not decoration. A planning officer looks at an
+ * elevation to see what the street will see, and a flat rectangle
+ * with four smaller rectangles in it does not tell them whether the
+ * thing is brick or render, tiled or flat, or where the openings
+ * actually sit in the wall.
+ *
+ * ── Hatching, honestly ────────────────────────────────────────────
+ *
+ * The coursing drawn here is representational: courses at 75 mm,
+ * stretcher bond, tiles at 265 mm gauge. It says "brick" and "tile"
+ * at a glance, which is what an elevation is for. It is not a
+ * setting-out drawing and nobody should count the courses on it.
+ */
+
+export type DPt = { x: number; y: number };
+export type DLine = { a: DPt; b: DPt; layer: "line" | "hatch" | "dim" | "note" };
+
+/*
+ * Coursing at 300 mm, not 75.
+ *
+ * A brick course is 75 mm and drawing every one of them is exactly
+ * what the first attempt did: 7,000 lines on one sheet, and at 1:100
+ * the elevations came out as solid blocks of ink. Charlie's gallery
+ * sheets band the brickwork rather than count it -- the drawing has
+ * to say "brick" at arm's length, not survive being counted.
+ *
+ * Every fourth course, and no perpends, reads as masonry and leaves
+ * the openings visible, which is the whole point of the elevation.
+ */
+const COURSE_MM = 300;
+/** Tile gauge — the exposed part of a plain tile. */
+const TILE_GAUGE_MM = 400;
+const TILE_WIDTH_MM = 500;
+
+const mm = (v: number) => v / 1000;
+
+/**
+ * Brick coursing across a rectangle of wall.
+ *
+ * Stretcher bond: horizontal courses, with the perpend joints on
+ * alternate courses offset by half a brick. Clipped to the
+ * rectangle, so it stops where the wall stops rather than running
+ * under the windows.
+ */
+export function brickHatch(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  holes: { x0: number; y0: number; x1: number; y1: number }[] = [],
+): DLine[] {
+  const out: DLine[] = [];
+  const course = mm(COURSE_MM);
+  const brick = mm(225);
+
+  const clear = (px: number, py: number) =>
+    !holes.some((h) => px > h.x0 && px < h.x1 && py > h.y0 && py < h.y1);
+
+  let row = 0;
+  for (let y = y0; y <= y1 + 1e-9; y += course, row += 1) {
+    // The course line itself, broken around openings.
+    let runStart: number | null = null;
+    for (let x = x0; x <= x1 + 1e-9; x += 0.05) {
+      const ok = clear(x, y + course / 2) && clear(x, y - course / 2);
+      if (ok && runStart === null) runStart = x;
+      if ((!ok || x + 0.05 > x1) && runStart !== null) {
+        if (x - runStart > 0.08) {
+          out.push({ a: { x: runStart, y }, b: { x, y }, layer: "hatch" });
+        }
+        runStart = null;
+      }
+    }
+    // Perpends every other band only, as a texture rather than a
+    // bond pattern: enough to read as brick, few enough to see
+    // through.
+    if (row % 2 === 0) {
+      const offset = brick / 2;
+      for (let x = x0 + offset; x <= x1; x += brick * 4) {
+        if (!clear(x, y + course / 2)) continue;
+        out.push({
+          a: { x, y },
+          b: { x, y: Math.min(y + course, y1) },
+          layer: "hatch",
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Plain tiling down a roof slope, drawn as a parallelogram of
+ * courses between the eaves line and the ridge.
+ */
+export function tileHatch(
+  eavesLeft: DPt,
+  eavesRight: DPt,
+  ridgeLeft: DPt,
+  ridgeRight: DPt,
+): DLine[] {
+  const out: DLine[] = [];
+  const height = Math.min(ridgeLeft.y, ridgeRight.y) - eavesLeft.y;
+  if (height <= 0) return out;
+  const gauge = mm(TILE_GAUGE_MM);
+  const rows = Math.max(1, Math.floor(height / gauge));
+
+  for (let r = 1; r <= rows; r += 1) {
+    const t = (r * gauge) / height;
+    const a = {
+      x: eavesLeft.x + (ridgeLeft.x - eavesLeft.x) * t,
+      y: eavesLeft.y + (ridgeLeft.y - eavesLeft.y) * t,
+    };
+    const b = {
+      x: eavesRight.x + (ridgeRight.x - eavesRight.x) * t,
+      y: eavesRight.y + (ridgeRight.y - eavesRight.y) * t,
+    };
+    out.push({ a, b, layer: "hatch" });
+
+    // Vertical joints, staggered course to course.
+    const width = Math.hypot(b.x - a.x, b.y - a.y);
+    const step = mm(TILE_WIDTH_MM);
+    const stagger = r % 2 === 0 ? step / 2 : 0;
+    for (let d = stagger; d < width; d += step) {
+      const f = d / width;
+      const p = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
+      const prevT = ((r - 1) * gauge) / height;
+      const pa = {
+        x: eavesLeft.x + (ridgeLeft.x - eavesLeft.x) * prevT,
+        y: eavesLeft.y + (ridgeLeft.y - eavesLeft.y) * prevT,
+      };
+      const pb = {
+        x: eavesRight.x + (ridgeRight.x - eavesRight.x) * prevT,
+        y: eavesRight.y + (ridgeRight.y - eavesRight.y) * prevT,
+      };
+      const q = {
+        x: pa.x + (pb.x - pa.x) * f,
+        y: pa.y + (pb.y - pa.y) * f,
+      };
+      out.push({ a: p, b: q, layer: "hatch" });
+    }
+  }
+  return out;
+}
+
+/**
+ * A window: frame, sash subdivision and a cill that projects.
+ *
+ * Mullions every 700 mm or so, which is roughly where a real window
+ * puts them and keeps a 3 m bifold from being drawn as one sheet of
+ * glass.
+ */
+export function windowDetail(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  opts: { transomAt?: number; cill?: boolean } = {},
+): DLine[] {
+  const out: DLine[] = [];
+  const box = (a: number, b: number, c: number, d: number) => {
+    out.push(
+      { a: { x: a, y: b }, b: { x: c, y: b }, layer: "line" },
+      { a: { x: c, y: b }, b: { x: c, y: d }, layer: "line" },
+      { a: { x: c, y: d }, b: { x: a, y: d }, layer: "line" },
+      { a: { x: a, y: d }, b: { x: a, y: b }, layer: "line" },
+    );
+  };
+
+  box(x0, y0, x1, y1);
+  const f = mm(60); // frame
+  box(x0 + f, y0 + f, x1 - f, y1 - f);
+
+  const width = x1 - x0;
+  const lights = Math.max(1, Math.round(width / 0.7));
+  for (let i = 1; i < lights; i += 1) {
+    const x = x0 + (width * i) / lights;
+    out.push({ a: { x, y: y0 + f }, b: { x, y: y1 - f }, layer: "line" });
+  }
+
+  if (opts.transomAt && opts.transomAt > y0 && opts.transomAt < y1) {
+    out.push({
+      a: { x: x0 + f, y: opts.transomAt },
+      b: { x: x1 - f, y: opts.transomAt },
+      layer: "line",
+    });
+  }
+
+  if (opts.cill !== false) {
+    const over = mm(50);
+    out.push(
+      { a: { x: x0 - over, y: y0 }, b: { x: x1 + over, y: y0 }, layer: "line" },
+      {
+        a: { x: x0 - over, y: y0 - mm(60) },
+        b: { x: x1 + over, y: y0 - mm(60) },
+        layer: "line",
+      },
+      {
+        a: { x: x0 - over, y: y0 },
+        b: { x: x0 - over, y: y0 - mm(60) },
+        layer: "line",
+      },
+      {
+        a: { x: x1 + over, y: y0 },
+        b: { x: x1 + over, y: y0 - mm(60) },
+        layer: "line",
+      },
+    );
+  }
+
+  return out;
+}
+
+/** A panelled door, with its frame and two panels. */
+export function doorDetail(x0: number, y0: number, x1: number, y1: number): DLine[] {
+  const out: DLine[] = [];
+  const f = mm(60);
+  const box = (a: number, b: number, c: number, d: number) =>
+    out.push(
+      { a: { x: a, y: b }, b: { x: c, y: b }, layer: "line" },
+      { a: { x: c, y: b }, b: { x: c, y: d }, layer: "line" },
+      { a: { x: c, y: d }, b: { x: a, y: d }, layer: "line" },
+      { a: { x: a, y: d }, b: { x: a, y: b }, layer: "line" },
+    );
+  box(x0, y0, x1, y1);
+  box(x0 + f, y0 + f, x1 - f, y1 - f);
+  const midY = y0 + (y1 - y0) * 0.55;
+  box(x0 + 3 * f, y0 + 3 * f, x1 - 3 * f, midY - f);
+  box(x0 + 3 * f, midY + f, x1 - 3 * f, y1 - 3 * f);
+  return out;
+}
+
+/** A chimney stack with its pot, hatched as brick. */
+export function chimneyDetail(
+  x0: number,
+  baseY: number,
+  width: number,
+  height: number,
+): DLine[] {
+  const x1 = x0 + width;
+  const topY = baseY + height;
+  const out: DLine[] = [
+    { a: { x: x0, y: baseY }, b: { x: x0, y: topY }, layer: "line" },
+    { a: { x: x1, y: baseY }, b: { x: x1, y: topY }, layer: "line" },
+    { a: { x: x0, y: topY }, b: { x: x1, y: topY }, layer: "line" },
+    // Corbelled course near the top, as on the gallery sheets.
+    {
+      a: { x: x0 - mm(50), y: topY - mm(300) },
+      b: { x: x1 + mm(50), y: topY - mm(300) },
+      layer: "line",
+    },
+  ];
+  out.push(...brickHatch(x0, baseY, x1, topY - mm(300)));
+
+  // Pot, centred.
+  const pw = Math.min(mm(300), width * 0.4);
+  const px = x0 + (width - pw) / 2;
+  out.push(
+    { a: { x: px, y: topY }, b: { x: px, y: topY + mm(450) }, layer: "line" },
+    {
+      a: { x: px + pw, y: topY },
+      b: { x: px + pw, y: topY + mm(450) },
+      layer: "line",
+    },
+    {
+      a: { x: px, y: topY + mm(450) },
+      b: { x: px + pw, y: topY + mm(450) },
+      layer: "line",
+    },
+  );
+  return out;
+}
+
+/**
+ * The practice's NB note, as it appears on every gallery sheet.
+ *
+ * Worth carrying over verbatim in substance: it is the sentence that
+ * makes clear a drawing from someone else's measurements is not a
+ * measured survey, which is exactly what ours are.
+ */
+export const NB_NOTE = [
+  "NB:",
+  "ALTHOUGH EVERY EFFORT IS MADE TO ENSURE",
+  "THE ACCURACY OF THESE PLANS,",
+  "THE MEASUREMENTS ARE NOT GUARANTEED.",
+  "ONE SHOULD RETAKE MEASUREMENTS AGAIN.",
+  "THE PLANS HAVE BEEN DRAWN AS PER WHAT WAS",
+  "VISIBLE UPON A SITE VISIT. THE INTEGRITY OF LOAD",
+  "BEARINGS SHOULD BE CHECKED",
+];

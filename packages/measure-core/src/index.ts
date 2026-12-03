@@ -23,3 +23,4 @@ export * from "./pdfPlan";
 export * from "./pdfStreams";
 export * from "./sectionPlan";
 export * from "./sheet";
+export * from "./elevationDetail";

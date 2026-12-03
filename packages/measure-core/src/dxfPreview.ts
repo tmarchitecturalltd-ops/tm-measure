@@ -109,7 +109,11 @@ export function parseDxf(dxf: string): DxfParsed {
  * the same thing in both.
  */
 function colourFor(layer: string): string {
-  if (/-PROP|-ELEV-NEW|-BEAMS|-OPENINGS|-DIMS/.test(layer)) return "#ff4d4d";
+  // Dimensions green, annotation red, geometry white — the same
+  // convention the DXF layers carry, so the preview and CAD agree.
+  if (/-DIMS/.test(layer)) return "#4ade80";
+  if (/-NOTES|-COMPLIANCE/.test(layer)) return "#ff4d4d";
+  if (/-ELEV-NEW|-PROP-WALLS|-PROP-OPENINGS|-BEAMS/.test(layer)) return "#ff8f8f";
   if (/-NOTES|-COMPLIANCE|-TEXT/.test(layer)) return "#b9c0c8";
   return "#ffffff";
 }

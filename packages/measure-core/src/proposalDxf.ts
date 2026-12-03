@@ -22,6 +22,13 @@
 
 import type { Pt } from "./splitRooms.ts";
 import {
+  brickHatch,
+  tileHatch,
+  windowDetail,
+  doorDetail,
+  NB_NOTE,
+} from "./elevationDetail.ts";
+import {
   buildSection,
   buildJoistLayout,
   steelCallout,
@@ -386,6 +393,23 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
         z: top + 4 - y,
       });
 
+      /*
+       * Drawn as a wall, not as a rectangle.
+       *
+       * The outline version told a planning officer nothing about
+       * what the street would see -- brick or render, tiled or
+       * flat, where the openings sit in the wall. Charlie's gallery
+       * sheets carry coursing across every elevation, and the
+       * difference between those drawings and ours was most of why
+       * his look like drawings.
+       */
+      const holes = el.existing.openings.map((o) => ({
+        x0: o.u0,
+        y0: o.y0,
+        x1: o.u1,
+        y1: o.y1,
+      }));
+
       for (const st of el.existing.storeys) {
         const c = [
           at(st.u0, st.y0),
@@ -394,16 +418,20 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
           at(st.u0, st.y1),
         ];
         out.push(...polyline(PROP_LAYER.elev, c));
+        for (const h of brickHatch(st.u0, st.y0, st.u1, st.y1, holes)) {
+          out.push(line(PROP_LAYER.elev, at(h.a.x, h.a.y), at(h.b.x, h.b.y)));
+        }
       }
       for (const o of el.existing.openings) {
-        out.push(
-          ...polyline(PROP_LAYER.elev, [
-            at(o.u0, o.y0),
-            at(o.u1, o.y0),
-            at(o.u1, o.y1),
-            at(o.u0, o.y1),
-          ]),
-        );
+        // A window gets a frame, lights and a cill; a hole at floor
+        // level is a door and gets panels.
+        const detail =
+          o.y0 < 0.3
+            ? doorDetail(o.u0, o.y0, o.u1, o.y1)
+            : windowDetail(o.u0, o.y0, o.u1, o.y1);
+        for (const d of detail) {
+          out.push(line(PROP_LAYER.elev, at(d.a.x, d.a.y), at(d.b.x, d.b.y)));
+        }
       }
 
       if (el.newWork) {
@@ -416,11 +444,31 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
             at(n.u0, n.y1),
           ]),
         );
+        for (const h of brickHatch(n.u0, n.y0, n.u1, n.y1)) {
+          out.push(line(PROP_LAYER.elevNew, at(h.a.x, h.a.y), at(h.b.x, h.b.y)));
+        }
         if (el.ridge) {
           out.push(
             line(PROP_LAYER.elevNew, at(n.u0, n.y1), at(el.ridge.u, el.ridge.y)),
             line(PROP_LAYER.elevNew, at(el.ridge.u, el.ridge.y), at(n.u1, n.y1)),
           );
+          // Tiles on the new slope, both sides of the ridge.
+          for (const t of [
+            ...tileHatch(
+              { x: n.u0, y: n.y1 },
+              { x: el.ridge.u, y: n.y1 },
+              { x: el.ridge.u, y: el.ridge.y },
+              { x: el.ridge.u, y: el.ridge.y },
+            ),
+            ...tileHatch(
+              { x: el.ridge.u, y: n.y1 },
+              { x: n.u1, y: n.y1 },
+              { x: el.ridge.u, y: el.ridge.y },
+              { x: el.ridge.u, y: el.ridge.y },
+            ),
+          ]) {
+            out.push(line(PROP_LAYER.elevNew, at(t.a.x, t.a.y), at(t.b.x, t.b.y)));
+          }
         }
         for (const o of el.newOpenings) {
           out.push(
@@ -435,6 +483,22 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
       }
 
       out.push(line(PROP_LAYER.elev, at(-0.6, 0), at(w + 0.6, 0)));
+
+      /* Overall width and height, in red, as on the gallery sheets. */
+      {
+        const topY = Math.max(
+          ...el.existing.storeys.map((st) => st.y1),
+          el.ridge ? el.ridge.y : 0,
+        );
+        out.push(
+          line(PROP_LAYER.dims, at(0, -0.45), at(w, -0.45)),
+          line(PROP_LAYER.dims, at(0, -0.6), at(0, -0.3)),
+          line(PROP_LAYER.dims, at(w, -0.6), at(w, -0.3)),
+          text(PROP_LAYER.dims, at(w / 2 - 0.4, -0.75), 130, (w * 1000).toFixed(0)),
+          line(PROP_LAYER.dims, at(w + 0.5, 0), at(w + 0.5, topY)),
+          text(PROP_LAYER.dims, at(w + 0.65, topY / 2), 130, (topY * 1000).toFixed(0)),
+        );
+      }
       out.push(
         text(
           PROP_LAYER.elev,
@@ -452,6 +516,19 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
     }
   }
 
+
+  /* The practice's NB note, as on every gallery sheet. */
+  if (input.elevations?.length) {
+    let noteY = 0;
+    for (const nb of NB_NOTE) {
+      out.push(
+        /* Left of the plans, clear of them. Dropping it at x=0 put
+           the whole note across the proposed kitchen. */
+        text(PROP_LAYER.notes, { x: -22, z: noteY - 1 }, nb === "NB:" ? 150 : 120, nb),
+      );
+      noteY += 0.35;
+    }
+  }
 
   /* ── The section ────────────────────────────────────────────────
    *
