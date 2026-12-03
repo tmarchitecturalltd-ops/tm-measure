@@ -269,18 +269,55 @@ export default function ImportPage() {
         if (best >= 0) setWalls(walls.filter((_, i) => i !== best));
         return;
       }
+      /*
+       * Snap to what is already there.
+       *
+       * A room closes only if its walls share corners. Clicking by
+       * eye lands you 50 mm out every time, the loop never closes,
+       * and the room count stays at nought however carefully you
+       * draw -- which is exactly what happened the first time this
+       * was used. So every click is pulled to the nearest existing
+       * wall end within 400 mm.
+       */
+      const snap = (q: { x: number; z: number }) => {
+        let best = q;
+        let bestD = 0.4;
+        for (const w of walls) {
+          for (const e of [w.a, w.b]) {
+            const d = Math.hypot(e.x - q.x, e.z - q.z);
+            if (d < bestD) {
+              bestD = d;
+              best = e;
+            }
+          }
+        }
+        return best;
+      };
+
       if (!drawing) {
-        setDrawing(p);
+        setDrawing(snap(p));
         return;
       }
       // Second click finishes a wall. Snap to square: a wall a few
       // degrees off is a wall that will not close a room.
-      const dx = p.x - drawing.x;
-      const dz = p.z - drawing.z;
-      const end =
-        Math.abs(dx) > Math.abs(dz)
-          ? { x: p.x, z: drawing.z }
-          : { x: drawing.x, z: p.z };
+      const snapped = snap(p);
+      const dx = snapped.x - drawing.x;
+      const dz = snapped.z - drawing.z;
+      /*
+       * Square, unless the snap says otherwise.
+       *
+       * Forcing every wall to horizontal or vertical is right for a
+       * house and wrong for a corner that was snapped to a real
+       * point: moving it to square would undo the snap and reopen
+       * the gap. So a snapped end is taken as given.
+       */
+      const snappedToSomething =
+        Math.hypot(snapped.x - p.x, snapped.z - p.z) > 1e-6;
+      const end = snappedToSomething
+        ? snapped
+        : Math.abs(dx) > Math.abs(dz)
+          ? { x: snapped.x, z: drawing.z }
+          : { x: drawing.x, z: snapped.z };
       if (Math.hypot(end.x - drawing.x, end.z - drawing.z) > 0.3) {
         setWalls([...walls, { a: drawing, b: end, thicknessM: 0.1 }]);
       }
@@ -502,6 +539,19 @@ export default function ImportPage() {
                     strokeLinecap="round"
                   />
                 ))}
+                {/* Wall ends, so it is obvious what a click will
+                    snap to rather than a matter of luck. */}
+                {walls.flatMap((w, i) =>
+                  [w.a, w.b].map((e, k) => (
+                    <circle
+                      key={`e${i}-${k}`}
+                      cx={X(e)}
+                      cy={Y(e)}
+                      r={2}
+                      fill="#36d399"
+                    />
+                  )),
+                )}
                 {drawing && hover && (
                   <line
                     x1={X(drawing)}
