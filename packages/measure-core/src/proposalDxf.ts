@@ -169,6 +169,60 @@ export type ProposalDxfInput = {
   status?: "Preliminary" | "For planning" | "For building regulations" | "For construction";
 };
 
+
+/*
+ * ── Laying the sheet out ──────────────────────────────────────────
+ *
+ * Every block was placed by arithmetic at the point it was drawn --
+ * "four metres below the rooms", "to the right of the section" --
+ * and each time something new went on the sheet those guesses went
+ * stale. The joist layout landed on the elevations, the block plan
+ * sat thirty metres out on its own, and the gaps between bands were
+ * whatever the last edit left behind.
+ *
+ * Measuring a block after it is drawn and moving it where it should
+ * go is the only arrangement that survives the next addition. These
+ * two functions are what make that possible: read the extent of a
+ * run of entities, and shift that run bodily.
+ */
+function blockBounds(rows: string[]): { x0: number; y0: number; x1: number; y1: number } | null {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const row of rows) {
+    const lines = row.split("\n");
+    for (let i = 0; i + 1 < lines.length; i += 2) {
+      const code = Number(lines[i]);
+      const value = Number(lines[i + 1]);
+      if (!Number.isFinite(value)) continue;
+      if (code === 10 || code === 11) {
+        x0 = Math.min(x0, value);
+        x1 = Math.max(x1, value);
+      } else if (code === 20 || code === 21) {
+        y0 = Math.min(y0, value);
+        y1 = Math.max(y1, value);
+      }
+    }
+  }
+  return Number.isFinite(x0) ? { x0, y0, x1, y1 } : null;
+}
+
+/** Move a run of entities by dx, dy in millimetres. */
+function translateBlock(rows: string[], dx: number, dy: number): string[] {
+  return rows.map((row) => {
+    const lines = row.split("\n");
+    for (let i = 0; i + 1 < lines.length; i += 2) {
+      const code = Number(lines[i]);
+      const value = Number(lines[i + 1]);
+      if (!Number.isFinite(value)) continue;
+      if (code === 10 || code === 11) lines[i + 1] = (value + dx).toFixed(2);
+      else if (code === 20 || code === 21) lines[i + 1] = (value + dy).toFixed(2);
+    }
+    return lines.join("\n");
+  });
+}
+
 export function buildProposalDxf(input: ProposalDxfInput): string {
   const prepared = squareToSheet(
     squareRoomsForDrawing(input.entries.filter((e) => e.anchor)),
@@ -219,6 +273,11 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
   out.push(pair(0, "ENDTAB"), pair(0, "ENDSEC"));
 
   out.push(pair(0, "SECTION"), pair(2, "ENTITIES"));
+  // Where each band of the drawing starts, so it can be moved
+  // into place once its real size is known.
+  const marks: { name: string; from: number }[] = [];
+  const mark = (name: string) => marks.push({ name, from: out.length });
+  mark("plans");
 
   // ── Existing ────────────────────────────────────────────────────
   for (const e of prepared) {
@@ -292,6 +351,17 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
     ),
   );
 
+  /*
+   * The specification is a column, not a band.
+   *
+   * It was emitted as part of the plan band, so the band's measured
+   * height became the length of the specification -- forty metres of
+   * text with a seven-metre house at the top of it, and every other
+   * band pushed below all that white paper. Marking it separately
+   * lets the layout stand it beside the drawings instead.
+   */
+  mark("spec");
+
   // ── Written blocks, down the right-hand side ────────────────────
   const right = Math.max(...prepared.flatMap((e) => roomOutlineM(e)).map((p) => p.x), ...ext.outline.map((p) => p.x)) + 2;
   const top = Math.min(...prepared.flatMap((e) => roomOutlineM(e)).map((p) => p.z), ...ext.outline.map((p) => p.z));
@@ -361,6 +431,7 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
    */
   const schedule: ScheduleRow[] = [];
 
+  mark("elevations");
   if (input.elevations?.length) {
     /*
      * Below everything above them, not just below the plan.
@@ -380,8 +451,17 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
       ...prepared.flatMap((e) => roomOutlineM(e)).map((p) => p.x),
       ...ext.outline.map((p) => p.x),
     );
+    /*
+     * Also drawn at the origin now.
+     *
+     * Hanging the elevations four metres under the plan left a
+     * thirty-metre hole inside the band once the layout pass
+     * started moving whole bands around: the gap was measured as
+     * part of the block.
+     */
     let cursor = planLeft;
-    const top = planBottom + 4;
+    const top = 0;
+    void planBottom;
 
     for (const el of input.elevations) {
       /*
@@ -657,6 +737,7 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
   }
 
 
+  mark("extras");
   /* The practice's NB note, as on every gallery sheet. */
   if (input.elevations?.length) {
     let noteY = 0;
@@ -670,6 +751,7 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
     }
   }
 
+  mark("section");
   /* ── The section ────────────────────────────────────────────────
    *
    * Charlie's first look at these drawings said they were basic and
@@ -735,7 +817,15 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
      * specification column. Drawings go down the sheet, notes stay
      * on the right, and nothing shares a band with anything else.
      */
-    const baseY = lowest - 9;
+    /*
+     * Drawn at the origin; the layout pass puts it in place.
+     *
+     * Measuring the lowest point and dropping below it was right
+     * when each band placed itself. Now that every band is measured
+     * and moved afterwards, doing both applied the offset twice and
+     * the sheet grew to 140 m tall.
+     */
+    const baseY = 0;
     const at = (p: Pt): Pt => ({ x: originX + p.x, z: -(baseY + p.z) });
 
     for (const l of sec.lines) {
@@ -776,7 +866,7 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
       input.extension.depthM,
       input.extension.widthM,
     );
-    const joistBaseY = baseY - sec.heightM - 5;
+    const joistBaseY = baseY - sec.heightM - 4;
     const jat = (p: Pt): Pt => ({ x: originX + p.x, z: -(joistBaseY + p.z) });
     out.push(
       ...polyline(JOIST_LAYER, [
@@ -907,6 +997,7 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
         out.push(text(PROP_LAYER.dims, t.at, t.heightMm, t.text));
       }
 
+      mark("blockplan");
       /* Block plan, indicative, with the licence warning on it. */
       const footprint = prepared.flatMap((e) => roomOutlineM(e));
       const hull = [
@@ -920,7 +1011,7 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
         rearBoundaryM: input.rearBoundaryM,
         sideBoundaryM: input.sideBoundaryM,
       });
-      const bx = Math.min(...xs) - 30;
+      const bx = 0;
       const shift = (p: Pt): Pt => ({ x: p.x + bx, z: p.z });
       for (const l of bp.lines) out.push(line(PROP_LAYER.walls, shift(l.a), shift(l.b)));
       for (const t of bp.texts) {
@@ -938,6 +1029,67 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
     for (const row of scheduleLines(schedule)) {
       out.push(text(PROP_LAYER.notes, { x: Math.min(...xs, 0) - 30, z: sy }, 120, row));
       sy += 0.4;
+    }
+  }
+
+  /*
+   * Arrange the bands before the border goes round them.
+   *
+   * Each block is measured where it was drawn and moved to sit
+   * under the one above with a constant gap. The border is drawn
+   * afterwards so it fits what is actually there.
+   */
+  {
+    const GAP = 6000; // 6 m between bands, in drawing millimetres
+    marks.push({ name: "end", from: out.length });
+
+    /*
+     * Drawings stack down the left; the specification stands beside
+     * them. Stacking everything, the spec included, is what made the
+     * sheet forty metres of text with a house at the top.
+     */
+    const spec = marks.findIndex((m) => m.name === "spec");
+    let cursorY = 0;
+    for (let i = 0; i < marks.length - 1; i += 1) {
+      if (i === spec) continue;
+      const rows = out.slice(marks[i].from, marks[i + 1].from);
+      const b = blockBounds(rows);
+      if (!b) continue;
+      if (cursorY === 0) {
+        cursorY = b.y0 - GAP;
+        continue;
+      }
+      /*
+       * Left-aligned as well as stacked.
+       *
+       * Bands kept whatever x they were drawn at, so the block plan
+       * sat thirty metres out on its own and the sheet was mostly
+       * empty paper. Every band now starts at the same margin.
+       */
+      const dy = cursorY - b.y1;
+      const dx = -b.x0;
+      const moved = translateBlock(rows, dx, dy);
+      for (let k = 0; k < moved.length; k += 1) out[marks[i].from + k] = moved[k];
+      cursorY = b.y0 + dy - GAP;
+    }
+
+    // The specification, to the right of everything now placed and
+    // aligned with the top of the sheet.
+    if (spec >= 0) {
+      const drawings: string[] = [];
+      for (let i = 0; i < marks.length - 1; i += 1) {
+        if (i === spec) continue;
+        drawings.push(...out.slice(marks[i].from, marks[i + 1].from));
+      }
+      const db = blockBounds(drawings);
+      const rows = out.slice(marks[spec].from, marks[spec + 1].from);
+      const sb = blockBounds(rows);
+      if (db && sb) {
+        const moved = translateBlock(rows, db.x1 + 4000 - sb.x0, db.y1 - sb.y1);
+        for (let k = 0; k < moved.length; k += 1) {
+          out[marks[spec].from + k] = moved[k];
+        }
+      }
     }
   }
 
