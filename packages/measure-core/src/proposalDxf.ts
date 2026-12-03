@@ -661,9 +661,24 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
      * unreadably small when fitted to a page. The gap is now
      * measured from what is actually drawn, and it is one bay.
      */
+    /*
+     * Below everything already on the sheet, whatever that is.
+     *
+     * Measuring the drop from the rooms alone ignored the
+     * elevations, which sit in their own band under the plan -- so
+     * the joist layout came down on top of them and the rear
+     * elevation had a grid across it. Reading the lowest point
+     * actually drawn is the only measurement that cannot go stale
+     * as more is added.
+     */
     let lowest = 0;
-    for (const e of prepared) {
-      for (const p of roomOutlineM(e)) lowest = Math.min(lowest, -p.z);
+    for (const row of out) {
+      const ys = row.match(/\n(?:20|21)\n(-?[\d.]+)/g);
+      if (!ys) continue;
+      for (const hit of ys) {
+        const v = Number(hit.split("\n")[2]);
+        if (Number.isFinite(v)) lowest = Math.min(lowest, v / 1000);
+      }
     }
     /*
      * Placed in drawn coordinates, not model ones.
