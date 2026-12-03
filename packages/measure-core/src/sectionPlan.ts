@@ -181,7 +181,7 @@ export function buildSection(
     add(ridge, { x: x1, z: eavesM });
     notes.push({
       at: { x: ridge.x, z: heightM + 0.2 },
-      text: "Roof pitch assumed — confirm on survey",
+      text: "Roof pitch assumed 35\u00b0 — confirm on survey",
     });
   }
 

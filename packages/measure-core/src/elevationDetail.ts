@@ -349,13 +349,15 @@ export const NB_NOTE = [
  * street sees and not what a planning officer will accept.
  *
  * Drawing a roof from the house form is a better answer than
- * drawing none, provided the drawing says so. 40 degrees is the
+ * drawing none, provided the drawing says so. 35 degrees is the
  * common UK pitch and what Charlie's gallery houses sit at; gabled
  * where the house is terraced or semi-detached, hipped where it is
  * detached, because that is how they are usually built.
  */
 export const ASSUMED_ROOF = {
-  pitchDeg: 40,
+  // 35, on Harry's instruction: the practice assumes it on every
+  // pitched roof it has not measured.
+  pitchDeg: 35,
   eavesOverhangM: 0.3,
   /** Stack width and how far it stands above the ridge. */
   chimneyWidthM: 0.9,
