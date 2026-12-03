@@ -1040,52 +1040,66 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
    * afterwards so it fits what is actually there.
    */
   {
-    const GAP = 6000; // 6 m between bands, in drawing millimetres
+    /*
+     * Two columns, shortest first.
+     *
+     * Stacking every band in one column left the right-hand two
+     * thirds of the sheet empty and the drawings small. Packing
+     * them into two columns -- each new band going under whichever
+     * column is currently shorter -- fills the paper and lets the
+     * same sheet be read at a bigger scale.
+     */
+    const GAP = 3500;
+    const COL_GAP = 5000;
     marks.push({ name: "end", from: out.length });
 
-    /*
-     * Drawings stack down the left; the specification stands beside
-     * them. Stacking everything, the spec included, is what made the
-     * sheet forty metres of text with a house at the top.
-     */
     const spec = marks.findIndex((m) => m.name === "spec");
-    let cursorY = 0;
+    const bands: { from: number; to: number; b: NonNullable<ReturnType<typeof blockBounds>> }[] = [];
     for (let i = 0; i < marks.length - 1; i += 1) {
       if (i === spec) continue;
       const rows = out.slice(marks[i].from, marks[i + 1].from);
       const b = blockBounds(rows);
-      if (!b) continue;
-      if (cursorY === 0) {
-        cursorY = b.y0 - GAP;
-        continue;
-      }
-      /*
-       * Left-aligned as well as stacked.
-       *
-       * Bands kept whatever x they were drawn at, so the block plan
-       * sat thirty metres out on its own and the sheet was mostly
-       * empty paper. Every band now starts at the same margin.
-       */
-      const dy = cursorY - b.y1;
-      const dx = -b.x0;
-      const moved = translateBlock(rows, dx, dy);
-      for (let k = 0; k < moved.length; k += 1) out[marks[i].from + k] = moved[k];
-      cursorY = b.y0 + dy - GAP;
+      if (b) bands.push({ from: marks[i].from, to: marks[i + 1].from, b });
     }
 
-    // The specification, to the right of everything now placed and
-    // aligned with the top of the sheet.
-    if (spec >= 0) {
-      const drawings: string[] = [];
-      for (let i = 0; i < marks.length - 1; i += 1) {
-        if (i === spec) continue;
-        drawings.push(...out.slice(marks[i].from, marks[i + 1].from));
+    const widest = Math.max(...bands.map((x) => x.b.x1 - x.b.x0), 1);
+    const colX = [0, widest + COL_GAP];
+    const colY = [0, 0];
+
+    for (const band of bands) {
+      // The wider half of a pair of plans deserves the full width,
+      // so anything close to the widest band spans both columns.
+      const spans = band.b.x1 - band.b.x0 > widest * 0.75;
+      const col = spans
+        ? 0
+        : colY[0] >= colY[1]
+          ? 0
+          : 1;
+      const targetY = spans ? Math.min(colY[0], colY[1]) : colY[col];
+      const dx = colX[spans ? 0 : col] - band.b.x0;
+      const dy = targetY - band.b.y1;
+      const moved = translateBlock(out.slice(band.from, band.to), dx, dy);
+      for (let k = 0; k < moved.length; k += 1) out[band.from + k] = moved[k];
+      const bottom = band.b.y0 + dy - GAP;
+      if (spans) {
+        colY[0] = bottom;
+        colY[1] = bottom;
+      } else {
+        colY[col] = bottom;
       }
-      const db = blockBounds(drawings);
+    }
+
+    // The specification stands to the right of both columns, top
+    // aligned with the first drawing.
+    if (spec >= 0) {
       const rows = out.slice(marks[spec].from, marks[spec + 1].from);
       const sb = blockBounds(rows);
-      if (db && sb) {
-        const moved = translateBlock(rows, db.x1 + 4000 - sb.x0, db.y1 - sb.y1);
+      if (sb) {
+        const moved = translateBlock(
+          rows,
+          colX[1] + widest + COL_GAP - sb.x0,
+          0 - sb.y1,
+        );
         for (let k = 0; k < moved.length; k += 1) {
           out[marks[spec].from + k] = moved[k];
         }
