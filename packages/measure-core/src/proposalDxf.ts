@@ -471,13 +471,40 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
       input.roof ?? "flat",
     );
     // Below everything drawn so far.
+    /*
+     * Directly under the drawing, not fourteen metres below it.
+     *
+     * The first version dropped the section a fixed distance below
+     * the lowest room, which on a terrace left most of a sheet of
+     * blank paper between the plan and the section and made both
+     * unreadably small when fitted to a page. The gap is now
+     * measured from what is actually drawn, and it is one bay.
+     */
     let lowest = 0;
-    for (const e of input.entries) {
+    for (const e of prepared) {
       for (const p of roomOutlineM(e)) lowest = Math.min(lowest, -p.z);
     }
+    /*
+     * Placed in drawn coordinates, not model ones.
+     *
+     * Everything here is written through line(), which negates z to
+     * get CAD's y-up. The section is built y-up already, so passing
+     * its points straight through put it above the plan instead of
+     * below it, with the gap doubled. Converting once, here, is the
+     * only place that has to know.
+     */
     const originX = 0;
-    const originZ = -(Math.abs(lowest) + 14);
-    const at = (p: Pt): Pt => ({ x: originX + p.x, z: originZ - p.z });
+    /*
+     * Clear of the plan, and clear of the notes.
+     *
+     * Four metres looked right in the abstract and put the section
+     * through the extension on a real sheet; the joist layout,
+     * placed to the right of the section, landed underneath the
+     * specification column. Drawings go down the sheet, notes stay
+     * on the right, and nothing shares a band with anything else.
+     */
+    const baseY = lowest - 9;
+    const at = (p: Pt): Pt => ({ x: originX + p.x, z: -(baseY + p.z) });
 
     for (const l of sec.lines) {
       out.push(line(SECTION_LAYER, at(l.a), at(l.b)));
@@ -503,8 +530,8 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
       input.extension.depthM,
       input.extension.widthM,
     );
-    const jx = sec.widthM + 3;
-    const jat = (p: Pt): Pt => ({ x: originX + jx + p.x, z: originZ - p.z });
+    const joistBaseY = baseY - sec.heightM - 5;
+    const jat = (p: Pt): Pt => ({ x: originX + p.x, z: -(joistBaseY + p.z) });
     out.push(
       ...polyline(JOIST_LAYER, [
         jat({ x: 0, z: 0 }),
