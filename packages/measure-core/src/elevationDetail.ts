@@ -348,6 +348,10 @@ export function existingRoof(
     layer: "line",
   });
 
+  // Fascia and soffit before the slopes, so the roof sits on a
+  // line rather than floating off the top of the wall.
+  lines.push(...eavesDetail(u0, u1, eavesY));
+
   if (hipped) {
     // Hips come in by a quarter of the width each side.
     const inset = width * 0.25;
@@ -358,18 +362,14 @@ export function existingRoof(
       { a: l, b: r, layer: "line" },
       { a: r, b: { x: u1 + o, y: eavesY }, layer: "line" },
     );
-    lines.push(
-      ...tileHatch({ x: u0 - o, y: eavesY }, { x: u1 + o, y: eavesY }, l, r),
-    );
+
   } else {
     const apex = { x: (u0 + u1) / 2, y: ridgeY };
     lines.push(
       { a: { x: u0 - o, y: eavesY }, b: apex, layer: "line" },
       { a: apex, b: { x: u1 + o, y: eavesY }, layer: "line" },
     );
-    lines.push(
-      ...tileHatch({ x: u0 - o, y: eavesY }, { x: u1 + o, y: eavesY }, apex, apex),
-    );
+
   }
 
   if (opts.chimney !== false && form !== "flat" && form !== "maisonette") {
@@ -386,7 +386,13 @@ export function existingRoof(
         ? u1 - w - 0.2
         : (u0 + u1) / 2 - w / 2;
     lines.push(
-      ...chimneyDetail(at, eavesY - 0.4, w, ridgeY - eavesY + ASSUMED_ROOF.chimneyAboveRidgeM + 0.4),
+      ...chimneyWithPots(
+        at,
+        eavesY - 0.4,
+        w,
+        ridgeY - eavesY + ASSUMED_ROOF.chimneyAboveRidgeM + 0.4,
+        2,
+      ),
     );
   }
 
@@ -397,4 +403,153 @@ export function existingRoof(
       hipped ? "hipped" : "gabled"
     }, assumed — not surveyed. Confirm on site before submission.`,
   };
+}
+
+/*
+ * ── What a drawn elevation actually has on it ─────────────────────
+ *
+ * Charlie's own CAD, on screen, settled the question: the elevations
+ * are line drawings, not hatched ones. No brick coursing at all.
+ * What makes them read as a house is the architectural detail --
+ * quoins stepping up the corners and down the window jambs, a double
+ * line at the eaves for the fascia, a plinth band at the base, glazing
+ * bars in the door, chimneys with two or three pots.
+ *
+ * So the coursing above is kept for the odd case that wants it and
+ * is off by default, and these go on instead.
+ */
+
+/** Quoin blocks up a vertical edge: the stepped corner stones. */
+export function quoins(
+  x: number,
+  y0: number,
+  y1: number,
+  opts: { side?: "left" | "right"; blockMm?: number; projectMm?: number } = {},
+): DLine[] {
+  const out: DLine[] = [];
+  const block = mm(opts.blockMm ?? 300);
+  const proj = mm(opts.projectMm ?? 110) * (opts.side === "right" ? -1 : 1);
+
+  let i = 0;
+  for (let y = y0; y + block <= y1 + 1e-9; y += block, i += 1) {
+    // Alternate courses stand proud; the others sit back, which is
+    // what gives a quoin its stepped edge.
+    if (i % 2 === 1) continue;
+    out.push(
+      { a: { x, y }, b: { x: x - proj, y }, layer: "line" },
+      { a: { x: x - proj, y }, b: { x: x - proj, y: y + block }, layer: "line" },
+      { a: { x: x - proj, y: y + block }, b: { x, y: y + block }, layer: "line" },
+    );
+  }
+  return out;
+}
+
+/** Eaves: fascia, soffit and the roof edge over it. */
+export function eavesDetail(u0: number, u1: number, y: number): DLine[] {
+  const o = mm(300);
+  const fascia = mm(180);
+  return [
+    { a: { x: u0 - o, y }, b: { x: u1 + o, y }, layer: "line" },
+    {
+      a: { x: u0 - o, y: y + fascia },
+      b: { x: u1 + o, y: y + fascia },
+      layer: "line",
+    },
+    { a: { x: u0 - o, y }, b: { x: u0 - o, y: y + fascia }, layer: "line" },
+    { a: { x: u1 + o, y }, b: { x: u1 + o, y: y + fascia }, layer: "line" },
+  ];
+}
+
+/** A plinth band at the base of the wall, standing slightly proud. */
+export function plinth(u0: number, u1: number, groundY: number): DLine[] {
+  const h = mm(450);
+  const p = mm(60);
+  return [
+    { a: { x: u0 - p, y: groundY }, b: { x: u1 + p, y: groundY }, layer: "line" },
+    {
+      a: { x: u0 - p, y: groundY + h },
+      b: { x: u1 + p, y: groundY + h },
+      layer: "line",
+    },
+    { a: { x: u0 - p, y: groundY }, b: { x: u0 - p, y: groundY + h }, layer: "line" },
+    { a: { x: u1 + p, y: groundY }, b: { x: u1 + p, y: groundY + h }, layer: "line" },
+  ];
+}
+
+/** A glazed entrance door: frame, panel below, glazing bars above. */
+export function glazedDoor(x0: number, y0: number, x1: number, y1: number): DLine[] {
+  const out: DLine[] = [];
+  const f = mm(70);
+  const box = (a: number, b: number, c: number, d: number) =>
+    out.push(
+      { a: { x: a, y: b }, b: { x: c, y: b }, layer: "line" },
+      { a: { x: c, y: b }, b: { x: c, y: d }, layer: "line" },
+      { a: { x: c, y: d }, b: { x: a, y: d }, layer: "line" },
+      { a: { x: a, y: d }, b: { x: a, y: b }, layer: "line" },
+    );
+
+  box(x0, y0, x1, y1);
+  box(x0 + f, y0 + f, x1 - f, y1 - f);
+
+  // Vertical glazing bars over a solid bottom panel, as on the
+  // front door in Charlie's drawing.
+  const panelTop = y0 + (y1 - y0) * 0.28;
+  out.push({
+    a: { x: x0 + f, y: panelTop },
+    b: { x: x1 - f, y: panelTop },
+    layer: "line",
+  });
+  const bars = Math.max(2, Math.round((x1 - x0) / 0.12));
+  for (let i = 1; i < bars; i += 1) {
+    const x = x0 + f + ((x1 - x0 - 2 * f) * i) / bars;
+    out.push({ a: { x, y: panelTop }, b: { x, y: y1 - f }, layer: "line" });
+  }
+  return out;
+}
+
+/** A stack with two or three pots, as a real chimney has. */
+export function chimneyWithPots(
+  x0: number,
+  baseY: number,
+  width: number,
+  height: number,
+  pots = 2,
+): DLine[] {
+  const x1 = x0 + width;
+  const topY = baseY + height;
+  const out: DLine[] = [
+    { a: { x: x0, y: baseY }, b: { x: x0, y: topY }, layer: "line" },
+    { a: { x: x1, y: baseY }, b: { x: x1, y: topY }, layer: "line" },
+    { a: { x: x0, y: topY }, b: { x: x1, y: topY }, layer: "line" },
+  ];
+  // Corbelled cap: two courses stepping out.
+  for (const [d, h] of [
+    [mm(60), mm(120)],
+    [mm(110), mm(240)],
+  ]) {
+    out.push(
+      { a: { x: x0 - d, y: topY - h }, b: { x: x1 + d, y: topY - h }, layer: "line" },
+      { a: { x: x0 - d, y: topY - h }, b: { x: x0 - d, y: topY }, layer: "line" },
+      { a: { x: x1 + d, y: topY - h }, b: { x: x1 + d, y: topY }, layer: "line" },
+    );
+  }
+  const potW = Math.min(mm(260), (width / pots) * 0.6);
+  const gap = (width - pots * potW) / (pots + 1);
+  for (let i = 0; i < pots; i += 1) {
+    const px = x0 + gap + i * (potW + gap);
+    out.push(
+      { a: { x: px, y: topY }, b: { x: px, y: topY + mm(520) }, layer: "line" },
+      {
+        a: { x: px + potW, y: topY },
+        b: { x: px + potW, y: topY + mm(520) },
+        layer: "line",
+      },
+      {
+        a: { x: px, y: topY + mm(520) },
+        b: { x: px + potW, y: topY + mm(520) },
+        layer: "line",
+      },
+    );
+  }
+  return out;
 }

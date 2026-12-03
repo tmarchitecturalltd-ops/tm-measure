@@ -23,6 +23,10 @@
 import type { Pt } from "./splitRooms.ts";
 import {
   existingRoof,
+  quoins,
+  plinth,
+  eavesDetail,
+  glazedDoor,
   brickHatch,
   tileHatch,
   windowDetail,
@@ -421,8 +425,20 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
           at(st.u0, st.y1),
         ];
         out.push(...polyline(PROP_LAYER.elev, c));
-        for (const h of brickHatch(st.u0, st.y0, st.u1, st.y1, holes)) {
-          out.push(line(PROP_LAYER.elev, at(h.a.x, h.a.y), at(h.b.x, h.b.y)));
+        /*
+         * Quoins and a plinth, not coursing.
+         *
+         * Seeing Charlie's own screen settled it: his elevations are
+         * line drawings. What makes them read as a house is the
+         * stepped quoin at each corner, a plinth band at the base
+         * and a fascia at the eaves -- not brickwork drawn in.
+         */
+        for (const q of [
+          ...quoins(st.u0, st.y0, st.y1, { side: "left" }),
+          ...quoins(st.u1, st.y0, st.y1, { side: "right" }),
+          ...plinth(st.u0, st.u1, st.y0),
+        ]) {
+          out.push(line(PROP_LAYER.elev, at(q.a.x, q.a.y), at(q.b.x, q.b.y)));
         }
       }
       /* The roof, assumed and said to be. */
@@ -449,8 +465,13 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
         // level is a door and gets panels.
         const detail =
           o.y0 < 0.3
-            ? doorDetail(o.u0, o.y0, o.u1, o.y1)
-            : windowDetail(o.u0, o.y0, o.u1, o.y1);
+            ? glazedDoor(o.u0, o.y0, o.u1, o.y1)
+            : [
+                ...windowDetail(o.u0, o.y0, o.u1, o.y1),
+                // Quoined jambs each side, as on his drawings.
+                ...quoins(o.u0, o.y0, o.y1, { side: "right", blockMm: 250 }),
+                ...quoins(o.u1, o.y0, o.y1, { side: "left", blockMm: 250 }),
+              ];
         for (const d of detail) {
           out.push(line(PROP_LAYER.elev, at(d.a.x, d.a.y), at(d.b.x, d.b.y)));
         }
@@ -466,8 +487,8 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
             at(n.u0, n.y1),
           ]),
         );
-        for (const h of brickHatch(n.u0, n.y0, n.u1, n.y1)) {
-          out.push(line(PROP_LAYER.elevNew, at(h.a.x, h.a.y), at(h.b.x, h.b.y)));
+        for (const q of plinth(n.u0, n.u1, n.y0)) {
+          out.push(line(PROP_LAYER.elevNew, at(q.a.x, q.a.y), at(q.b.x, q.b.y)));
         }
         if (el.ridge) {
           out.push(
