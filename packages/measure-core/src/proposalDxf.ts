@@ -572,6 +572,141 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
     );
   }
 
+
+  /* ── Existing beside proposed ───────────────────────────────────
+   *
+   * A proposal sheet that shows only the proposal makes the reader
+   * hold the existing plan in their head. Charlie's sets put the
+   * two side by side, and a planning officer comparing them should
+   * not have to open a second file.
+   *
+   * The existing is the same rooms with nothing added -- drawn to
+   * the left, far enough clear that the two never touch.
+   */
+  {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const e of prepared) {
+      for (const p of roomOutlineM(e)) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+      }
+    }
+    if (Number.isFinite(minX)) {
+      const shift = -(maxX - minX) - 6;
+      for (const e of prepared) {
+        const poly = roomOutlineM(e).map((p) => ({ x: p.x + shift, z: p.z }));
+        if (poly.length < 3) continue;
+        out.push(...polyline(PROP_LAYER.existing, poly));
+        const cx = poly.reduce((a, p) => a + p.x, 0) / poly.length;
+        const cz = poly.reduce((a, p) => a + p.z, 0) / poly.length;
+        out.push(
+          text(PROP_LAYER.existingText, { x: cx, z: cz }, 150, e.room.name || "Room"),
+        );
+      }
+      out.push(
+        text(
+          PROP_LAYER.existing,
+          { x: minX + shift, z: -1.2 },
+          220,
+          "EXISTING GROUND FLOOR",
+        ),
+      );
+      out.push(
+        text(
+          PROP_LAYER.walls,
+          { x: minX, z: -1.2 },
+          220,
+          "PROPOSED GROUND FLOOR",
+        ),
+      );
+    }
+  }
+
+  /* ── Border, title block and register ───────────────────────────
+   *
+   * A sheet without a number cannot be referred to in an email, and
+   * a drawing with no status gets built from when it was only ever
+   * a sketch. Both go bottom right, where every set in the office
+   * already carries them.
+   */
+  {
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (const row of out) {
+      const m = row.match(/\n(?:10|11)\n(-?[\d.]+)\n(?:20|21)\n(-?[\d.]+)/g);
+      if (!m) continue;
+      for (const hit of m) {
+        const nums = hit.split("\n").filter((v) => /^-?[\d.]+$/.test(v));
+        const x = Number(nums[1]);
+        const y = Number(nums[3]);
+        if (Number.isFinite(x)) {
+          x0 = Math.min(x0, x);
+          x1 = Math.max(x1, x);
+        }
+        if (Number.isFinite(y)) {
+          y0 = Math.min(y0, y);
+          y1 = Math.max(y1, y);
+        }
+      }
+    }
+    if (Number.isFinite(x0)) {
+      const pad = 1500;
+      const bx0 = x0 - pad;
+      const bx1 = x1 + pad + 14000; // room for the notes column
+      const by0 = y0 - pad - 7000; // room for the title block
+      const by1 = y1 + pad;
+      const corner = (x: number, y: number): Pt => ({ x: x / 1000, z: -y / 1000 });
+      out.push(
+        ...polyline(BORDER_LAYER, [
+          corner(bx0, by0),
+          corner(bx1, by0),
+          corner(bx1, by1),
+          corner(bx0, by1),
+        ]),
+      );
+
+      const tbW = 14000;
+      const tbH = 6000;
+      out.push(
+        ...polyline(TITLE_LAYER, [
+          corner(bx1 - tbW, by0),
+          corner(bx1, by0),
+          corner(bx1, by0 + tbH),
+          corner(bx1 - tbW, by0 + tbH),
+        ]),
+      );
+      let ty = by0 + tbH - 1000;
+      const put = (value: string, h = 260) => {
+        out.push(text(TITLE_LAYER, corner(bx1 - tbW + 400, ty), h, value));
+        ty -= h + 320;
+      };
+      put((input.projectName || "Proposed work").toUpperCase(), 380);
+      if (input.subtitle) put(input.subtitle, 240);
+      put("Proposed plans, section and joist layout", 280);
+      put(
+        `${input.drawingNumber || "TM-101"}   Rev A   1:50 @ A3   ${
+          input.status || "For building regulations"
+        }`,
+        240,
+      );
+      put(`TM Architectural Designs Ltd — ${new Date().toISOString().slice(0, 10)}`, 220);
+
+      ty = by0 + tbH + 1200;
+      for (const row of [
+        "DRAWING REGISTER",
+        "TM-100    Existing plans and elevations        1:100",
+        "TM-101    Proposed plans, section, joists      1:50",
+        "TM-102    Proposed elevations                  1:100",
+      ].reverse()) {
+        out.push(text(TITLE_LAYER, corner(bx1 - tbW + 400, ty), 230, row));
+        ty += 420;
+      }
+    }
+  }
+
   out.push(pair(0, "ENDSEC"), pair(0, "EOF"));
   return out.join("\n") + "\n";
 }
