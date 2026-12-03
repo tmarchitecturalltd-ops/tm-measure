@@ -166,6 +166,14 @@ export function windowDetail(
   y1: number,
   opts: { transomAt?: number; cill?: boolean } = {},
 ): DLine[] {
+  /*
+   * Drawn as a window is built, not as a box with lines in it.
+   *
+   * On Charlie's screen each light is its own sash: an outer frame,
+   * then a separate box inside it per casement, with a real gap
+   * between them. A single mullion line between two panes reads as
+   * a picture of a window; two sash boxes read as a window.
+   */
   const out: DLine[] = [];
   const box = (a: number, b: number, c: number, d: number) => {
     out.push(
@@ -176,44 +184,77 @@ export function windowDetail(
     );
   };
 
+  const outer = mm(70);
+  const sash = mm(45);
+
+  // Opening, and the frame set into it.
   box(x0, y0, x1, y1);
-  const f = mm(60); // frame
-  box(x0 + f, y0 + f, x1 - f, y1 - f);
+  box(x0 + outer, y0 + outer, x1 - outer, y1 - outer);
 
-  const width = x1 - x0;
-  const lights = Math.max(1, Math.round(width / 0.7));
-  for (let i = 1; i < lights; i += 1) {
-    const x = x0 + (width * i) / lights;
-    out.push({ a: { x, y: y0 + f }, b: { x, y: y1 - f }, layer: "line" });
+  const innerX0 = x0 + outer;
+  const innerX1 = x1 - outer;
+  const innerY0 = y0 + outer;
+  const innerY1 = y1 - outer;
+
+  // A head transom where the window is tall enough to have one.
+  const head = opts.transomAt ?? (innerY1 - innerY0 > 1.5 ? innerY1 - mm(400) : null);
+  if (head && head > innerY0 && head < innerY1) {
+    out.push(
+      { a: { x: innerX0, y: head }, b: { x: innerX1, y: head }, layer: "line" },
+      {
+        a: { x: innerX0, y: head - sash },
+        b: { x: innerX1, y: head - sash },
+        layer: "line",
+      },
+    );
   }
+  const sashTop = head && head > innerY0 && head < innerY1 ? head - sash : innerY1;
 
-  if (opts.transomAt && opts.transomAt > y0 && opts.transomAt < y1) {
-    out.push({
-      a: { x: x0 + f, y: opts.transomAt },
-      b: { x: x1 - f, y: opts.transomAt },
-      layer: "line",
-    });
+  // One sash per light, each with its own frame.
+  const width = innerX1 - innerX0;
+  const lights = Math.max(1, Math.round(width / 0.65));
+  for (let i = 0; i < lights; i += 1) {
+    const a = innerX0 + (width * i) / lights;
+    const b = innerX0 + (width * (i + 1)) / lights;
+    box(a + sash / 2, innerY0 + sash / 2, b - sash / 2, sashTop - sash / 2);
   }
 
   if (opts.cill !== false) {
-    const over = mm(50);
+    // Cill with a return each end, projecting past the reveal.
+    const over = mm(80);
+    const depth = mm(70);
     out.push(
       { a: { x: x0 - over, y: y0 }, b: { x: x1 + over, y: y0 }, layer: "line" },
       {
-        a: { x: x0 - over, y: y0 - mm(60) },
-        b: { x: x1 + over, y: y0 - mm(60) },
+        a: { x: x0 - over, y: y0 - depth },
+        b: { x: x1 + over, y: y0 - depth },
         layer: "line",
       },
       {
         a: { x: x0 - over, y: y0 },
-        b: { x: x0 - over, y: y0 - mm(60) },
+        b: { x: x0 - over, y: y0 - depth },
         layer: "line",
       },
       {
         a: { x: x1 + over, y: y0 },
-        b: { x: x1 + over, y: y0 - mm(60) },
+        b: { x: x1 + over, y: y0 - depth },
         layer: "line",
       },
+    );
+    // Lintel over, the same projection.
+    out.push(
+      {
+        a: { x: x0 - over, y: y1 },
+        b: { x: x1 + over, y: y1 },
+        layer: "line",
+      },
+      {
+        a: { x: x0 - over, y: y1 + depth },
+        b: { x: x1 + over, y: y1 + depth },
+        layer: "line",
+      },
+      { a: { x: x0 - over, y: y1 }, b: { x: x0 - over, y: y1 + depth }, layer: "line" },
+      { a: { x: x1 + over, y: y1 }, b: { x: x1 + over, y: y1 + depth }, layer: "line" },
     );
   }
 
