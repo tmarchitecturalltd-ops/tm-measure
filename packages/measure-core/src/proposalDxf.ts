@@ -490,10 +490,18 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
       });
 
       for (const o of openings) {
-        const clash = drawnOpenings.some((d) => {
-          const overlap = Math.min(d.u1, o.u1) - Math.max(d.u0, o.u0);
-          return overlap > Math.min(d.u1 - d.u0, o.u1 - o.u0) * 0.25;
-        });
+        /*
+         * Touching counts as clashing.
+         *
+         * Requiring a quarter of overlap still let two doors sit
+         * shoulder to shoulder on the rear elevation -- two rooms
+         * reporting the same back door a few centimetres apart.
+         * Anything within 400 mm of something already drawn is the
+         * same opening seen twice.
+         */
+        const clash = drawnOpenings.some(
+          (d) => Math.min(d.u1, o.u1) - Math.max(d.u0, o.u0) > -0.4,
+        );
         if (clash) continue;
         drawnOpenings.push({ u0: o.u0, u1: o.u1 });
 
