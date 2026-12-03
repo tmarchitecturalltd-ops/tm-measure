@@ -89,6 +89,10 @@ export default function RootLayout({
             // Next injects inline bootstrap scripts; nonces are not
             // available in a static export.
             "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+            // The PDF reader runs in a worker. Without this the
+            // import page is blocked by the policy rather than by
+            // anything being wrong with it.
+            "worker-src 'self' blob:",
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
             "font-src 'self' data: https://fonts.gstatic.com",
             "img-src 'self' data: blob: https://images.pexels.com https://images.unsplash.com",

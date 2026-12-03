@@ -40,14 +40,28 @@ const multiply = (m: Matrix, n: Matrix): Matrix => [
 /** Every page of the file, as lines, text and closed paths. */
 export async function readPdfPages(bytes: Uint8Array): Promise<PdfPage[]> {
   const pdfjs = await import("pdfjs-dist");
-  // No worker: one file, parsed once, on a page the user is waiting
-  // on anyway. Hosting a worker script would be one more asset to
-  // keep in step with the library version.
-  (pdfjs as unknown as { GlobalWorkerOptions: { workerSrc: string } }).GlobalWorkerOptions.workerSrc =
-    "";
+  /*
+   * The worker, bundled rather than named.
+   *
+   * pdf.js refuses to start without one -- setting workerSrc to an
+   * empty string does not mean "no worker", it means "no worker
+   * configured", and the page stops with exactly that message.
+   * Handing it a Worker built from the package's own file lets the
+   * bundler emit the asset and keeps it in step with the library
+   * version automatically, which a hand-copied URL would not.
+   */
+  const g = pdfjs as unknown as {
+    GlobalWorkerOptions: { workerPort: Worker | null; workerSrc: string };
+  };
+  if (!g.GlobalWorkerOptions.workerPort) {
+    g.GlobalWorkerOptions.workerPort = new Worker(
+      new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url),
+      { type: "module" },
+    );
+  }
+
   const doc = await pdfjs.getDocument({
     data: bytes,
-    disableWorker: true,
     isEvalSupported: false,
   } as never).promise;
 
