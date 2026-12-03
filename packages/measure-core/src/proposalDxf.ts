@@ -22,6 +22,12 @@
 
 import type { Pt } from "./splitRooms.ts";
 import {
+  buildSection,
+  buildJoistLayout,
+  steelCallout,
+  lintelNote,
+} from "./sectionPlan.ts";
+import {
   roomOutlineM,
   squareRoomsForDrawing,
   squareToSheet,
@@ -49,6 +55,13 @@ export const PROP_LAYER = {
   notes: "TM-PROP-NOTES",
   compliance: "TM-PROP-COMPLIANCE",
 } as const;
+
+/* The sheets Charlie asked for: a section, a joist layout, and the
+   border and title block that make a drawing a drawing. */
+export const SECTION_LAYER = "TM-SECTION";
+export const JOIST_LAYER = "TM-JOISTS";
+export const BORDER_LAYER = "TM-BORDER";
+export const TITLE_LAYER = "TM-TITLE";
 
 function pair(code: number, value: string | number): string {
   return code + "\n" + value;
@@ -116,6 +129,19 @@ export type ProposalDxfInput = {
   projectName?: string;
   /** Era, form, bedrooms — printed on the sheet as context. */
   subtitle?: string;
+  /*
+   * The brief's heights and roof, for the section.
+   *
+   * The section needs what the plan does not: how high the thing is
+   * and what is over it. Optional so existing callers keep working,
+   * defaulted to the commonest single-storey rear extension.
+   */
+  heightM?: number;
+  eavesHeightM?: number;
+  roof?: "flat" | "flat-lantern" | "mono-pitch" | "gable" | "hipped";
+  /** Sheet number and status for the title block. */
+  drawingNumber?: string;
+  status?: "Preliminary" | "For planning" | "For building regulations" | "For construction";
 };
 
 export function buildProposalDxf(input: ProposalDxfInput): string {
@@ -131,14 +157,28 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
   const layers: [string, number][] = [
     [PROP_LAYER.existing, 7],
     [PROP_LAYER.existingText, 8],
-    [PROP_LAYER.walls, 1],
-    [PROP_LAYER.openings, 1],
-    [PROP_LAYER.beams, 1],
-    [PROP_LAYER.dims, 1],
+    /*
+     * Charlie's convention, not ours.
+     *
+     * His sheets are black geometry, green dimensions, red
+     * annotation. Ours were red for everything new and white for
+     * everything else, which made an imported sheet look foreign
+     * beside the rest of a set -- and made the dimensions, the
+     * thing most often read off a drawing, the same colour as the
+     * notes.
+     */
+    [PROP_LAYER.walls, 7],
+    [PROP_LAYER.openings, 7],
+    [PROP_LAYER.beams, 7],
+    [PROP_LAYER.dims, 3],
     [PROP_LAYER.elev, 7],
-    [PROP_LAYER.elevNew, 1],
-    [PROP_LAYER.notes, 7],
-    [PROP_LAYER.compliance, 7],
+    [PROP_LAYER.elevNew, 7],
+    [PROP_LAYER.notes, 1],
+    [PROP_LAYER.compliance, 1],
+    [SECTION_LAYER, 7],
+    [JOIST_LAYER, 7],
+    [BORDER_LAYER, 7],
+    [TITLE_LAYER, 7],
   ];
   out.push(pair(0, "SECTION"), pair(2, "TABLES"));
   out.push(pair(0, "TABLE"), pair(2, "LAYER"), pair(70, layers.length));
@@ -410,6 +450,99 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
       }
       cursor += drawnTo - drawnFrom + 3;
     }
+  }
+
+
+  /* ── The section ────────────────────────────────────────────────
+   *
+   * Charlie's first look at these drawings said they were basic and
+   * named what was missing: a section and a joist layout. A plan
+   * says where the walls go; a section says how the thing is built,
+   * and it is the sheet Building Control reads.
+   *
+   * It is placed below the elevations, in its own band, so a long
+   * specification cannot push it off the sheet.
+   */
+  {
+    const sec = buildSection(
+      input.extension.depthM,
+      input.heightM ?? 3,
+      input.eavesHeightM ?? 2.8,
+      input.roof ?? "flat",
+    );
+    // Below everything drawn so far.
+    let lowest = 0;
+    for (const e of input.entries) {
+      for (const p of roomOutlineM(e)) lowest = Math.min(lowest, -p.z);
+    }
+    const originX = 0;
+    const originZ = -(Math.abs(lowest) + 14);
+    const at = (p: Pt): Pt => ({ x: originX + p.x, z: originZ - p.z });
+
+    for (const l of sec.lines) {
+      out.push(line(SECTION_LAYER, at(l.a), at(l.b)));
+    }
+    for (const d of sec.dims) {
+      out.push(line(PROP_LAYER.dims, at(d.a), at(d.b)));
+      const mid = {
+        x: (d.a.x + d.b.x) / 2,
+        z: (d.a.z + d.b.z) / 2 + (d.vertical ? 0 : 0.18),
+      };
+      out.push(text(PROP_LAYER.dims, at(mid), 120, d.text));
+    }
+    for (const n of sec.notes) {
+      if (n.leaderTo) out.push(line(PROP_LAYER.notes, at(n.at), at(n.leaderTo)));
+      out.push(text(PROP_LAYER.notes, at(n.at), 110, n.text));
+    }
+    out.push(
+      text(SECTION_LAYER, at({ x: 0, z: -3.2 }), 200, "SECTION A-A"),
+    );
+
+    /* ── Joist layout ───────────────────────────────────────────── */
+    const joists = buildJoistLayout(
+      input.extension.depthM,
+      input.extension.widthM,
+    );
+    const jx = sec.widthM + 3;
+    const jat = (p: Pt): Pt => ({ x: originX + jx + p.x, z: originZ - p.z });
+    out.push(
+      ...polyline(JOIST_LAYER, [
+        jat({ x: 0, z: 0 }),
+        jat({ x: input.extension.widthM, z: 0 }),
+        jat({ x: input.extension.widthM, z: input.extension.depthM }),
+        jat({ x: 0, z: input.extension.depthM }),
+      ]),
+    );
+    for (const j of joists.joists) {
+      out.push(line(JOIST_LAYER, jat(j.a), jat(j.b)));
+    }
+    out.push(
+      text(JOIST_LAYER, jat({ x: 0, z: -0.6 }), 200, "PROPOSED CEILING JOIST LAYOUT"),
+    );
+    let jy = -1.2;
+    for (const n of joists.notes) {
+      out.push(text(PROP_LAYER.notes, jat({ x: 0, z: -jy }), 110, n));
+      jy += 0.45;
+    }
+    for (const b of input.beams) {
+      out.push(
+        text(
+          PROP_LAYER.beams,
+          jat({ x: 0, z: -jy }),
+          120,
+          `${b.ref}: ${steelCallout(b.section)} — ${b.bearingMm} mm bearing each end`,
+        ),
+      );
+      jy += 0.45;
+    }
+    out.push(
+      text(
+        PROP_LAYER.notes,
+        jat({ x: 0, z: -jy }),
+        110,
+        lintelNote(Math.round(input.extension.widthM * 1000)),
+      ),
+    );
   }
 
   out.push(pair(0, "ENDSEC"), pair(0, "EOF"));

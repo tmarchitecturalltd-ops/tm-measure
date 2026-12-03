@@ -430,6 +430,10 @@ export default function ProposalPage() {
       projectName:
         (submission?.projectName || "Proposed work") +
         (submission?.customerName ? " — " + submission.customerName : ""),
+      heightM: num(height) ?? 3,
+      eavesHeightM: num(eaves) ?? 2.8,
+      roof,
+      status: "For building regulations",
       subtitle: `${era} ${FORMS.find((f) => f.value === form)?.label} · ${bedrooms} bed · ${ROOFS.find((r) => r.value === roof)?.label.toLowerCase()} roof`,
     });
   }, [result, entries, submission, era, form, bedrooms, roof, face]);
