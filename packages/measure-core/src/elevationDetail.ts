@@ -297,3 +297,104 @@ export const NB_NOTE = [
   "VISIBLE UPON A SITE VISIT. THE INTEGRITY OF LOAD",
   "BEARINGS SHOULD BE CHECKED",
 ];
+
+
+/**
+ * A roof over the existing house, marked as the assumption it is.
+ *
+ * The survey measures rooms, not roofs: nobody scans a loft with a
+ * phone, and a customer is not asked the pitch. So every existing
+ * elevation came out as a flat-topped box, which is not what the
+ * street sees and not what a planning officer will accept.
+ *
+ * Drawing a roof from the house form is a better answer than
+ * drawing none, provided the drawing says so. 40 degrees is the
+ * common UK pitch and what Charlie's gallery houses sit at; gabled
+ * where the house is terraced or semi-detached, hipped where it is
+ * detached, because that is how they are usually built.
+ */
+export const ASSUMED_ROOF = {
+  pitchDeg: 40,
+  eavesOverhangM: 0.3,
+  /** Stack width and how far it stands above the ridge. */
+  chimneyWidthM: 0.9,
+  chimneyAboveRidgeM: 0.9,
+};
+
+export type ExistingRoof = {
+  lines: DLine[];
+  ridgeY: number;
+  note: string;
+};
+
+export function existingRoof(
+  u0: number,
+  u1: number,
+  eavesY: number,
+  form: "mid-terrace" | "end-terrace" | "semi" | "detached" | "bungalow" | "flat" | "maisonette",
+  opts: { chimney?: boolean; seenFromTheSide?: boolean } = {},
+): ExistingRoof {
+  const lines: DLine[] = [];
+  const width = u1 - u0;
+  const hipped = form === "detached" || form === "bungalow";
+  const rise = (width / 2) * Math.tan((ASSUMED_ROOF.pitchDeg * Math.PI) / 180);
+  const ridgeY = eavesY + rise;
+  const o = ASSUMED_ROOF.eavesOverhangM;
+
+  // Eaves line, overhanging both sides as a real roof does.
+  lines.push({
+    a: { x: u0 - o, y: eavesY },
+    b: { x: u1 + o, y: eavesY },
+    layer: "line",
+  });
+
+  if (hipped) {
+    // Hips come in by a quarter of the width each side.
+    const inset = width * 0.25;
+    const l = { x: u0 + inset, y: ridgeY };
+    const r = { x: u1 - inset, y: ridgeY };
+    lines.push(
+      { a: { x: u0 - o, y: eavesY }, b: l, layer: "line" },
+      { a: l, b: r, layer: "line" },
+      { a: r, b: { x: u1 + o, y: eavesY }, layer: "line" },
+    );
+    lines.push(
+      ...tileHatch({ x: u0 - o, y: eavesY }, { x: u1 + o, y: eavesY }, l, r),
+    );
+  } else {
+    const apex = { x: (u0 + u1) / 2, y: ridgeY };
+    lines.push(
+      { a: { x: u0 - o, y: eavesY }, b: apex, layer: "line" },
+      { a: apex, b: { x: u1 + o, y: eavesY }, layer: "line" },
+    );
+    lines.push(
+      ...tileHatch({ x: u0 - o, y: eavesY }, { x: u1 + o, y: eavesY }, apex, apex),
+    );
+  }
+
+  if (opts.chimney !== false && form !== "flat" && form !== "maisonette") {
+    /*
+     * On the party wall, where a terrace or semi puts it.
+     *
+     * A chimney in the middle of a gable is a detached house's
+     * chimney. Putting it at the shared edge is right far more
+     * often than it is wrong, and it is marked assumed either way.
+     */
+    const w = ASSUMED_ROOF.chimneyWidthM;
+    const at =
+      form === "mid-terrace" || form === "end-terrace" || form === "semi"
+        ? u1 - w - 0.2
+        : (u0 + u1) / 2 - w / 2;
+    lines.push(
+      ...chimneyDetail(at, eavesY - 0.4, w, ridgeY - eavesY + ASSUMED_ROOF.chimneyAboveRidgeM + 0.4),
+    );
+  }
+
+  return {
+    lines,
+    ridgeY,
+    note: `Roof and chimney shown indicatively: ${ASSUMED_ROOF.pitchDeg}° pitch ${
+      hipped ? "hipped" : "gabled"
+    }, assumed — not surveyed. Confirm on site before submission.`,
+  };
+}

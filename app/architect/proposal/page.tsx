@@ -433,6 +433,7 @@ export default function ProposalPage() {
       heightM: num(height) ?? 3,
       eavesHeightM: num(eaves) ?? 2.8,
       roof,
+      houseForm: form,
       status: "For building regulations",
       subtitle: `${era} ${FORMS.find((f) => f.value === form)?.label} · ${bedrooms} bed · ${ROOFS.find((r) => r.value === roof)?.label.toLowerCase()} roof`,
     });

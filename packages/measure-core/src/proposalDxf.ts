@@ -22,6 +22,7 @@
 
 import type { Pt } from "./splitRooms.ts";
 import {
+  existingRoof,
   brickHatch,
   tileHatch,
   windowDetail,
@@ -145,6 +146,8 @@ export type ProposalDxfInput = {
    */
   heightM?: number;
   eavesHeightM?: number;
+  /** Decides whether the assumed roof is gabled or hipped. */
+  houseForm?: "mid-terrace" | "end-terrace" | "semi" | "detached" | "bungalow" | "flat" | "maisonette";
   roof?: "flat" | "flat-lantern" | "mono-pitch" | "gable" | "hipped";
   /** Sheet number and status for the title block. */
   drawingNumber?: string;
@@ -422,6 +425,25 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
           out.push(line(PROP_LAYER.elev, at(h.a.x, h.a.y), at(h.b.x, h.b.y)));
         }
       }
+      /* The roof, assumed and said to be. */
+      {
+        const us = el.existing.storeys.flatMap((st) => [st.u0, st.u1]);
+        const eavesY = Math.max(...el.existing.storeys.map((st) => st.y1));
+        const roof = existingRoof(
+          Math.min(...us),
+          Math.max(...us),
+          eavesY,
+          input.houseForm ?? "semi",
+          { seenFromTheSide: el.seenFromTheSide },
+        );
+        for (const r of roof.lines) {
+          out.push(line(PROP_LAYER.elev, at(r.a.x, r.a.y), at(r.b.x, r.b.y)));
+        }
+        out.push(
+          text(PROP_LAYER.notes, at(0, -1.95), 110, roof.note),
+        );
+      }
+
       for (const o of el.existing.openings) {
         // A window gets a frame, lights and a cill; a hole at floor
         // level is a door and gets panels.
