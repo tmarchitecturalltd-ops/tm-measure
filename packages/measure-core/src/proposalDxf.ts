@@ -474,9 +474,20 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
        * reported twice, so the wider one wins and the rest go.
        */
       const drawnOpenings: { u0: number; u1: number }[] = [];
-      const openings = [...el.existing.openings].sort(
-        (a, b) => b.u1 - b.u0 - (a.u1 - a.u0),
-      );
+      /*
+       * Doors first, then the widest.
+       *
+       * Sorting on width alone meant a 1.4 m window suppressed the
+       * 0.9 m door beside it and the house came out with no way in.
+       * A door is the more important thing on an elevation and it
+       * is never the duplicate.
+       */
+      const openings = [...el.existing.openings].sort((a, b) => {
+        const aDoor = a.y0 < 0.3 ? 1 : 0;
+        const bDoor = b.y0 < 0.3 ? 1 : 0;
+        if (aDoor !== bDoor) return bDoor - aDoor;
+        return b.u1 - b.u0 - (a.u1 - a.u0);
+      });
 
       for (const o of openings) {
         const clash = drawnOpenings.some((d) => {
