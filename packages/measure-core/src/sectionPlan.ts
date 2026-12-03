@@ -41,6 +41,8 @@ export type SectionBuildUp = {
   roofInsulationMm: number;
   /** Depth of the roof joist, mm. */
   roofJoistMm: number;
+  /** Height of the damp proof course above finished ground level. */
+  dpcAboveGroundMm: number;
 };
 
 /**
@@ -63,6 +65,14 @@ export const DEFAULT_BUILD_UP: SectionBuildUp = {
   cavityMm: 100,
   roofInsulationMm: 150,
   roofJoistMm: 220,
+  /*
+   * 250, not 150.
+   *
+   * 150 is the Approved Document minimum. The practice works to 250
+   * on every job it has not been told otherwise about, which is the
+   * number that should appear on a drawing leaving this office.
+   */
+  dpcAboveGroundMm: 250,
 };
 
 export type SectionLine = { a: Pt; b: Pt; layer: "existing" | "new" | "ground" };
@@ -140,6 +150,27 @@ export function buildSection(
     vertical: false,
   });
 
+  /*
+   * The damp proof course, drawn and dimensioned.
+   *
+   * It is a line on a section and a line on an elevation, and its
+   * height above ground is one of the few figures Building Control
+   * checks by eye on site.
+   */
+  const dpc = mm(build.dpcAboveGroundMm);
+  add({ x: x1 - wall - 0.15, z: dpc }, { x: x1 + 0.15, z: dpc });
+  notes.push({
+    at: { x: x1 + 0.3, z: dpc },
+    text: `DPC ${build.dpcAboveGroundMm} above finished ground level, lapped with the DPM`,
+    leaderTo: { x: x1 - wall / 2, z: dpc },
+  });
+  dims.push({
+    a: { x: x1 + 0.5, z: ground },
+    b: { x: x1 + 0.5, z: dpc },
+    text: String(build.dpcAboveGroundMm),
+    vertical: true,
+  });
+
   // Floor build-up, bottom to top.
   let y = ground - mm(build.hardcoreMm);
   const layerLines: [number, string][] = [
@@ -194,7 +225,7 @@ export function buildSection(
   });
   notes.push({
     at: { x: x0, z: found - 1.1 },
-    text: `Cavity wall ${build.wallThicknessMm} overall with ${build.cavityMm} cavity, insulated; DPC 150 above finished ground level.`,
+    text: `Cavity wall ${build.wallThicknessMm} overall with ${build.cavityMm} cavity, insulated; DPC ${build.dpcAboveGroundMm} mm above finished ground level.`,
   });
 
   dims.push({

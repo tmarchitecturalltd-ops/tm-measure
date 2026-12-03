@@ -503,7 +503,15 @@ export function eavesDetail(u0: number, u1: number, y: number): DLine[] {
   ];
 }
 
-/** A plinth band at the base of the wall, standing slightly proud. */
+/**
+ * A plinth band at the base of the wall, with the DPC line in it.
+ *
+ * The practice assumes the damp proof course sits 250 mm above
+ * finished ground level, and on an elevation that is a line the
+ * builder sets the first course off.
+ */
+export const DPC_ABOVE_GROUND_MM = 250;
+
 export function plinth(u0: number, u1: number, groundY: number): DLine[] {
   const h = mm(450);
   const p = mm(60);
@@ -516,6 +524,11 @@ export function plinth(u0: number, u1: number, groundY: number): DLine[] {
     },
     { a: { x: u0 - p, y: groundY }, b: { x: u0 - p, y: groundY + h }, layer: "line" },
     { a: { x: u1 + p, y: groundY }, b: { x: u1 + p, y: groundY + h }, layer: "line" },
+    {
+      a: { x: u0 - p, y: groundY + mm(DPC_ABOVE_GROUND_MM) },
+      b: { x: u1 + p, y: groundY + mm(DPC_ABOVE_GROUND_MM) },
+      layer: "line",
+    },
   ];
 }
 
