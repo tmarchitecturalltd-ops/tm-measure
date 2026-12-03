@@ -441,6 +441,9 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
           out.push(line(PROP_LAYER.elev, at(q.a.x, q.a.y), at(q.b.x, q.b.y)));
         }
       }
+      let doorNo = 1;
+      let windowNo = 1;
+
       /* The roof, assumed and said to be. */
       {
         const us = el.existing.storeys.flatMap((st) => [st.u0, st.u1]);
@@ -475,6 +478,23 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
         for (const d of detail) {
           out.push(line(PROP_LAYER.elev, at(d.a.x, d.a.y), at(d.b.x, d.b.y)));
         }
+        /*
+         * Say which is which.
+         *
+         * At sheet scale a door and a window are both a box with
+         * bars in it, and on the rear elevation the door could not
+         * be picked out at all. A reference under each opening
+         * settles it, and gives the schedule something to point at.
+         */
+        const isDoor = o.y0 < 0.3;
+        out.push(
+          text(
+            PROP_LAYER.dims,
+            at((o.u0 + o.u1) / 2 - 0.12, o.y0 - (isDoor ? 0.42 : 0.3)),
+            110,
+            isDoor ? `D${doorNo++}` : `W${windowNo++}`,
+          ),
+        );
       }
 
       if (el.newWork) {
