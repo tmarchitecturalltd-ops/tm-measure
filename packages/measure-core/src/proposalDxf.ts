@@ -463,7 +463,29 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
         );
       }
 
-      for (const o of el.existing.openings) {
+      /*
+       * One opening per place on the wall.
+       *
+       * Each room contributes its own doors and windows, and on a
+       * face shared by several rooms those land on top of each
+       * other -- the rear elevation came out with a door drawn
+       * through a window, which Harry spotted straight away. Two
+       * openings in the same place on the same face is one opening
+       * reported twice, so the wider one wins and the rest go.
+       */
+      const drawnOpenings: { u0: number; u1: number }[] = [];
+      const openings = [...el.existing.openings].sort(
+        (a, b) => b.u1 - b.u0 - (a.u1 - a.u0),
+      );
+
+      for (const o of openings) {
+        const clash = drawnOpenings.some((d) => {
+          const overlap = Math.min(d.u1, o.u1) - Math.max(d.u0, o.u0);
+          return overlap > Math.min(d.u1 - d.u0, o.u1 - o.u0) * 0.25;
+        });
+        if (clash) continue;
+        drawnOpenings.push({ u0: o.u0, u1: o.u1 });
+
         // A window gets a frame, lights and a cill; a hole at floor
         // level is a door and gets panels.
         const detail =
