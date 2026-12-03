@@ -36,6 +36,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readPdfPages } from "@/lib/readPdfPages";
 import {
+  buildImportedDxf,
   calibrateScale,
   detectWallsInPaths,
   detectWalls,
@@ -327,28 +328,22 @@ export default function ImportPage() {
   );
 
   const downloadDxf = useCallback(() => {
-    if (!rooms.length) return;
-    const entries = rooms.map((r, i) => ({
-      room: {
-        id: `pdf-${i}`,
-        name: r.name,
-        walls: [],
-        ceilingHeightM: "",
-        doors: [],
-        windows: [],
-        irregularNotes: "",
-        notes: "",
-        photos: [],
-        shape: "custom",
-        floorPolygonM: r.outline,
-      } as unknown as RoomDraft,
-      anchor: { x: 0, z: 0 },
-      rotationDeg: 0 as never,
-      floor: 0,
-    }));
-    const dxf = buildDetailedPlanDxf(entries, {
-      projectName: job?.address || "Imported plan",
-      detailed: true,
+    if (!walls.length) return;
+    /*
+     * The whole set, from what was detected.
+     *
+     * This used to refuse unless the walls closed into rooms, which
+     * meant the usual answer was no download at all. Charlie wants a
+     * file to open and adjust in CAD, not a tracing exercise in a
+     * browser, so it commits to the detection and labels every
+     * assumption on the sheet.
+     */
+    const dxf = buildImportedDxf(walls, {
+      projectName: job?.address || job?.client || "Imported plan",
+      address: job?.address,
+      scaleNote: cal
+        ? `${ptPerM.toFixed(2)} pt/m, read from ${cal.agreed} printed dimensions (nearest 1:${cal.nearestScale})`
+        : `${ptPerM.toFixed(2)} pt/m, set by hand`,
     });
     const blob = new Blob([dxf], { type: "application/dxf" });
     const a = document.createElement("a");
@@ -356,7 +351,7 @@ export default function ImportPage() {
     a.download = `${job?.jobId || "import"}-existing.dxf`;
     a.click();
     URL.revokeObjectURL(a.href);
-  }, [rooms, job]);
+  }, [walls, job, cal, ptPerM]);
 
   const X = (p: { x: number; z: number }) =>
     view ? ((p.x - view.minX) / (view.maxX - view.minX)) * 1000 : 0;
@@ -472,13 +467,12 @@ export default function ImportPage() {
             </span>
 
             <span className="ml-auto text-sm">
-              <strong>{walls.length}</strong> walls ·{" "}
-              <strong>{rooms.length}</strong> rooms
+              <strong>{walls.length}</strong> walls traced
             </span>
             <button
               type="button"
               onClick={downloadDxf}
-              disabled={!rooms.length}
+              disabled={!walls.length}
               className="rounded-lg bg-primary px-4 py-2 text-sm font-bold text-on-primary disabled:opacity-40"
             >
               Download DXF
@@ -486,8 +480,8 @@ export default function ImportPage() {
           </div>
 
           <p className="mt-2 text-xs text-on-surface-variant">
-            Click two points to draw a wall it missed. Shift-click a red wall to
-            remove it. Rooms are recounted as you go.
+            Red is what was traced from the PDF. Download the DXF and adjust it
+            in CAD — nothing here is editable on purpose.
           </p>
 
           {view && (
@@ -499,8 +493,7 @@ export default function ImportPage() {
                 ref={svgRef}
                 viewBox={`0 0 1000 ${H.toFixed(0)}`}
                 style={{ width: "100%", display: "block", cursor: "crosshair" }}
-                onPointerDown={onClick}
-                onPointerMove={(e) => drawing && setHover(pointAt(e))}
+
               >
                 {/* The client's drawing, as supplied. */}
                 {view.lines.map((l, i) => (
