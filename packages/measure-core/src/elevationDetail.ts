@@ -358,7 +358,7 @@ export const ASSUMED_ROOF = {
   // 35, on Harry's instruction: the practice assumes it on every
   // pitched roof it has not measured.
   pitchDeg: 35,
-  eavesOverhangM: 0.3,
+  eavesOverhangM: 0.2,
   /** Stack width and how far it stands above the ridge. */
   chimneyWidthM: 0.9,
   chimneyAboveRidgeM: 0.9,
@@ -404,6 +404,7 @@ export function existingRoof(
       { a: { x: u0 - o, y: eavesY }, b: l, layer: "line" },
       { a: l, b: r, layer: "line" },
       { a: r, b: { x: u1 + o, y: eavesY }, layer: "line" },
+      ...ridgeDetail({ x: (l.x + r.x) / 2, y: ridgeY }, l.x, r.x),
     );
 
   } else {
@@ -411,6 +412,7 @@ export function existingRoof(
     lines.push(
       { a: { x: u0 - o, y: eavesY }, b: apex, layer: "line" },
       { a: apex, b: { x: u1 + o, y: eavesY }, layer: "line" },
+      ...ridgeDetail(apex, apex.x - 0.25, apex.x + 0.25),
     );
 
   }
@@ -487,19 +489,65 @@ export function quoins(
   return out;
 }
 
-/** Eaves: fascia, soffit and the roof edge over it. */
+/*
+ * Eaves and ridge, to Charlie's standing figures.
+ *
+ * He gave them as a list: gutter 100 wide by 65 deep, eaves 200,
+ * fascia 200, ridge 100. They are what the practice assumes on
+ * anything it has not measured, so they belong here as named
+ * constants rather than being typed into each job.
+ */
+export const EAVES = {
+  overhangMm: 200,
+  fasciaDepthMm: 200,
+  gutterWidthMm: 100,
+  gutterDepthMm: 65,
+  ridgeMm: 100,
+};
+
+/** Eaves: soffit, fascia, and the gutter hung off it. */
 export function eavesDetail(u0: number, u1: number, y: number): DLine[] {
-  const o = mm(300);
-  const fascia = mm(180);
-  return [
+  const o = mm(EAVES.overhangMm);
+  const fascia = mm(EAVES.fasciaDepthMm);
+  const gw = mm(EAVES.gutterWidthMm);
+  const gd = mm(EAVES.gutterDepthMm);
+
+  const out: DLine[] = [
     { a: { x: u0 - o, y }, b: { x: u1 + o, y }, layer: "line" },
-    {
-      a: { x: u0 - o, y: y + fascia },
-      b: { x: u1 + o, y: y + fascia },
-      layer: "line",
-    },
+    { a: { x: u0 - o, y: y + fascia }, b: { x: u1 + o, y: y + fascia }, layer: "line" },
     { a: { x: u0 - o, y }, b: { x: u0 - o, y: y + fascia }, layer: "line" },
     { a: { x: u1 + o, y }, b: { x: u1 + o, y: y + fascia }, layer: "line" },
+  ];
+
+  /*
+   * The gutter, hung on the fascia and seen in section at each end
+   * of the run -- which is what an elevation actually shows.
+   */
+  const gTop = y + fascia - mm(20);
+  for (const x of [u0 - o, u1 + o]) {
+    const dir = x < (u0 + u1) / 2 ? -1 : 1;
+    out.push(
+      { a: { x, y: gTop }, b: { x: x + gw * dir, y: gTop }, layer: "line" },
+      { a: { x: x + gw * dir, y: gTop }, b: { x: x + gw * dir, y: gTop - gd }, layer: "line" },
+      { a: { x: x + gw * dir, y: gTop - gd }, b: { x, y: gTop - gd }, layer: "line" },
+    );
+  }
+  out.push({
+    a: { x: u0 - o, y: gTop - gd },
+    b: { x: u1 + o, y: gTop - gd },
+    layer: "line",
+  });
+
+  return out;
+}
+
+/** A ridge capping, 100 mm deep, over the apex. */
+export function ridgeDetail(apex: DPt, u0: number, u1: number): DLine[] {
+  const r = mm(EAVES.ridgeMm);
+  return [
+    { a: { x: u0, y: apex.y + r }, b: { x: u1, y: apex.y + r }, layer: "line" },
+    { a: { x: u0, y: apex.y }, b: { x: u0, y: apex.y + r }, layer: "line" },
+    { a: { x: u1, y: apex.y }, b: { x: u1, y: apex.y + r }, layer: "line" },
   ];
 }
 
