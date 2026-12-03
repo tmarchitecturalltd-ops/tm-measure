@@ -70,6 +70,8 @@ export type SectionNote = { at: Pt; text: string; leaderTo?: Pt };
 
 export type DrawnSection = {
   lines: SectionLine[];
+  /** Bands to draw the insulation symbol in, in metres. */
+  insulation?: { x0: number; y0: number; x1: number; y1: number }[];
   notes: SectionNote[];
   dims: { a: Pt; b: Pt; text: string; vertical: boolean }[];
   /** Metres, for laying the section out on a sheet. */
@@ -94,6 +96,7 @@ export function buildSection(
   const lines: SectionLine[] = [];
   const notes: SectionNote[] = [];
   const dims: DrawnSection["dims"] = [];
+  const insulation: NonNullable<DrawnSection["insulation"]> = [];
 
   const wall = mm(build.wallThicknessMm);
   const x0 = 0; // face of the existing house
@@ -148,6 +151,9 @@ export function buildSection(
   ];
   for (const [thickMm, text] of layerLines) {
     add({ x: x0, z: y }, { x: x1 - wall, z: y });
+    if (/insulation/i.test(text)) {
+      insulation.push({ x0, y0: y, x1: x1 - wall, y1: y + mm(thickMm) });
+    }
     notes.push({
       at: { x: x1 - wall + 0.25, z: y + mm(thickMm) / 2 },
       text,
@@ -204,8 +210,17 @@ export function buildSection(
     vertical: true,
   });
 
+  // Warm roof: the insulation sits over the joists.
+  insulation.push({
+    x0,
+    y0: roofTop - mm(build.roofInsulationMm),
+    x1: x1 - wall,
+    y1: roofTop,
+  });
+
   return {
     lines,
+    insulation,
     notes,
     dims,
     widthM: depthM + 2.4,

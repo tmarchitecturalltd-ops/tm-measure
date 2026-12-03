@@ -22,6 +22,14 @@
 
 import type { Pt } from "./splitRooms.ts";
 import {
+  dimensionChain,
+  northPoint,
+  insulationHatch,
+  scheduleLines,
+  blockPlan,
+  type ScheduleRow,
+} from "./sheetExtras.ts";
+import {
   existingRoof,
   quoins,
   plinth,
@@ -153,6 +161,9 @@ export type ProposalDxfInput = {
   /** Decides whether the assumed roof is gabled or hipped. */
   houseForm?: "mid-terrace" | "end-terrace" | "semi" | "detached" | "bungalow" | "flat" | "maisonette";
   roof?: "flat" | "flat-lantern" | "mono-pitch" | "gable" | "hipped";
+  /** Boundary distances, for the indicative block plan. */
+  rearBoundaryM?: number;
+  sideBoundaryM?: number;
   /** Sheet number and status for the title block. */
   drawingNumber?: string;
   status?: "Preliminary" | "For planning" | "For building regulations" | "For construction";
@@ -348,6 +359,8 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
    * of clear space between each, which at 1:100 is a centimetre on
    * paper.
    */
+  const schedule: ScheduleRow[] = [];
+
   if (input.elevations?.length) {
     /*
      * Below everything above them, not just below the plan.
@@ -528,14 +541,23 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
          * settles it, and gives the schedule something to point at.
          */
         const isDoor = o.y0 < 0.3;
+        const ref = isDoor ? `D${doorNo++}` : `W${windowNo++}`;
         out.push(
           text(
             PROP_LAYER.dims,
             at((o.u0 + o.u1) / 2 - 0.12, o.y0 - (isDoor ? 0.42 : 0.3)),
             110,
-            isDoor ? `D${doorNo++}` : `W${windowNo++}`,
+            ref,
           ),
         );
+        schedule.push({
+          ref,
+          kind: isDoor ? "Door" : "Window",
+          widthMm: Math.round((o.u1 - o.u0) * 1000),
+          heightMm: Math.round((o.y1 - o.y0) * 1000),
+          elevation: proposedElevationName(el.side, input.gardenFace ?? "south"),
+          note: isDoor ? "Existing" : "Existing",
+        });
       }
 
       if (el.newWork) {
@@ -587,6 +609,20 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
       }
 
       out.push(line(PROP_LAYER.elev, at(-0.6, 0), at(w + 0.6, 0)));
+
+      /* Levels, as a planning drawing carries them. */
+      {
+        const eaves = Math.max(...el.existing.storeys.map((st) => st.y1));
+        for (const [y, label] of [
+          [0, "GF FFL \u00b10.00"],
+          [eaves, `Eaves +${eaves.toFixed(2)}`],
+        ] as [number, string][]) {
+          out.push(
+            line(PROP_LAYER.dims, at(-1.1, y), at(-0.2, y)),
+            text(PROP_LAYER.dims, at(-1.1, y + 0.12), 110, label),
+          );
+        }
+      }
 
       /* Overall width and height, in red, as on the gallery sheets. */
       {
@@ -705,6 +741,20 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
     for (const l of sec.lines) {
       out.push(line(SECTION_LAYER, at(l.a), at(l.b)));
     }
+    /*
+     * Insulation, drawn as insulation.
+     *
+     * A section with a line labelled "100 floor insulation" is a
+     * list. The batt symbol is what a builder and a Building
+     * Control officer actually look for, and it shows at a glance
+     * where the line of insulation is continuous and where it is
+     * not.
+     */
+    for (const band of sec.insulation ?? []) {
+      for (const h of insulationHatch(band.x0, band.y0, band.x1, band.y1)) {
+        out.push(line(PROP_LAYER.dims, at({ x: h.a.x, z: h.a.z }), at({ x: h.b.x, z: h.b.z })));
+      }
+    }
     for (const d of sec.dims) {
       out.push(line(PROP_LAYER.dims, at(d.a), at(d.b)));
       const mid = {
@@ -816,6 +866,78 @@ export function buildProposalDxf(input: ProposalDxfInput): string {
           "PROPOSED GROUND FLOOR",
         ),
       );
+    }
+  }
+
+  /* ── Dimension chains, north point, schedule and block plan ────
+   *
+   * The drawing of the building was right before any of this; what
+   * was missing was everything a submission needs around it. A plan
+   * with no dimensions is set out by scaling off it, which is the
+   * one thing every note on the sheet tells a builder not to do.
+   */
+  {
+    const xs: number[] = [];
+    const zs: number[] = [];
+    for (const e of prepared) {
+      for (const p of roomOutlineM(e)) {
+        xs.push(p.x);
+        zs.push(p.z);
+      }
+    }
+    if (xs.length) {
+      const minZ = Math.min(...zs);
+      const maxX = Math.max(...xs);
+      const across = dimensionChain(xs, "x", Math.min(...zs) - 1.2, -0.6);
+      const down = dimensionChain(zs, "z", maxX + 0.6, 0.6);
+      for (const d of [...across.lines, ...down.lines]) {
+        out.push(line(PROP_LAYER.dims, d.a, d.b));
+      }
+      for (const t of [...across.texts, ...down.texts]) {
+        out.push(text(PROP_LAYER.dims, t.at, t.heightMm, t.text));
+      }
+
+      const north = northPoint(
+        { x: maxX + 4, z: minZ - 1 },
+        0.8,
+        input.gardenFace ?? "south",
+      );
+      for (const l of north.lines) out.push(line(PROP_LAYER.dims, l.a, l.b));
+      for (const t of north.texts) {
+        out.push(text(PROP_LAYER.dims, t.at, t.heightMm, t.text));
+      }
+
+      /* Block plan, indicative, with the licence warning on it. */
+      const footprint = prepared.flatMap((e) => roomOutlineM(e));
+      const hull = [
+        { x: Math.min(...xs), z: Math.min(...zs) },
+        { x: Math.max(...xs), z: Math.min(...zs) },
+        { x: Math.max(...xs), z: Math.max(...zs) },
+        { x: Math.min(...xs), z: Math.max(...zs) },
+      ];
+      void footprint;
+      const bp = blockPlan(hull, input.extension.outline, {
+        rearBoundaryM: input.rearBoundaryM,
+        sideBoundaryM: input.sideBoundaryM,
+      });
+      const bx = Math.min(...xs) - 30;
+      const shift = (p: Pt): Pt => ({ x: p.x + bx, z: p.z });
+      for (const l of bp.lines) out.push(line(PROP_LAYER.walls, shift(l.a), shift(l.b)));
+      for (const t of bp.texts) {
+        out.push(text(PROP_LAYER.walls, shift(t.at), t.heightMm, t.text));
+      }
+      let ny = Math.max(...zs) + 2;
+      for (const nline of bp.note) {
+        out.push(text(PROP_LAYER.notes, { x: bx, z: ny }, 120, nline));
+        ny += 0.4;
+      }
+    }
+
+    /* The schedule, under the block plan. */
+    let sy = Math.max(...zs, 0) + 8;
+    for (const row of scheduleLines(schedule)) {
+      out.push(text(PROP_LAYER.notes, { x: Math.min(...xs, 0) - 30, z: sy }, 120, row));
+      sy += 0.4;
     }
   }
 
