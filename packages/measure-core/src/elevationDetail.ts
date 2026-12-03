@@ -517,7 +517,14 @@ export function plinth(u0: number, u1: number, groundY: number): DLine[] {
   ];
 }
 
-/** A glazed entrance door: frame, panel below, glazing bars above. */
+/**
+ * A glazed entrance door, with everything a door has.
+ *
+ * The first version was a frame, a shallow panel and some bars,
+ * which at drawing scale read as a barred box. A door on Charlie's
+ * sheets has a lintel over it, a threshold under it, a deep enough
+ * bottom panel to see, and a mid-rail between panel and glazing.
+ */
 export function glazedDoor(x0: number, y0: number, x1: number, y1: number): DLine[] {
   const out: DLine[] = [];
   const f = mm(70);
@@ -529,22 +536,50 @@ export function glazedDoor(x0: number, y0: number, x1: number, y1: number): DLin
       { a: { x: a, y: d }, b: { x: a, y: b }, layer: "line" },
     );
 
+  // Opening, then the frame, then the leaf inside it.
   box(x0, y0, x1, y1);
-  box(x0 + f, y0 + f, x1 - f, y1 - f);
+  box(x0 + f, y0 + f, x1 - f, y1);
+  const lx0 = x0 + 2 * f;
+  const lx1 = x1 - 2 * f;
+  box(lx0, y0, lx1, y1 - f);
 
-  // Vertical glazing bars over a solid bottom panel, as on the
-  // front door in Charlie's drawing.
-  const panelTop = y0 + (y1 - y0) * 0.28;
-  out.push({
-    a: { x: x0 + f, y: panelTop },
-    b: { x: x1 - f, y: panelTop },
-    layer: "line",
-  });
-  const bars = Math.max(2, Math.round((x1 - x0) / 0.12));
-  for (let i = 1; i < bars; i += 1) {
-    const x = x0 + f + ((x1 - x0 - 2 * f) * i) / bars;
-    out.push({ a: { x, y: panelTop }, b: { x, y: y1 - f }, layer: "line" });
+  // Bottom panel, deep enough to read, with a mid-rail over it.
+  const panelTop = y0 + (y1 - y0) * 0.38;
+  const rail = mm(110);
+  box(lx0 + f, y0 + f, lx1 - f, panelTop);
+  out.push(
+    { a: { x: lx0, y: panelTop + rail }, b: { x: lx1, y: panelTop + rail }, layer: "line" },
+  );
+
+  // Glazing above the rail, in vertical lights.
+  const lights = Math.max(2, Math.round((lx1 - lx0) / 0.16));
+  for (let i = 1; i < lights; i += 1) {
+    const x = lx0 + ((lx1 - lx0) * i) / lights;
+    out.push({
+      a: { x, y: panelTop + rail },
+      b: { x, y: y1 - f - mm(40) },
+      layer: "line",
+    });
   }
+
+  // Lintel over and threshold under, both projecting past the reveal.
+  const over = mm(90);
+  const d = mm(80);
+  out.push(
+    { a: { x: x0 - over, y: y1 }, b: { x: x1 + over, y: y1 }, layer: "line" },
+    { a: { x: x0 - over, y: y1 + d }, b: { x: x1 + over, y: y1 + d }, layer: "line" },
+    { a: { x: x0 - over, y: y1 }, b: { x: x0 - over, y: y1 + d }, layer: "line" },
+    { a: { x: x1 + over, y: y1 }, b: { x: x1 + over, y: y1 + d }, layer: "line" },
+    { a: { x: x0 - over, y: y0 }, b: { x: x1 + over, y: y0 }, layer: "line" },
+    {
+      a: { x: x0 - over, y: y0 - mm(50) },
+      b: { x: x1 + over, y: y0 - mm(50) },
+      layer: "line",
+    },
+    { a: { x: x0 - over, y: y0 }, b: { x: x0 - over, y: y0 - mm(50) }, layer: "line" },
+    { a: { x: x1 + over, y: y0 }, b: { x: x1 + over, y: y0 - mm(50) }, layer: "line" },
+  );
+
   return out;
 }
 
