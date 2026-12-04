@@ -40,6 +40,7 @@ import {
   detectOpenings,
   roomLabels,
   largestCluster,
+  splitPlansByGap,
   calibrateScale,
   detectWallsInPaths,
   detectWalls,
@@ -358,7 +359,13 @@ export default function ImportPage() {
      * them meant the drawing invented evenly spaced windows and
      * unnamed rooms while the real ones sat unused in memory.
      */
-    const main = largestCluster(walls);
+    /*
+     * Plans split by the white space between them, not by which
+     * walls touch. See splitPlansByGap -- connectivity left most of
+     * the first floor on the floor.
+     */
+    const plans = splitPlansByGap(walls);
+    const main = plans[0] ?? largestCluster(walls);
     const xs = main.flatMap((w) => [w.a.x, w.b.x]);
     const zs = main.flatMap((w) => [w.a.z, w.b.z]);
     const bounds = {
@@ -367,12 +374,7 @@ export default function ImportPage() {
       z0: Math.min(...zs),
       z1: Math.max(...zs),
     };
-    const others: typeof walls[] = [];
-    {
-      const used = new Set(main);
-      const rest = walls.filter((w) => !used.has(w));
-      if (rest.length >= 8) others.push(largestCluster(rest));
-    }
+    const others = plans.slice(1, 3);
 
     const dxf = buildImportedDxf(walls, {
       openings: detectOpenings(main),

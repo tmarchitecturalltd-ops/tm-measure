@@ -102,6 +102,45 @@ function text(layer: string, at: Pt, heightMm: number, value: string): string {
  * drawing. The sheet picker already lets Charlie choose a different
  * page; this chooses between drawings on the same page.
  */
+/**
+ * Split a sheet into its separate plans, by the gap between them.
+ *
+ * Grouping walls that touch each other seemed the obvious way and
+ * it under-reads badly: a floor plan is not one connected run of
+ * walls, it is dozens of fragments, so the first floor came back as
+ * a handful of lines while most of it was left behind in smaller
+ * groups.
+ *
+ * Drawings on a sheet are separated by white space, not by
+ * connectivity. Finding the widest vertical gap and cutting there
+ * takes the whole of each plan, fragments and all.
+ */
+export function splitPlansByGap(
+  walls: ImportedWall[],
+  minGapM = 2.5,
+): ImportedWall[][] {
+  if (walls.length < 4) return [walls];
+  const items = walls
+    .map((w) => ({ w, x: (w.a.x + w.b.x) / 2 }))
+    .sort((a, b) => a.x - b.x);
+
+  const groups: ImportedWall[][] = [];
+  let current: ImportedWall[] = [items[0].w];
+  for (let i = 1; i < items.length; i += 1) {
+    if (items[i].x - items[i - 1].x > minGapM) {
+      groups.push(current);
+      current = [];
+    }
+    current.push(items[i].w);
+  }
+  groups.push(current);
+
+  // Only groups big enough to be a drawing; the rest is furniture.
+  return groups
+    .filter((g) => g.length >= 8)
+    .sort((a, b) => b.length - a.length);
+}
+
 /** How many separate plans are drawn on the sheet. */
 export function countClusters(walls: ImportedWall[], reachM = 3): number {
   if (walls.length < 2) return 1;
