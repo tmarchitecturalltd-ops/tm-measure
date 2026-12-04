@@ -204,6 +204,18 @@ function doPost(e) {
         file: jobFile_(String(payload.id || ''), String(payload.name || '')),
       });
     }
+    if (action === 'job_save') {
+      requireAdminSecret_(payload.secret);
+      return jsonResponse_({
+        ok: true,
+        saved: saveJobFile_(
+          String(payload.id || ''),
+          String(payload.name || 'drawing.dxf'),
+          String(payload.base64 || ''),
+          String(payload.mimeType || 'application/dxf')
+        ),
+      });
+    }
     if (action === 'job_status') {
       requireAdminSecret_(payload.secret);
       return jsonResponse_({
@@ -2088,4 +2100,46 @@ function installJobTrigger() {
   labelNamed_(JOBS.label);
   labelNamed_(JOBS.doneLabel);
   return 'Trigger installed. Apply the "' + JOBS.label + '" label to a thread.';
+}
+
+/**
+ * Put a drawing back on the job.
+ *
+ * A job that produces a file and keeps no record of it is a job
+ * nobody can audit: "what did we send them?" has to be answerable
+ * six months later, and the Drive folder is where the rest of the
+ * job already lives. Saving the DXF there and stamping the status
+ * closes that loop.
+ */
+function saveJobFile_(jobId, name, base64, mimeType) {
+  const job = listJobs_().filter(function (j) { return j.jobId === jobId; })[0];
+  if (!job) throw new Error('Job not found: ' + jobId);
+
+  const root = findOrCreateFolder_(DriveApp.getRootFolder(), JOBS.folderName);
+  const folder = findOrCreateFolder_(
+    root,
+    jobId + ' ' + (job.address || job.client || '')
+  );
+
+  const blob = Utilities.newBlob(
+    Utilities.base64Decode(base64),
+    mimeType || 'application/dxf',
+    name
+  );
+  const file = folder.createFile(blob);
+
+  // Record it on the row so the dashboard can list it.
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(JOBS.sheetName);
+  const ids = sheet.getRange(2, 1, Math.max(sheet.getLastRow() - 1, 1), 1).getValues();
+  for (let i = 0; i < ids.length; i += 1) {
+    if (String(ids[i][0]) === String(jobId)) {
+      const cell = sheet.getRange(i + 2, 7);
+      const existing = String(cell.getValue() || '');
+      cell.setValue((existing ? existing + '\n' : '') + name + ' ' + file.getUrl());
+      sheet.getRange(i + 2, 8).setValue('drawings issued');
+      break;
+    }
+  }
+
+  return { name: name, url: file.getUrl() };
 }

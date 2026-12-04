@@ -104,6 +104,7 @@ export default function ImportPage() {
    * cleverer guess that is wrong.
    */
   const [storeys, setStoreys] = useState(2);
+  const [saved, setSaved] = useState("");
   const [walls, setWalls] = useState<WallM[]>([]);
   const [drawing, setDrawing] = useState<{ x: number; z: number } | null>(null);
   const [hover, setHover] = useState<{ x: number; z: number } | null>(null);
@@ -387,13 +388,58 @@ export default function ImportPage() {
         ? `${ptPerM.toFixed(2)} pt/m, read from ${cal.agreed} printed dimensions (nearest 1:${cal.nearestScale})`
         : `${ptPerM.toFixed(2)} pt/m, set by hand`,
     });
+    const name = `${job?.jobId || "import"}-existing.dxf`;
     const blob = new Blob([dxf], { type: "application/dxf" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `${job?.jobId || "import"}-existing.dxf`;
+    a.download = name;
     a.click();
     URL.revokeObjectURL(a.href);
-  }, [walls, job, cal, ptPerM, storeys]);
+
+    /*
+     * And on the job, not just in the Downloads folder.
+     *
+     * "What did we send them?" has to be answerable months later,
+     * and the job's Drive folder is where the rest of it lives.
+     * The download is for now; the copy on the job is the record.
+     */
+    if (job?.jobId) {
+      const bytes = new TextEncoder().encode(dxf);
+      let binary = "";
+      bytes.forEach((b) => {
+        binary += String.fromCharCode(b);
+      });
+      void post({
+        action: "job_save",
+        id: job.jobId,
+        name,
+        base64: btoa(binary),
+        mimeType: "application/dxf",
+      })
+        .then(() => setSaved(name))
+        .catch((err) =>
+          setError(err instanceof Error ? err.message : String(err)),
+        );
+    }
+
+    /*
+     * Keep the traced geometry for the proposal tool.
+     *
+     * Designing the extension used to mean rebuilding the house in
+     * the proposal tool by hand, when the import had just worked it
+     * all out. Handing it over is a few kilobytes in local storage
+     * and saves doing the same job twice.
+     */
+    window.localStorage.setItem(
+      "tm.import.handoff",
+      JSON.stringify({
+        jobId: job?.jobId ?? "",
+        address: job?.address ?? "",
+        storeys,
+        walls: main,
+      }),
+    );
+  }, [walls, job, cal, ptPerM, storeys, post, page]);
 
   const X = (p: { x: number; z: number }) =>
     view ? ((p.x - view.minX) / (view.maxX - view.minX)) * 1000 : 0;
@@ -534,6 +580,17 @@ export default function ImportPage() {
             >
               Download DXF
             </button>
+            {saved && (
+              <span className="text-xs text-on-surface-variant">
+                Saved to the job
+              </span>
+            )}
+            <a
+              href="/architect/proposal"
+              className="rounded-lg border border-primary px-4 py-2 text-sm font-bold text-primary"
+            >
+              Design an extension &rarr;
+            </a>
           </div>
 
           <p className="mt-2 text-xs text-on-surface-variant">

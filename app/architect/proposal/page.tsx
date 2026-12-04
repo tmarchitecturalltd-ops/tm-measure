@@ -221,6 +221,54 @@ export default function ProposalPage() {
   );
   const [zoom, setZoom] = useState(1);
 
+  /*
+   * A house traced from a client's PDF, handed over by the import
+   * page.
+   *
+   * Without this, designing an extension on an imported job meant
+   * typing the house in again by hand -- the one thing the import
+   * had just finished working out. The envelope of the traced walls
+   * is enough: the proposal needs a rear wall to build off, and
+   * that is what it gives.
+   */
+  useEffect(() => {
+    const raw = window.localStorage.getItem("tm.import.handoff");
+    if (!raw) return;
+    try {
+      const h = JSON.parse(raw) as {
+        jobId: string;
+        address: string;
+        storeys: number;
+        walls: { a: { x: number; z: number }; b: { x: number; z: number } }[];
+      };
+      if (!h.walls?.length) return;
+      const xs = h.walls.flatMap((w) => [w.a.x, w.b.x]);
+      const zs = h.walls.flatMap((w) => [w.a.z, w.b.z]);
+      setSubmission({
+        submissionId: h.jobId || "IMPORTED",
+        customerName: "Imported",
+        projectName: h.address || "Imported plan",
+        rooms: [
+          {
+            id: "imported",
+            name: "Existing house (traced)",
+            ceilingHeightM: "2.5",
+            shape: "custom",
+            floorPolygonM: [
+              { x: Math.min(...xs), z: Math.min(...zs) },
+              { x: Math.max(...xs), z: Math.min(...zs) },
+              { x: Math.max(...xs), z: Math.max(...zs) },
+              { x: Math.min(...xs), z: Math.max(...zs) },
+            ],
+            placement: { floor: 0, positionM: { x: 0, z: 0 }, rotationDeg: 0 },
+          },
+        ],
+      });
+    } catch {
+      // A bad handoff is not worth breaking the page over.
+    }
+  }, []);
+
   useEffect(() => {
     setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) || DEFAULT_ENDPOINT);
     setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
