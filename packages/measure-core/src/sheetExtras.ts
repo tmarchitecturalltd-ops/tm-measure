@@ -25,9 +25,34 @@ export function dimensionChain(
 ): { lines: XLine[]; texts: XText[] } {
   const lines: XLine[] = [];
   const texts: XText[] = [];
-  const sorted = [...new Set(stops.map((v) => Number(v.toFixed(3))))].sort(
+  /*
+   * Merge stops that are nearly the same point.
+   *
+   * Every wall end became a dimension, so a plan with seventy wall
+   * fragments produced a ladder of seventy figures stacked down the
+   * side of the sheet -- unreadable, and not what anyone would set
+   * out from. Anything within 300 mm of the previous stop is the
+   * same place as far as a dimension is concerned, and runs shorter
+   * than that are not dimensioned at all.
+   */
+  const raw = [...new Set(stops.map((v) => Number(v.toFixed(3))))].sort(
     (a, b) => a - b,
   );
+  const sorted: number[] = [];
+  for (const v of raw) {
+    if (!sorted.length || v - sorted[sorted.length - 1] >= 0.3) sorted.push(v);
+  }
+  if (sorted.length > 14) {
+    // Still too many: keep the ends and the widest spans between.
+    const spans = sorted
+      .slice(0, -1)
+      .map((v, i) => ({ v, span: sorted[i + 1] - v }))
+      .sort((a, b) => b.span - a.span)
+      .slice(0, 12)
+      .map((x) => x.v);
+    const kept = new Set([sorted[0], sorted[sorted.length - 1], ...spans]);
+    sorted.splice(0, sorted.length, ...[...kept].sort((a, b) => a - b));
+  }
   if (sorted.length < 2) return { lines, texts };
 
   const pt = (v: number, off: number): Pt =>
