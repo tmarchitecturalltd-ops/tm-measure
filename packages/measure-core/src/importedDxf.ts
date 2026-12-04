@@ -304,9 +304,17 @@ export function buildImportedDxf(
     return out.join("\n") + "\n";
   }
 
-  // One plan to draw, but all of them to count storeys from.
+  /*
+   * Take the plan as given, when it has been split already.
+   *
+   * The caller now separates the sheet's plans by the white space
+   * between them, which is far better than clustering -- and this
+   * then re-clustered the lot and threw that work away, which is
+   * why the first floor stayed a handful of fragments however the
+   * split was improved.
+   */
   const allWalls = walls;
-  walls = largestCluster(walls);
+  if (!info.otherPlans?.length) walls = largestCluster(walls);
 
   // ── Plan ────────────────────────────────────────────────────────
   for (const w of walls) {

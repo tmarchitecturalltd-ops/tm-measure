@@ -376,7 +376,7 @@ export default function ImportPage() {
     };
     const others = plans.slice(1, 3);
 
-    const dxf = buildImportedDxf(walls, {
+    const dxf = buildImportedDxf(main, {
       openings: detectOpenings(main),
       roomLabels: page ? roomLabels(page, ptPerM, bounds) : [],
       otherPlans: others,
