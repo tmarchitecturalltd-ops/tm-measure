@@ -64,6 +64,7 @@ import {
 import { buildProposalDxf } from "./src/proposalDxf.ts";
 import { parseDxf, dxfToSvg } from "./src/dxfPreview.ts";
 import { parseContentStream, calibrateScale, detectWalls } from "./src/pdfPlan.ts";
+import { assembleSheet, SHEET_CHECKLIST, shortfallNotes } from "./src/sheetStandard.ts";
 import {
   buildProposedElevations,
   proposedElevationName,
@@ -3945,4 +3946,42 @@ test("pdfPlan ignores the sheet border", () => {
   ].join("\n");
   const walls = detectWalls(parseContentStream(stream), ptPerM);
   assert.equal(walls.length, 0);
+});
+
+/*
+ * The standard, enforced.
+ *
+ * The checklist is only worth having if something checks it, so the
+ * assembler reports what a sheet is missing and the test proves the
+ * report is honest -- including that a sheet with everything on it
+ * has no shortfall.
+ */
+test("assembleSheet stacks blocks and reports the shortfall", () => {
+  const rect = (x: number, y: number) =>
+    [`0\nLINE\n8\nT\n10\n${x}\n20\n${y}\n30\n0.0\n11\n${x + 1000}\n21\n${y + 500}\n31\n0.0`];
+
+  const { rows, report } = assembleSheet([
+    { id: "plans", rows: rect(0, 0) },
+    { id: "elevations", rows: rect(5000, 9000) },
+    { id: "notes", rows: rect(0, 0), column: true },
+  ]);
+
+  assert.equal(rows.length, 3);
+  assert.ok(report.present.includes("plans"));
+  // Required items not supplied must show up as a shortfall.
+  const ids = report.shortfall.map((c) => c.id);
+  assert.ok(ids.includes("section"), "a sheet with no section is short");
+  assert.ok(!ids.includes("plans"));
+  // Optional items are missing but not a shortfall.
+  assert.ok(report.missing.some((c) => c.id === "fittings"));
+  assert.ok(!ids.includes("fittings"));
+});
+
+test("a complete sheet has no shortfall", () => {
+  const rows = ["0\nLINE\n8\nT\n10\n0\n20\n0\n30\n0.0\n11\n100\n21\n100\n31\n0.0"];
+  const { report } = assembleSheet(
+    SHEET_CHECKLIST.map((c) => ({ id: c.id, rows })),
+  );
+  assert.equal(report.shortfall.length, 0);
+  assert.equal(shortfallNotes(report).length, 0);
 });

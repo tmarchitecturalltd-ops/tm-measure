@@ -27,3 +27,4 @@ export * from "./elevationDetail";
 export * from "./sheetExtras";
 export * from "./importedDxf";
 export * from "./fittings";
+export * from "./sheetStandard";

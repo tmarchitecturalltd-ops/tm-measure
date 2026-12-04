@@ -32,6 +32,7 @@ import {
 import { dimensionChain, northPoint, scheduleLines, type ScheduleRow } from "./sheetExtras.ts";
 import { buildSection } from "./sectionPlan.ts";
 import { fittingsForRoom, scaleBar, drainageSchematic } from "./fittings.ts";
+import { shortfallNotes, assembleSheet, type SheetBlock } from "./sheetStandard.ts";
 import type { DetectedOpening } from "./pdfPlan.ts";
 
 export type ImportedWall = {
@@ -733,6 +734,36 @@ export function buildImportedDxf(
     if (!row) continue;
     out.push(text(LAYER.title, { x: tbX, z: ty }, 220, row));
     ty += 0.6;
+  }
+
+  /*
+   * Check the sheet against the standard, and say so on it.
+   *
+   * The list of what a complete drawing carries lives in
+   * sheetStandard.ts, so every builder is measured against the same
+   * one. Anything required and absent is printed on the sheet
+   * rather than left to be discovered by whoever opens it.
+   */
+  {
+    const blocks: SheetBlock[] = [
+      { id: "plans", rows: [":"] },
+      { id: "openings", rows: openings.length ? [":"] : [] },
+      { id: "fittings", rows: (info.roomLabels ?? []).length ? [":"] : [] },
+      { id: "elevations", rows: [":"] },
+      { id: "section", rows: [":"] },
+      { id: "dims", rows: [":"] },
+      { id: "north", rows: [":"] },
+      { id: "schedule", rows: schedule.length ? [":"] : [] },
+      { id: "notes", rows: [":"], column: true },
+      { id: "title", rows: [":"] },
+      { id: "assumptions", rows: [":"] },
+    ];
+    const { report } = assembleSheet(blocks);
+    let sy = ny + 1.5;
+    for (const n of shortfallNotes(report)) {
+      out.push(text(LAYER.notes, { x: textX, z: sy }, 130, n));
+      sy += 0.45;
+    }
   }
 
   out.push(pair(0, "ENDSEC"), pair(0, "EOF"));
