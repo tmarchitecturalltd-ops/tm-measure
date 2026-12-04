@@ -31,6 +31,7 @@ import {
 } from "./elevationDetail.ts";
 import { dimensionChain, northPoint, scheduleLines, type ScheduleRow } from "./sheetExtras.ts";
 import { buildSection } from "./sectionPlan.ts";
+import { fittingsForRoom, scaleBar, drainageSchematic } from "./fittings.ts";
 import type { DetectedOpening } from "./pdfPlan.ts";
 
 export type ImportedWall = {
@@ -403,10 +404,22 @@ export function buildImportedDxf(
     }
   }
 
-  /* Room names, as the client wrote them. */
+  /*
+   * Room names, and the fittings those names imply.
+   *
+   * The practice's own building-regs sheets draw the sanitaryware,
+   * the detectors and the extract symbols, because those are what
+   * Building Control signs off. The room's own label is enough to
+   * know a bathroom needs a WC, a basin, a bath and an extract.
+   */
   for (const l of info.roomLabels ?? []) {
     if (l.at.x < minX || l.at.x > maxX || l.at.z < minZ || l.at.z > maxZ) continue;
     out.push(text(LAYER.outline, l.at, 160, l.text));
+
+    for (const f of fittingsForRoom(l.text, { x: l.at.x, z: l.at.z + 1.2 })) {
+      for (const fl of f.lines) out.push(line(LAYER.walls, fl.a, fl.b));
+      out.push(text(LAYER.notes, { x: f.at.x + 0.25, z: f.at.z }, 100, f.label));
+    }
   }
 
   out.push(
@@ -664,6 +677,17 @@ export function buildImportedDxf(
       out.push(text(LAYER.notes, { x: minX, z: sy }, 120, row));
       sy += 0.4;
     }
+  }
+
+  /* Scale bar and drainage schematic, as the regs sheets carry. */
+  {
+    const bar = scaleBar({ x: minX, z: maxZ + 3 }, 10);
+    for (const l of bar.lines) out.push(line(LAYER.dims, l.a, l.b));
+    for (const t of bar.texts) out.push(text(LAYER.dims, t.at, 160, t.text));
+
+    const drain = drainageSchematic({ x: maxX + 10, z: maxZ + 6 });
+    for (const l of drain.lines) out.push(line(LAYER.walls, l.a, l.b));
+    for (const t of drain.texts) out.push(text(LAYER.notes, t.at, 110, t.text));
   }
 
   // ── Notes and title block ───────────────────────────────────────
