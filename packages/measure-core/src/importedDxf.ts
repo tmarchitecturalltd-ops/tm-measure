@@ -29,7 +29,9 @@ import {
   ASSUMED_ROOF,
   NB_NOTE,
 } from "./elevationDetail.ts";
-import { dimensionChain, northPoint } from "./sheetExtras.ts";
+import { dimensionChain, northPoint, scheduleLines, type ScheduleRow } from "./sheetExtras.ts";
+import { buildSection } from "./sectionPlan.ts";
+import type { DetectedOpening } from "./pdfPlan.ts";
 
 export type ImportedWall = {
   a: { x: number; z: number };
@@ -47,6 +49,12 @@ export type ImportedInfo = {
   gardenFace?: "north" | "south" | "east" | "west";
   /** Override the storey count when it is known. */
   storeys?: number;
+  /** Gaps found between collinear walls: doors and windows. */
+  openings?: DetectedOpening[];
+  /** Labels lifted off the client's own drawing. */
+  roomLabels?: { at: { x: number; z: number }; text: string }[];
+  /** The other plans on the sheet, drawn beside the main one. */
+  otherPlans?: ImportedWall[][];
 };
 
 const pair = (code: number, value: string | number) => code + "\n" + value;
@@ -296,9 +304,96 @@ export function buildImportedDxf(
   }
   void hull;
 
-  out.push(
-    text(LAYER.outline, { x: minX, z: minZ - 1.4 }, 260, "EXISTING FLOOR PLAN"),
+  /*
+   * Openings, drawn where the client's drawing left a gap.
+   *
+   * The elevations used to space windows evenly because nothing
+   * knew where the real ones were. The gaps between collinear walls
+   * are exactly where they are, and a door gets its swing.
+   */
+  const openings = (info.openings ?? []).filter(
+    (o) =>
+      o.at.x >= minX - 0.5 &&
+      o.at.x <= maxX + 0.5 &&
+      o.at.z >= minZ - 0.5 &&
+      o.at.z <= maxZ + 0.5,
   );
+  const schedule: ScheduleRow[] = [];
+  let doorNo = 1;
+  let windowNo = 1;
+  for (const o of openings) {
+    const a = (o.angleDeg * Math.PI) / 180;
+    const ux = Math.cos(a);
+    const uz = Math.sin(a);
+    const half = o.widthM / 2;
+    const p0 = { x: o.at.x - ux * half, z: o.at.z - uz * half };
+    const p1 = { x: o.at.x + ux * half, z: o.at.z + uz * half };
+    out.push(line(LAYER.walls, p0, p1));
+
+    const ref = o.kind === "door" ? `D${doorNo++}` : `W${windowNo++}`;
+    out.push(text(LAYER.dims, { x: o.at.x + 0.1, z: o.at.z - 0.1 }, 110, ref));
+    schedule.push({
+      ref,
+      kind: o.kind === "door" ? "Door" : "Window",
+      widthMm: Math.round(o.widthM * 1000),
+      heightMm: o.kind === "door" ? 2040 : 1200,
+      elevation: "See plan",
+      note: "Traced from the client's drawing",
+    });
+
+    if (o.kind === "door") {
+      // A quarter-circle swing off one jamb, as a plan shows it.
+      const steps = 8;
+      for (let i = 0; i < steps; i += 1) {
+        const t0 = (Math.PI / 2) * (i / steps);
+        const t1 = (Math.PI / 2) * ((i + 1) / steps);
+        const arc = (t: number) => ({
+          x: p0.x + ux * Math.cos(t) * o.widthM - uz * Math.sin(t) * o.widthM,
+          z: p0.z + uz * Math.cos(t) * o.widthM + ux * Math.sin(t) * o.widthM,
+        });
+        out.push(line(LAYER.walls, arc(t0), arc(t1)));
+      }
+    }
+  }
+
+  /* Room names, as the client wrote them. */
+  for (const l of info.roomLabels ?? []) {
+    if (l.at.x < minX || l.at.x > maxX || l.at.z < minZ || l.at.z > maxZ) continue;
+    out.push(text(LAYER.outline, l.at, 160, l.text));
+  }
+
+  out.push(
+    text(LAYER.outline, { x: minX, z: minZ - 1.4 }, 260, "EXISTING GROUND FLOOR PLAN"),
+  );
+
+  /*
+   * The other plans on the sheet, drawn beside this one.
+   *
+   * A client's set has the first floor next to the ground floor and
+   * we were throwing it away. Same drawing, one band to the right.
+   */
+  let sideX = maxX + 6;
+  for (const [n, other] of (info.otherPlans ?? []).entries()) {
+    if (other.length < 8) continue;
+    const oxs = other.flatMap((w) => [w.a.x, w.b.x]);
+    const ozs = other.flatMap((w) => [w.a.z, w.b.z]);
+    const dx = sideX - Math.min(...oxs);
+    const dz = minZ - Math.min(...ozs);
+    for (const w of other) {
+      out.push(
+        line(LAYER.walls, { x: w.a.x + dx, z: w.a.z + dz }, { x: w.b.x + dx, z: w.b.z + dz }),
+      );
+    }
+    out.push(
+      text(
+        LAYER.outline,
+        { x: sideX, z: minZ - 1.4 },
+        260,
+        n === 0 ? "EXISTING FIRST FLOOR PLAN" : `EXISTING PLAN ${n + 2}`,
+      ),
+    );
+    sideX += Math.max(...oxs) - Math.min(...oxs) + 6;
+  }
 
   // Dimension chains off the wall ends, which are the set-out points.
   const across = dimensionChain(xs, "x", maxZ, 1.0);
@@ -397,18 +492,47 @@ export function buildImportedDxf(
     }
 
     // Indicative openings.
+    /*
+     * Windows where the plan says, not evenly spaced.
+     *
+     * Openings on the face being drawn are projected onto it; only
+     * where none were found does it fall back to one every three
+     * metres, and the note under the elevation still says the
+     * heights are assumed.
+     */
+    const horizontal = name.startsWith("FRONT") || name.startsWith("REAR");
+    const onFace = openings.filter((o) => {
+      const along = horizontal
+        ? Math.abs(Math.sin((o.angleDeg * Math.PI) / 180)) < 0.3
+        : Math.abs(Math.cos((o.angleDeg * Math.PI) / 180)) < 0.3;
+      return along;
+    });
+    const positions = onFace.length
+      ? onFace.map((o) => ({
+          centre: horizontal ? o.at.x - minX : o.at.z - minZ,
+          w: o.widthM,
+        }))
+      : [];
+
     const count = Math.max(1, Math.round(width / 3));
     for (let f = 0; f < storeyCount; f += 1) {
       const floorY = f * storey;
       if (f > 0) {
         out.push(line(LAYER.elev, at(0, floorY), at(width, floorY)));
       }
-      for (let i = 0; i < count; i += 1) {
-        const centre = (width * (i + 0.5)) / count;
+      const places = positions.length
+        ? positions
+        : Array.from({ length: count }, (_, i) => ({
+            centre: (width * (i + 0.5)) / count,
+            w: 1.2,
+          }));
+      for (const place of places) {
+        const half = Math.min(place.w, 2.4) / 2;
+        if (place.centre - half < 0 || place.centre + half > width) continue;
         for (const d of windowDetail(
-          centre - 0.6,
+          place.centre - half,
           floorY + 0.9,
-          centre + 0.6,
+          place.centre + half,
           floorY + 2.1,
         )) {
           out.push(line(LAYER.elev, at(d.a.x, d.a.y), at(d.b.x, d.b.y)));
@@ -438,6 +562,48 @@ export function buildImportedDxf(
     if (cursorX > minX + (widthX + widthZ) * 1.2) {
       cursorX = minX;
       elevY += wallTop + rise + 6;
+    }
+  }
+
+  /*
+   * A section, on the same assumptions the rest of the sheet uses.
+   *
+   * Building Control reads the section, and an imported set without
+   * one is half a submission. Depth is the depth of the building,
+   * heights are the assumed storey heights, and every figure in it
+   * is in the note block as an assumption.
+   */
+  {
+    const sec = buildSection(
+      Math.max(2, maxZ - minZ),
+      wallTop + (maxX - minX) / 2 * Math.tan((ASSUMED_ROOF.pitchDeg * Math.PI) / 180),
+      wallTop,
+      "gable",
+    );
+    const baseY = elevY + storey * storeyCount + 10;
+    const sat = (p: Pt): Pt => ({ x: minX + p.x, z: baseY - p.z });
+    for (const l of sec.lines) out.push(line(LAYER.elev, sat(l.a), sat(l.b)));
+    for (const d of sec.dims) {
+      out.push(line(LAYER.dims, sat(d.a), sat(d.b)));
+      out.push(
+        text(
+          LAYER.dims,
+          sat({ x: (d.a.x + d.b.x) / 2, z: (d.a.z + d.b.z) / 2 }),
+          110,
+          d.text,
+        ),
+      );
+    }
+    for (const n of sec.notes) {
+      out.push(text(LAYER.notes, sat(n.at), 110, n.text));
+    }
+    out.push(text(LAYER.elev, sat({ x: 0, z: -3 }), 240, "SECTION A-A (ASSUMED BUILD-UP)"));
+
+    /* The schedule, under the section. */
+    let sy = baseY + 6;
+    for (const row of scheduleLines(schedule)) {
+      out.push(text(LAYER.notes, { x: minX, z: sy }, 120, row));
+      sy += 0.4;
     }
   }
 

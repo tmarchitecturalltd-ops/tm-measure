@@ -37,6 +37,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readPdfPages } from "@/lib/readPdfPages";
 import {
   buildImportedDxf,
+  detectOpenings,
+  roomLabels,
+  largestCluster,
   calibrateScale,
   detectWallsInPaths,
   detectWalls,
@@ -348,7 +351,33 @@ export default function ImportPage() {
      * browser, so it commits to the detection and labels every
      * assumption on the sheet.
      */
+    /*
+     * Everything the page already knows, handed to the builder.
+     *
+     * The openings and the room names are in the PDF; not passing
+     * them meant the drawing invented evenly spaced windows and
+     * unnamed rooms while the real ones sat unused in memory.
+     */
+    const main = largestCluster(walls);
+    const xs = main.flatMap((w) => [w.a.x, w.b.x]);
+    const zs = main.flatMap((w) => [w.a.z, w.b.z]);
+    const bounds = {
+      x0: Math.min(...xs),
+      x1: Math.max(...xs),
+      z0: Math.min(...zs),
+      z1: Math.max(...zs),
+    };
+    const others: typeof walls[] = [];
+    {
+      const used = new Set(main);
+      const rest = walls.filter((w) => !used.has(w));
+      if (rest.length >= 8) others.push(largestCluster(rest));
+    }
+
     const dxf = buildImportedDxf(walls, {
+      openings: detectOpenings(main),
+      roomLabels: page ? roomLabels(page, ptPerM, bounds) : [],
+      otherPlans: others,
       projectName: job?.address || job?.client || "Imported plan",
       address: job?.address,
       storeys,

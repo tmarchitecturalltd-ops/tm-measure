@@ -839,3 +839,102 @@ export function detectWallsInPaths(
 
   return out;
 }
+
+export type DetectedOpening = {
+  /** Centre of the gap, in metres. */
+  at: { x: number; z: number };
+  widthM: number;
+  /** Which way the wall runs, degrees 0-180. */
+  angleDeg: number;
+  kind: "door" | "window";
+};
+
+/**
+ * Openings, as the gaps between collinear wall segments.
+ *
+ * A drawing does not draw a door: it stops the wall, draws a swing
+ * and starts the wall again. So the opening is the hole, and the
+ * hole is what can be measured -- two segments on the same line with
+ * clear air between them.
+ *
+ * Width decides what it is. Up to 1.1 m is a door, wider is a
+ * window or a pair of doors; that is the same rule a draughtsman
+ * applies at a glance and it is right far more often than not.
+ */
+export function detectOpenings(
+  wallsM: { a: { x: number; z: number }; b: { x: number; z: number } }[],
+  opts: { minM?: number; maxM?: number } = {},
+): DetectedOpening[] {
+  const minGap = opts.minM ?? 0.6;
+  const maxGap = opts.maxM ?? 3.2;
+  const out: DetectedOpening[] = [];
+
+  for (let i = 0; i < wallsM.length; i += 1) {
+    for (let j = i + 1; j < wallsM.length; j += 1) {
+      const A = wallsM[i];
+      const B = wallsM[j];
+      const angA = Math.atan2(A.b.z - A.a.z, A.b.x - A.a.x);
+      const angB = Math.atan2(B.b.z - B.a.z, B.b.x - B.a.x);
+      const diff = Math.abs(((angA - angB) * 180) / Math.PI) % 180;
+      if (Math.min(diff, 180 - diff) > 2) continue;
+
+      const ux = Math.cos(angA);
+      const uz = Math.sin(angA);
+      // Same line, not merely parallel.
+      const off = Math.abs((B.a.x - A.a.x) * -uz + (B.a.z - A.a.z) * ux);
+      if (off > 0.12) continue;
+
+      // The nearest pair of ends, and the clear distance between.
+      let best: { gap: number; p: { x: number; z: number }; q: { x: number; z: number } } | null = null;
+      for (const p of [A.a, A.b]) {
+        for (const q of [B.a, B.b]) {
+          const gap = Math.hypot(p.x - q.x, p.z - q.z);
+          if (!best || gap < best.gap) best = { gap, p, q };
+        }
+      }
+      if (!best || best.gap < minGap || best.gap > maxGap) continue;
+
+      out.push({
+        at: { x: (best.p.x + best.q.x) / 2, z: (best.p.z + best.q.z) / 2 },
+        widthM: Number(best.gap.toFixed(2)),
+        angleDeg: ((angA * 180) / Math.PI + 180) % 180,
+        kind: best.gap <= 1.1 ? "door" : "window",
+      });
+    }
+  }
+
+  // One opening per place: the same gap is found from both sides.
+  const kept: DetectedOpening[] = [];
+  for (const o of out) {
+    if (kept.some((k) => Math.hypot(k.at.x - o.at.x, k.at.z - o.at.z) < 0.4)) continue;
+    kept.push(o);
+  }
+  return kept;
+}
+
+/**
+ * Room names, taken from the labels already on the client's drawing.
+ *
+ * They wrote "KITCHEN/DINING" on it; retyping that is work nobody
+ * should do. Only labels inside the plan's own extent are taken, so
+ * the title block and the notes column stay out of it.
+ */
+export function roomLabels(
+  page: PdfPage,
+  ptPerM: number,
+  bounds: { x0: number; z0: number; x1: number; z1: number },
+): { at: { x: number; z: number }; text: string }[] {
+  const out: { at: { x: number; z: number }; text: string }[] = [];
+  for (const t of page.texts) {
+    const v = t.value.replace(/[\u0000-\u001f]/g, "").trim();
+    if (!v || v.length < 3 || v.length > 24) continue;
+    // A room label is a word, not a dimension.
+    if (/^\d/.test(v)) continue;
+    if (!/^[A-Za-z][A-Za-z /&'-]*$/.test(v)) continue;
+    const at = { x: t.at.x / ptPerM, z: -t.at.y / ptPerM };
+    if (at.x < bounds.x0 || at.x > bounds.x1) continue;
+    if (at.z < bounds.z0 || at.z > bounds.z1) continue;
+    out.push({ at, text: v.toUpperCase() });
+  }
+  return out;
+}
