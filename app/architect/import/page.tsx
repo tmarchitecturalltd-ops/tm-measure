@@ -90,6 +90,16 @@ export default function ImportPage() {
 
   const [cal, setCal] = useState<Calibration | null>(null);
   const [ptPerM, setPtPerM] = useState(0);
+  /*
+   * Storeys, typed rather than inferred.
+   *
+   * Counting the plans on the sheet worked on paper and not in
+   * practice: on a real set the ground and first floors sit close
+   * enough together to read as one drawing, so every elevation came
+   * out as a bungalow. One number typed once is worth more than a
+   * cleverer guess that is wrong.
+   */
+  const [storeys, setStoreys] = useState(2);
   const [walls, setWalls] = useState<WallM[]>([]);
   const [drawing, setDrawing] = useState<{ x: number; z: number } | null>(null);
   const [hover, setHover] = useState<{ x: number; z: number } | null>(null);
@@ -341,6 +351,7 @@ export default function ImportPage() {
     const dxf = buildImportedDxf(walls, {
       projectName: job?.address || job?.client || "Imported plan",
       address: job?.address,
+      storeys,
       scaleNote: cal
         ? `${ptPerM.toFixed(2)} pt/m, read from ${cal.agreed} printed dimensions (nearest 1:${cal.nearestScale})`
         : `${ptPerM.toFixed(2)} pt/m, set by hand`,
@@ -351,7 +362,7 @@ export default function ImportPage() {
     a.download = `${job?.jobId || "import"}-existing.dxf`;
     a.click();
     URL.revokeObjectURL(a.href);
-  }, [walls, job, cal, ptPerM]);
+  }, [walls, job, cal, ptPerM, storeys]);
 
   const X = (p: { x: number; z: number }) =>
     view ? ((p.x - view.minX) / (view.maxX - view.minX)) * 1000 : 0;
@@ -457,6 +468,16 @@ export default function ImportPage() {
               onChange={(e) => setPtPerM(Number(e.target.value) || 0)}
               className="w-28 rounded-lg border border-outline-variant/50 bg-white px-3 py-2 text-sm"
             />
+            <label className={label + " mb-0"}>Storeys</label>
+            <input
+              type="number"
+              min={1}
+              max={4}
+              value={storeys}
+              onChange={(e) => setStoreys(Math.max(1, Number(e.target.value) || 1))}
+              className="w-16 rounded-lg border border-outline-variant/50 bg-white px-3 py-2 text-sm"
+            />
+
             <span className="text-xs text-on-surface-variant">
               pt/m
               {cal
