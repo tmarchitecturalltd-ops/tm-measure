@@ -373,6 +373,7 @@ export function buildImportedDxf(
    * we were throwing it away. Same drawing, one band to the right.
    */
   let sideX = maxX + 6;
+  let drawnRight = maxX;
   for (const [n, other] of (info.otherPlans ?? []).entries()) {
     if (other.length < 8) continue;
     const oxs = other.flatMap((w) => [w.a.x, w.b.x]);
@@ -393,6 +394,7 @@ export function buildImportedDxf(
       ),
     );
     sideX += Math.max(...oxs) - Math.min(...oxs) + 6;
+    drawnRight = Math.max(drawnRight, sideX);
   }
 
   // Dimension chains off the wall ends, which are the set-out points.
@@ -520,12 +522,22 @@ export function buildImportedDxf(
       if (f > 0) {
         out.push(line(LAYER.elev, at(0, floorY), at(width, floorY)));
       }
-      const places = positions.length
-        ? positions
-        : Array.from({ length: count }, (_, i) => ({
-            centre: (width * (i + 0.5)) / count,
-            w: 1.2,
-          }));
+      /*
+       * Real openings first, then fill the gaps.
+       *
+       * Using only the detected openings left whole stretches of
+       * wall blank -- a side elevation with two windows bunched at
+       * one end and nothing along the rest of it, which looks like
+       * a mistake rather than a survey. The found ones are kept
+       * where they are and the empty runs get an indicative window
+       * every three metres, which is what the note already says.
+       */
+      const places = [...positions];
+      for (let i = 0; i < count; i += 1) {
+        const centre = (width * (i + 0.5)) / count;
+        const clash = places.some((q) => Math.abs(q.centre - centre) < 1.6);
+        if (!clash) places.push({ centre, w: 1.2 });
+      }
       for (const place of places) {
         const half = Math.min(place.w, 2.4) / 2;
         if (place.centre - half < 0 || place.centre + half > width) continue;
@@ -608,6 +620,14 @@ export function buildImportedDxf(
   }
 
   // ── Notes and title block ───────────────────────────────────────
+  /*
+   * The written column clears the drawings.
+   *
+   * It was pinned to the right of the ground floor plan, which was
+   * fine until the first floor plan was drawn in exactly that
+   * space: the notes and title block ended up printed over it.
+   */
+  const textX = Math.max(maxX, drawnRight) + 6;
   let ny = minZ - 3;
   const notes = [
     "DRAWN FROM THE CLIENT'S OWN DRAWING",
@@ -624,11 +644,11 @@ export function buildImportedDxf(
     ...NB_NOTE,
   ];
   for (const n of notes) {
-    out.push(text(LAYER.notes, { x: maxX + 6, z: ny }, 130, n));
+    out.push(text(LAYER.notes, { x: textX, z: ny }, 130, n));
     ny += 0.45;
   }
 
-  const tbX = maxX + 6;
+  const tbX = textX;
   let ty = ny + 1;
   for (const row of [
     info.projectName.toUpperCase(),
