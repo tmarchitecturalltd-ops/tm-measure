@@ -416,6 +416,11 @@ export default function ImportPage() {
         Jobs arrive by email. Label a thread <code>TM/job</code> in Gmail and it
         appears here with its drawings.
       </p>
+      {/* Which build this is, so "did it deploy?" is answered by
+          looking rather than by comparing file sizes. */}
+      <p className="mt-1 text-xs text-on-surface-variant">
+        Build {process.env.NEXT_PUBLIC_BUILD_ID ?? "dev"}
+      </p>
 
       <section className={card + " mt-5"}>
         <div className="grid gap-3 sm:grid-cols-2">

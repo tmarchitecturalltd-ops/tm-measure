@@ -14,6 +14,18 @@ const isCapacitorExport = process.env.CAPACITOR === "1";
 const isStaticExport = isCapacitorExport || process.env.STATIC_EXPORT === "1";
 const isDev = process.env.NODE_ENV !== "production";
 
+/*
+ * A visible build stamp.
+ *
+ * Several rounds were lost to downloading a DXF from a build that
+ * had not deployed yet and reasoning about the code from its file
+ * size. The page now says which build it is, so that question is
+ * answered by looking.
+ */
+process.env.NEXT_PUBLIC_BUILD_ID =
+  process.env.NEXT_PUBLIC_BUILD_ID ||
+  new Date().toISOString().slice(0, 16).replace("T", " ");
+
 const nextConfig: NextConfig = {
   output: isStaticExport ? "export" : undefined,
   images: { unoptimized: isStaticExport },
