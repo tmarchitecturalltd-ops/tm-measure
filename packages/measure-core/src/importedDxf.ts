@@ -45,6 +45,8 @@ export type ImportedInfo = {
   drawingNumber?: string;
   storeyHeightM?: number;
   gardenFace?: "north" | "south" | "east" | "west";
+  /** Override the storey count when it is known. */
+  storeys?: number;
 };
 
 const pair = (code: number, value: string | number) => code + "\n" + value;
@@ -92,6 +94,49 @@ function text(layer: string, at: Pt, heightMm: number, value: string): string {
  * drawing. The sheet picker already lets Charlie choose a different
  * page; this chooses between drawings on the same page.
  */
+/** How many separate plans are drawn on the sheet. */
+export function countClusters(walls: ImportedWall[], reachM = 3): number {
+  if (walls.length < 2) return 1;
+  const near = (a: ImportedWall, b: ImportedWall) =>
+    [
+      [a.a, b.a],
+      [a.a, b.b],
+      [a.b, b.a],
+      [a.b, b.b],
+    ].some(([p, q]) => Math.hypot(p.x - q.x, p.z - q.z) < reachM);
+
+  const seen = new Set<number>();
+  const sizes: number[] = [];
+  let groups = 0;
+  for (let i = 0; i < walls.length; i += 1) {
+    if (seen.has(i)) continue;
+    const group = [i];
+    seen.add(i);
+    for (let k = 0; k < group.length; k += 1) {
+      for (let j = 0; j < walls.length; j += 1) {
+        if (seen.has(j)) continue;
+        if (near(walls[group[k]], walls[j])) {
+          group.push(j);
+          seen.add(j);
+        }
+      }
+    }
+    sizes.push(group.length);
+  }
+  /*
+   * Only groups of comparable size count as floors.
+   *
+   * Counting every group of five walls made a two-storey terrace
+   * come out as three storeys, because a title block and a stray
+   * run of detail lines each looked like a plan. A floor plan is
+   * within half the size of the biggest one; anything much smaller
+   * is furniture.
+   */
+  const biggest = Math.max(...sizes, 0);
+  groups = sizes.filter((n) => n >= Math.max(8, biggest * 0.5)).length;
+  return Math.max(1, groups);
+}
+
 export function largestCluster(
   walls: ImportedWall[],
   reachM = 3,
@@ -212,7 +257,8 @@ export function buildImportedDxf(
     return out.join("\n") + "\n";
   }
 
-  // One plan, not every plan on the sheet.
+  // One plan to draw, but all of them to count storeys from.
+  const allWalls = walls;
   walls = largestCluster(walls);
 
   // ── Plan ────────────────────────────────────────────────────────
@@ -220,10 +266,17 @@ export function buildImportedDxf(
     out.push(line(LAYER.walls, w.a, w.b));
   }
 
-  const hull = wallHull(walls);
-  for (let i = 0; i < hull.length; i += 1) {
-    out.push(line(LAYER.outline, hull[i], hull[(i + 1) % hull.length]));
-  }
+  /*
+   * A square envelope, not a hull.
+   *
+   * The convex hull cut a diagonal across the bottom-left corner of
+   * the plan, because that is what a hull does to a recess. Houses
+   * do not have diagonal corners, and a draughtsman seeing one on a
+   * drawing reads it as a fact. The bounding rectangle loses the
+   * recess instead, which is wrong in a way that looks wrong -- and
+   * the notes say the envelope is approximate.
+   */
+  const hull: Pt[] = [];
 
   const xs = walls.flatMap((w) => [w.a.x, w.b.x]);
   const zs = walls.flatMap((w) => [w.a.z, w.b.z]);
@@ -231,6 +284,17 @@ export function buildImportedDxf(
   const maxX = Math.max(...xs);
   const minZ = Math.min(...zs);
   const maxZ = Math.max(...zs);
+
+  const envelope: Pt[] = [
+    { x: minX, z: minZ },
+    { x: maxX, z: minZ },
+    { x: maxX, z: maxZ },
+    { x: minX, z: maxZ },
+  ];
+  for (let i = 0; i < envelope.length; i += 1) {
+    out.push(line(LAYER.outline, envelope[i], envelope[(i + 1) % envelope.length]));
+  }
+  void hull;
 
   out.push(
     text(LAYER.outline, { x: minX, z: minZ - 1.4 }, 260, "EXISTING FLOOR PLAN"),
@@ -262,10 +326,22 @@ export function buildImportedDxf(
    * sheet says so -- but a blank wall would be a guess too, and a
    * less useful one.
    */
+  /*
+   * Storeys, counted from the plans on the sheet.
+   *
+   * Every elevation came out as a bungalow because the height was a
+   * single default. A client's sheet nearly always draws one plan
+   * per floor side by side, so the number of separate plans is the
+   * number of storeys -- a better guess than one, and it is marked
+   * as a guess like the rest.
+   */
+  const storeyCount = Math.min(info.storeys ?? countClusters(allWalls), 3);
   const storey = info.storeyHeightM ?? 2.5;
+  const wallTop = storey * storeyCount;
   const widthX = maxX - minX;
   const widthZ = maxZ - minZ;
-  let elevY = maxZ + 8;
+  // Below the plan and its dimension chain, not through it.
+  let elevY = maxZ + 6;
 
   const faces: [string, number][] = [
     ["FRONT ELEVATION", widthX],
@@ -282,15 +358,15 @@ export function buildImportedDxf(
     // Wall, quoins, plinth, eaves.
     out.push(
       line(LAYER.elev, at(0, 0), at(width, 0)),
-      line(LAYER.elev, at(0, 0), at(0, storey)),
-      line(LAYER.elev, at(width, 0), at(width, storey)),
-      line(LAYER.elev, at(0, storey), at(width, storey)),
+      line(LAYER.elev, at(0, 0), at(0, wallTop)),
+      line(LAYER.elev, at(width, 0), at(width, wallTop)),
+      line(LAYER.elev, at(0, wallTop), at(width, wallTop)),
     );
     for (const q of [
-      ...quoins(0, 0, storey, { side: "left" }),
-      ...quoins(width, 0, storey, { side: "right" }),
+      ...quoins(0, 0, wallTop, { side: "left" }),
+      ...quoins(width, 0, wallTop, { side: "right" }),
       ...plinth(0, width, 0),
-      ...eavesDetail(0, width, storey),
+      ...eavesDetail(0, width, wallTop),
     ]) {
       out.push(line(LAYER.elev, at(q.a.x, q.a.y), at(q.b.x, q.b.y)));
     }
@@ -298,14 +374,23 @@ export function buildImportedDxf(
     // Roof: gabled, at the assumed pitch.
     const rise = (width / 2) * Math.tan((ASSUMED_ROOF.pitchDeg * Math.PI) / 180);
     out.push(
-      line(LAYER.elev, at(-0.3, storey), at(width / 2, storey + rise)),
-      line(LAYER.elev, at(width / 2, storey + rise), at(width + 0.3, storey)),
+      line(LAYER.elev, at(-0.3, wallTop), at(width / 2, wallTop + rise)),
+      line(LAYER.elev, at(width / 2, wallTop + rise), at(width + 0.3, wallTop)),
     );
+    /*
+     * The chimney on the ridge, not jammed against the right-hand
+     * corner.
+     *
+     * Where the stack really is cannot be read off a floor plan.
+     * Hard against one end was a guess that looked like a fact; on
+     * the ridge it reads as the indicative mark it is, and the note
+     * under every elevation says so.
+     */
     for (const c of chimneyWithPots(
-      width - 1.3,
-      storey,
+      width / 2 - 0.45,
+      wallTop + rise * 0.55,
       0.9,
-      rise + ASSUMED_ROOF.chimneyAboveRidgeM,
+      rise * 0.45 + ASSUMED_ROOF.chimneyAboveRidgeM,
       2,
     )) {
       out.push(line(LAYER.elev, at(c.a.x, c.a.y), at(c.b.x, c.b.y)));
@@ -313,15 +398,32 @@ export function buildImportedDxf(
 
     // Indicative openings.
     const count = Math.max(1, Math.round(width / 3));
-    for (let i = 0; i < count; i += 1) {
-      const centre = (width * (i + 0.5)) / count;
-      for (const d of windowDetail(centre - 0.6, 0.9, centre + 0.6, 2.1)) {
-        out.push(line(LAYER.elev, at(d.a.x, d.a.y), at(d.b.x, d.b.y)));
+    for (let f = 0; f < storeyCount; f += 1) {
+      const floorY = f * storey;
+      if (f > 0) {
+        out.push(line(LAYER.elev, at(0, floorY), at(width, floorY)));
+      }
+      for (let i = 0; i < count; i += 1) {
+        const centre = (width * (i + 0.5)) / count;
+        for (const d of windowDetail(
+          centre - 0.6,
+          floorY + 0.9,
+          centre + 0.6,
+          floorY + 2.1,
+        )) {
+          out.push(line(LAYER.elev, at(d.a.x, d.a.y), at(d.b.x, d.b.y)));
+        }
       }
     }
 
     out.push(
       text(LAYER.elev, at(0, -1.1), 220, name),
+      text(
+        LAYER.dims,
+        at(width + 0.4, wallTop / 2),
+        120,
+        `${storeyCount} storey, ${(wallTop * 1000).toFixed(0)} to eaves (assumed)`,
+      ),
       text(
         LAYER.notes,
         at(0, -1.6),
@@ -335,7 +437,7 @@ export function buildImportedDxf(
     cursorX += width + 4;
     if (cursorX > minX + (widthX + widthZ) * 1.2) {
       cursorX = minX;
-      elevY += storey + rise + 6;
+      elevY += wallTop + rise + 6;
     }
   }
 
@@ -346,8 +448,10 @@ export function buildImportedDxf(
     `Scale ${info.scaleNote}`,
     "Walls traced from the supplied PDF. Internal walls may be missing",
     "where the original did not draw them as closed shapes.",
-    "Elevations are built from the outline of the traced walls: storey",
-    "height, roof form, chimney and all openings are indicative only.",
+    "The envelope is the bounding rectangle of the traced walls, so any",
+    "recess or side return is squared off.",
+    "Elevations are built from that envelope: storey count, storey height,",
+    "roof form, chimney position and all openings are indicative only.",
     "Nothing on this sheet is a measured survey. Check on site before",
     "any submission or construction.",
     "",
