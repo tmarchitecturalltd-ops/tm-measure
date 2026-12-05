@@ -67,6 +67,7 @@ import { parseContentStream, calibrateScale, detectWalls } from "./src/pdfPlan.t
 import { assembleSheet, SHEET_CHECKLIST, shortfallNotes } from "./src/sheetStandard.ts";
 import { buildElevationView, elevationLayerRows } from "./src/elevationSheet.ts";
 import { hasGlyph, strokeText, strokeTextWidth } from "./src/strokeFont.ts";
+import { ELEVATION_SIDES, elevationSet, elevationSpecs } from "./src/elevationSet.ts";
 import {
   buildProposedElevations,
   proposedElevationName,
@@ -4419,6 +4420,279 @@ test("no label is clipped by the fitted view", () => {
       const [x, y] = p.split(",").map(Number);
       assert.ok(x >= vx && x <= vx + vw, `x ${x} outside ${vx}..${vx + vw}`);
       assert.ok(y >= vy && y <= vy + vh, `y ${y} outside ${vy}..${vy + vh}`);
+    }
+  }
+});
+
+/*
+ * ── The set, not one view at a time ──────────────────────────────
+ *
+ * Every invariant proved on the front elevation has to hold on the
+ * other three, and a few only make sense across the set: one roof,
+ * one set of levels, four faces that are not copies of each other.
+ */
+
+const HOUSE = {
+  widthM: 8.4,
+  depthM: 6.2,
+  storeys: 2,
+  storeyHeightM: 2.5,
+  pitchDeg: 35,
+  roof: "gable" as const,
+  frontFaces: "S" as const,
+};
+
+const viewTexts = (spec: Parameters<typeof buildElevationView>[0]) =>
+  textsOf(buildElevationView(spec).rows);
+
+test("all four elevations carry the full standard", () => {
+  const specs = elevationSpecs(HOUSE);
+  for (const side of ELEVATION_SIDES) {
+    const { rows } = buildElevationView(specs[side]);
+    const used = new Set(
+      rows.map((r) => {
+        const p = r.split("\n");
+        return p[p.indexOf("8") + 1];
+      }),
+    );
+    for (const layer of ["A-ELEV-WALL", "A-ELEV-ROOF", "A-ELEV-GLAZ", "A-ELEV-DIMS", "A-ELEV-ANNO", "A-ELEV-HATCH"]) {
+      assert.ok(used.has(layer), `${side}: nothing on ${layer}`);
+    }
+    const texts = textsOf(rows).join(" | ");
+    assert.match(texts, /GL \+0\.000/, `${side}: ground datum`);
+    assert.match(texts, /DPC \+/, `${side}: DPC`);
+    assert.match(texts, /EAVES \+/, `${side}: eaves`);
+    assert.match(texts, /RIDGE \+/, `${side}: ridge`);
+    assert.match(texts, /overall/, `${side}: overall dimension`);
+    assert.match(texts, /1:100 @ A3/, `${side}: scale note`);
+    assert.match(texts, /ELEVATION \(/, `${side}: title and orientation`);
+    assert.match(texts, /roof tiles/i, `${side}: roof finish`);
+    assert.match(texts, /brickwork/i, `${side}: wall finish`);
+    assert.match(texts, /Gutter 100 wide/, `${side}: rainwater goods`);
+    assert.match(texts, /35°/, `${side}: pitch`);
+    // Nothing on any face may call itself assumed.
+    assert.ok(!/assumed|indicative|not surveyed/i.test(texts), `${side}: hedging`);
+  }
+});
+
+test("one house means one ridge and one set of levels", () => {
+  const specs = elevationSpecs(HOUSE);
+  const ridges = new Set<string>();
+  const eaves = new Set<string>();
+  for (const side of ELEVATION_SIDES) {
+    const t = viewTexts(specs[side]);
+    ridges.add(t.find((v) => v.startsWith("RIDGE"))!);
+    eaves.add(t.find((v) => v.startsWith("EAVES"))!);
+  }
+  assert.equal(ridges.size, 1, `four different ridges: ${[...ridges].join(", ")}`);
+  assert.equal(eaves.size, 1, `four different eaves: ${[...eaves].join(", ")}`);
+});
+
+test("the gable is on the ends and the eaves run along the sides", () => {
+  // Wider than deep: ridge along the width, so the ends are the sides.
+  const wide = elevationSpecs(HOUSE);
+  assert.equal(wide.front.roofView, "eaves-side");
+  assert.equal(wide.left.roofView, "gable-end");
+
+  // Deeper than wide: it turns round, and so does the roof.
+  const deep = elevationSpecs({ ...HOUSE, widthM: 6.2, depthM: 8.4 });
+  assert.equal(deep.front.roofView, "gable-end");
+  assert.equal(deep.left.roofView, "eaves-side");
+});
+
+test("the rear is not the front with the windows moved", () => {
+  const { front, rear, left } = elevationSpecs(HOUSE);
+  // The entrance, its canopy and the flue belong to the front.
+  assert.ok(front.canopy);
+  assert.ok(front.openings.some((o) => o.kind === "door"));
+  assert.notEqual(front.flueAt, undefined);
+  // The rear opens onto the garden and has no front door on it.
+  assert.ok(!rear.canopy);
+  assert.ok(rear.openings.some((o) => o.kind === "sliding"));
+  assert.ok(!rear.openings.some((o) => o.kind === "door"));
+  // The stack goes on a side wall, not on a principal elevation.
+  assert.equal(front.svpAt, undefined);
+  assert.equal(rear.svpAt, undefined);
+  assert.notEqual(left.svpAt, undefined);
+});
+
+test("every side's dimension chains reconcile", () => {
+  const houses = [
+    HOUSE,
+    { ...HOUSE, storeys: 1, widthM: 5.0, depthM: 4.2 },
+    { ...HOUSE, roof: "flat" as const, pitchDeg: 0 },
+    { ...HOUSE, widthM: 12.4, depthM: 11.9, storeys: 3 },
+  ];
+  for (const house of houses) {
+    const specs = elevationSpecs(house);
+    for (const side of ELEVATION_SIDES) {
+      const spec = specs[side];
+      const rows = buildElevationView(spec).rows.filter((r) => r.startsWith("0\nTEXT"));
+      const at = rows.map((r) => {
+        const p = r.split("\n");
+        return {
+          x: Number(p[p.indexOf("10") + 1]),
+          y: Number(p[p.indexOf("20") + 1]),
+          s: p[p.indexOf("1") + 1],
+        };
+      });
+
+      // Across the bottom: the only figures below the building.
+      const across = at
+        .filter((t) => t.y < -200 && t.y > -600 && /^\d+$/.test(t.s))
+        .map((t) => Number(t.s));
+      const overallW = at.find((t) => t.y < -800 && /overall$/.test(t.s));
+      assert.ok(overallW, `${side}: no width dimension`);
+      assert.equal(
+        across.reduce((a, b) => a + b, 0),
+        Number(overallW.s.split(" ")[0]),
+        `${side} width: ${across.join("+")}`,
+      );
+
+      // Up the side: the figures right of the building.
+      const overallH = at.find((t) => t.x > spec.widthM * 1000 && /overall$/.test(t.s));
+      assert.ok(overallH, `${side}: no height dimension`);
+      const up = at
+        .filter(
+          (t) =>
+            /^\d+$/.test(t.s) &&
+            t.x > spec.widthM * 1000 &&
+            t.x < overallH.x &&
+            // Above the ground line: the scale bar's numerals sit
+            // below the drawing and are not part of the chain.
+            t.y > -200,
+        )
+        .map((t) => Number(t.s));
+      assert.equal(
+        up.reduce((a, b) => a + b, 0),
+        Number(overallH.s.split(" ")[0]),
+        `${side} height: ${up.join("+")}`,
+      );
+    }
+  }
+});
+
+test("each side gets exactly one scale bar", () => {
+  const specs = elevationSpecs(HOUSE);
+  for (const side of ELEVATION_SIDES) {
+    const rows = buildElevationView(specs[side]).rows;
+    const bars = rows.filter((r) => {
+      if (!r.startsWith("0\nLINE")) return false;
+      const p = r.split("\n");
+      const y = Number(p[p.indexOf("20") + 1]);
+      const y2 = Number(p[p.indexOf("21") + 1]);
+      const x0 = Number(p[p.indexOf("10") + 1]);
+      const x1 = Number(p[p.indexOf("11") + 1]);
+      return y === y2 && Math.abs(x1 - x0) === 5000;
+    });
+    assert.equal(bars.length, 1, `${side}: ${bars.length} scale bars`);
+    const numerals = textsOf(rows).filter((t) => /^[0-5]$/.test(t));
+    assert.deepEqual(numerals, ["0", "1", "2", "3", "4", "5"], `${side}: bar numerals`);
+  }
+});
+
+test("no label on any side is clipped by its view", () => {
+  const set = elevationSet(HOUSE);
+  for (const side of ELEVATION_SIDES) {
+    const svg = dxfToSvg(set[side].dxf, { width: 1200, height: 800, theme: "paper" });
+    const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+    assert.ok(!svg.includes("<text"), `${side}: labels should be strokes`);
+    let strokes = 0;
+    for (const m of svg.matchAll(/<polyline points="([^"]+)"/g)) {
+      strokes += 1;
+      for (const p of m[1].split(" ")) {
+        const [x, y] = p.split(",").map(Number);
+        assert.ok(x >= vx && x <= vx + vw, `${side}: x ${x} outside the view`);
+        assert.ok(y >= vy && y <= vy + vh, `${side}: y ${y} outside the view`);
+      }
+    }
+    assert.ok(strokes > 100, `${side}: only ${strokes} label strokes`);
+  }
+});
+
+test("the dashboard action produces a complete DXF for every side", () => {
+  /*
+   * What the Generate button calls. A DXF the layer table is
+   * missing from opens as a drawing with every entity on layer 0,
+   * which throws away the lineweight hierarchy the whole standard
+   * rests on.
+   */
+  const set = elevationSet(HOUSE);
+  for (const side of ELEVATION_SIDES) {
+    const dxf = set[side].dxf;
+    assert.ok(dxf.startsWith("0\nSECTION"), `${side}: no header`);
+    assert.ok(dxf.trimEnd().endsWith("EOF"), `${side}: no EOF`);
+    assert.match(dxf, /\$INSUNITS\n70\n4/, `${side}: units are not millimetres`);
+    for (const layer of ["A-ELEV-WALL", "A-ELEV-GLAZ", "A-ELEV-DIMS"]) {
+      assert.ok(dxf.includes(`2\n${layer}`), `${side}: ${layer} missing from the table`);
+    }
+    assert.match(dxf, /370\n50/, `${side}: no 0.50 mm lineweight`);
+    const parsed = parseDxf(dxf);
+    assert.ok(parsed.lines.length > 200, `${side}: only ${parsed.lines.length} lines`);
+    assert.ok(parsed.texts.length > 10, `${side}: only ${parsed.texts.length} labels`);
+    assert.ok(parsed.texts.every((t) => t.value.trim()), `${side}: an empty label`);
+  }
+});
+
+test("a one-storey flat-roofed box still draws every side", () => {
+  // The degenerate case: no ridge, no pitch, no first floor.
+  const set = elevationSet({
+    widthM: 4.0,
+    depthM: 3.0,
+    storeys: 1,
+    roof: "flat",
+    pitchDeg: 0,
+  });
+  for (const side of ELEVATION_SIDES) {
+    const texts = parseDxf(set[side].dxf).texts.map((t) => t.value);
+    assert.ok(texts.some((t) => /overall/.test(t)), `${side}: no overall dimension`);
+    assert.ok(!texts.some((t) => /RIDGE/.test(t)), `${side}: a flat roof has no ridge`);
+    assert.ok(texts.some((t) => /GL \+0\.000/.test(t)), `${side}: no ground datum`);
+  }
+});
+
+test("left and right face the right way round", () => {
+  /*
+   * Standing outside looking at a south-facing front you face
+   * north, so your left hand points west. These titles are read
+   * by whoever assesses overshadowing.
+   */
+  const s = elevationSpecs({ ...HOUSE, frontFaces: "S" });
+  assert.equal(s.front.orientation, "SOUTH");
+  assert.equal(s.rear.orientation, "NORTH");
+  assert.equal(s.left.orientation, "WEST");
+  assert.equal(s.right.orientation, "EAST");
+
+  const e = elevationSpecs({ ...HOUSE, frontFaces: "E" });
+  assert.equal(e.front.orientation, "EAST");
+  assert.equal(e.rear.orientation, "WEST");
+  assert.equal(e.left.orientation, "SOUTH");
+  assert.equal(e.right.orientation, "NORTH");
+});
+
+test("services are fixed to brickwork, never across an opening", () => {
+  const houses = [
+    HOUSE,
+    { ...HOUSE, widthM: 6.2, depthM: 6.2 },
+    { ...HOUSE, widthM: 11.0, depthM: 9.0, storeys: 3 },
+    { ...HOUSE, widthM: 4.5, depthM: 4.0, storeys: 1 },
+  ];
+  for (const house of houses) {
+    const specs = elevationSpecs(house);
+    for (const side of ELEVATION_SIDES) {
+      const spec = specs[side];
+      for (const at of [spec.svpAt, spec.flueAt]) {
+        if (at == null) continue;
+        const clash = spec.openings.find((o) => at > o.u0 - 0.1 && at < o.u1 + 0.1);
+        assert.ok(
+          !clash,
+          `${side}: a pipe at ${at.toFixed(2)} runs over the opening at ${clash?.u0}–${clash?.u1}`,
+        );
+      }
+      assert.ok(
+        (spec.svpAt ?? 1) > 0 && (spec.svpAt ?? 1) < spec.widthM,
+        `${side}: the stack is off the wall`,
+      );
     }
   }
 });

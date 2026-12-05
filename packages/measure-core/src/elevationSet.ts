@@ -1,0 +1,291 @@
+/**
+ * All four elevations of one house, from one description of it.
+ *
+ * ── Why this exists rather than four calls ────────────────────────
+ *
+ * buildElevationView draws one face and knows nothing about the
+ * others, which is right: it is the thing that makes a view. But a
+ * house has one roof, one set of levels and one set of services,
+ * and the four views have to agree about them. When each view was
+ * given its own numbers the front and the side of the same building
+ * came out with ridges at different heights, because each had
+ * derived the ridge from its own width.
+ *
+ * So the facts about the house live here, once, and the four specs
+ * are produced from them. Anything that has to be consistent across
+ * the set — ridge height, floor levels, which faces are gable ends,
+ * where the soil pipe is — is decided in one place.
+ *
+ * ── What distinguishes the faces ──────────────────────────────────
+ *
+ * A rear elevation that is the front with the windows moved is
+ * wrong in a way a planning officer will notice. The front has the
+ * entrance and its canopy; the rear has the garden doors, which in
+ * the houses this practice draws are sliding or bifold; the sides
+ * have the soil stack and, on a roof whose ridge runs the length of
+ * the building, the gable.
+ */
+
+import {
+  buildElevationView,
+  elevationLayerRows,
+  type ElevationSpec,
+  type ElevSheetOpening,
+} from "./elevationSheet.ts";
+
+export type ElevSetSide = "front" | "rear" | "left" | "right";
+
+export const ELEVATION_SIDES: ElevSetSide[] = ["front", "rear", "left", "right"];
+
+export type HouseElevations = {
+  /** Across the front, in metres. */
+  widthM: number;
+  /** Front to back. */
+  depthM: number;
+  storeys: number;
+  storeyHeightM?: number;
+  pitchDeg?: number;
+  roof?: "gable" | "hipped" | "mono" | "flat";
+  dpcM?: number;
+  /** Floor level above the DPC. */
+  fflAboveDpcM?: number;
+  /** Which way the front faces, for the orientation in each title. */
+  frontFaces?: "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
+  materials?: ElevationSpec["materials"];
+};
+
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+const LONG: Record<string, string> = {
+  N: "NORTH",
+  NE: "NORTH-EAST",
+  E: "EAST",
+  SE: "SOUTH-EAST",
+  S: "SOUTH",
+  SW: "SOUTH-WEST",
+  W: "WEST",
+  NW: "NORTH-WEST",
+};
+
+/** The compass point a given side faces, given where the front looks. */
+function orientationFor(side: ElevSetSide, front: string): string {
+  const i = COMPASS.indexOf(front as (typeof COMPASS)[number]);
+  if (i < 0) return "";
+  /*
+   * Left and right are the viewer's, standing outside looking at
+   * the front. Facing a south-facing front you are looking north,
+   * so the side on your left faces west — a quarter turn clockwise
+   * from the front, not anticlockwise. Getting this backwards puts
+   * the wrong compass point in the title of two of the four
+   * drawings, which is the sort of thing an overshadowing
+   * objection turns on.
+   */
+  const turn = side === "front" ? 0 : side === "rear" ? 4 : side === "left" ? 2 : 6;
+  return LONG[COMPASS[(i + turn) % 8]];
+}
+
+const TITLES: Record<ElevSetSide, string> = {
+  front: "FRONT ELEVATION",
+  rear: "REAR ELEVATION",
+  left: "LEFT SIDE ELEVATION",
+  right: "RIGHT SIDE ELEVATION",
+};
+
+/**
+ * Windows spaced along a face, with a door where the face has one.
+ *
+ * Openings every three metres is the same rule the importer falls
+ * back to when a client's plan does not say, and it is honest about
+ * what it is: a façade of the right size with the right number of
+ * holes in it, for an architect to move. It is not a survey, and
+ * the only thing worse than this would be a blank rectangle.
+ */
+function faceOpenings(
+  side: ElevSetSide,
+  widthM: number,
+  storeys: number,
+  storeyHeightM: number,
+  fflM: number,
+): ElevSheetOpening[] {
+  const out: ElevSheetOpening[] = [];
+  const count = Math.max(1, Math.round(widthM / 3));
+  const centres = Array.from(
+    { length: count },
+    (_, i) => (widthM * (i + 0.5)) / count,
+  );
+
+  // Front door nearest the middle; garden doors on the rear.
+  const doorAt =
+    side === "front" || side === "rear"
+      ? centres.reduce(
+          (best, c, i) =>
+            Math.abs(c - widthM / 2) < Math.abs(centres[best] - widthM / 2) ? i : best,
+          0,
+        )
+      : -1;
+
+  for (let f = 0; f < storeys; f += 1) {
+    const floor = f * storeyHeightM;
+    centres.forEach((c, i) => {
+      const isDoor = f === 0 && i === doorAt;
+      const w = isDoor ? (side === "rear" ? 2.4 : 0.95) : 1.3;
+      if (c - w / 2 < 0.4 || c + w / 2 > widthM - 0.4) return;
+      out.push({
+        u0: c - w / 2,
+        u1: c + w / 2,
+        sillM: isDoor ? floor + fflM : floor + fflM + 0.9,
+        headM: floor + fflM + 2.1,
+        kind: isDoor ? (side === "rear" ? "sliding" : "door") : "casement",
+        hinge: i % 2 === 0 ? "left" : "right",
+      });
+    });
+  }
+  return out;
+}
+
+/**
+ * The middle of the widest unbroken stretch of wall on a face.
+ *
+ * Services have to go somewhere a pipe can actually be fixed. The
+ * soil stack used to be put at three-quarters of the way along,
+ * which on a six-metre face with two windows in it is the middle
+ * of the second window — a 110 mm pipe drawn straight down the
+ * glass. Picking the widest pier instead costs nothing and is
+ * where it would really be run.
+ */
+function clearestPier(openings: ElevSheetOpening[], widthM: number): number {
+  const edges = [0, widthM];
+  for (const o of openings) edges.push(o.u0, o.u1);
+  const sorted = [...new Set(edges)].sort((a, b) => a - b);
+
+  let best = widthM / 2;
+  let widest = 0;
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    // Only gaps that are wall, not the inside of an opening.
+    if (openings.some((o) => a >= o.u0 - 1e-6 && b <= o.u1 + 1e-6)) continue;
+    if (b - a > widest) {
+      widest = b - a;
+      best = (a + b) / 2;
+    }
+  }
+  return best;
+}
+
+/** The four specs, agreeing with each other about the house. */
+export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, ElevationSpec> {
+  const storeyHeightM = house.storeyHeightM ?? 2.5;
+  const pitchDeg = house.pitchDeg ?? 35;
+  const roof = house.roof ?? "gable";
+  const dpcM = house.dpcM ?? 0.25;
+  const groundFflM = dpcM + (house.fflAboveDpcM ?? 0.15);
+  const eavesM = groundFflM + storeyHeightM * house.storeys;
+
+  /*
+   * The ridge runs along the longer axis, so the roof pitches over
+   * the shorter one. Worked out once, here, and given to all four.
+   */
+  const ridgeAlongWidth = house.widthM >= house.depthM;
+  const spanM = ridgeAlongWidth ? house.depthM : house.widthM;
+  const ridgeM =
+    roof === "flat" || roof === "mono"
+      ? eavesM
+      : eavesM + (spanM / 2) * Math.tan((pitchDeg * Math.PI) / 180);
+
+  const front = house.frontFaces ?? "S";
+  const base = {
+    dpcM,
+    groundFflM,
+    firstFflM: house.storeys > 1 ? groundFflM + storeyHeightM : undefined,
+    eavesM,
+    ridgeM,
+    pitchDeg,
+    roof,
+    spanM,
+    materials: house.materials,
+  };
+
+  const make = (side: ElevSetSide): ElevationSpec => {
+    const isEnd = side === "left" || side === "right";
+    const widthM = isEnd ? house.depthM : house.widthM;
+    const roofView: "gable-end" | "eaves-side" =
+      ridgeAlongWidth === !isEnd ? "eaves-side" : "gable-end";
+    const openings = faceOpenings(
+      side,
+      widthM,
+      house.storeys,
+      storeyHeightM,
+      groundFflM,
+    );
+    // Ground-floor openings are what a pipe has to miss.
+    const atGround = openings.filter((o) => o.sillM < groundFflM + storeyHeightM);
+    const pier = clearestPier(atGround, widthM);
+    return {
+      ...base,
+      name: TITLES[side],
+      orientation: orientationFor(side, front),
+      widthM,
+      roofView,
+      openings,
+      /*
+       * Gutters run along the eaves sides, so that is where the
+       * downpipes are. A gable end gets one at the corner it
+       * shares with the eaves run, not a pair of its own.
+       */
+      rwpAt: roofView === "eaves-side" ? [0.3, widthM - 0.3] : [widthM - 0.3],
+      // The stack goes on a side wall, on a pier rather than glass.
+      svpAt: side === "left" ? pier : undefined,
+      flueAt: side === "front" ? pier : undefined,
+      canopy: side === "front",
+    };
+  };
+
+  return {
+    front: make("front"),
+    rear: make("rear"),
+    left: make("left"),
+    right: make("right"),
+  };
+}
+
+/** One side as a complete DXF, layers and all. */
+export function elevationDxf(spec: ElevationSpec): string {
+  const { rows } = buildElevationView(spec);
+  const layers = elevationLayerRows();
+  const count = layers.filter((r) => r === "0\nLAYER").length;
+  return (
+    [
+      "0\nSECTION",
+      "2\nHEADER",
+      "9\n$INSUNITS",
+      "70\n4",
+      "0\nENDSEC",
+      "0\nSECTION",
+      "2\nTABLES",
+      "0\nTABLE",
+      "2\nLAYER",
+      `70\n${count}`,
+      ...layers,
+      "0\nENDTAB",
+      "0\nENDSEC",
+      "0\nSECTION",
+      "2\nENTITIES",
+      ...rows,
+      "0\nENDSEC",
+      "0\nEOF",
+    ].join("\n") + "\n"
+  );
+}
+
+/** Every side, ready to preview or download. */
+export function elevationSet(
+  house: HouseElevations,
+): Record<ElevSetSide, { spec: ElevationSpec; dxf: string }> {
+  const specs = elevationSpecs(house);
+  return {
+    front: { spec: specs.front, dxf: elevationDxf(specs.front) },
+    rear: { spec: specs.rear, dxf: elevationDxf(specs.rear) },
+    left: { spec: specs.left, dxf: elevationDxf(specs.left) },
+    right: { spec: specs.right, dxf: elevationDxf(specs.right) },
+  };
+}

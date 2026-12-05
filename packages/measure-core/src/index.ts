@@ -30,3 +30,4 @@ export * from "./fittings";
 export * from "./sheetStandard";
 export * from "./elevationSheet";
 export * from "./strokeFont";
+export * from "./elevationSet";

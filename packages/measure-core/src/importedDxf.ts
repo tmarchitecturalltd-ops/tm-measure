@@ -543,16 +543,57 @@ export function buildImportedDxf(
    * after the drawing name. North is taken as up the sheet, which is
    * what the north point on the plan above already says.
    */
+  /*
+   * ── One roof, seen from four places ────────────────────────────
+   *
+   * The ridge runs along the longer axis, as it does on nearly
+   * every house, so the gable ends are the shorter faces and the
+   * span the roof pitches over is the shorter dimension. Ridge
+   * height is worked out once from that span and handed to all
+   * four views: when each view derived it from its own width, the
+   * front and the side of the same house came out with ridges at
+   * different heights, which is not a detail anyone misses.
+   */
+  const ridgeAlongX = widthX >= widthZ;
+  const span = ridgeAlongX ? widthZ : widthX;
+  const ridgeM =
+    wallTop + (span / 2) * Math.tan((ASSUMED_ROOF.pitchDeg * Math.PI) / 180);
+
   const faces: {
     name: string;
     orientation: string;
     width: number;
-    front: boolean;
+    kind: "front" | "rear" | "side";
+    roofView: "gable-end" | "eaves-side";
   }[] = [
-    { name: "FRONT ELEVATION", orientation: "SOUTH", width: widthX, front: true },
-    { name: "REAR ELEVATION", orientation: "NORTH", width: widthX, front: false },
-    { name: "LEFT SIDE ELEVATION", orientation: "WEST", width: widthZ, front: false },
-    { name: "RIGHT SIDE ELEVATION", orientation: "EAST", width: widthZ, front: false },
+    {
+      name: "FRONT ELEVATION",
+      orientation: "SOUTH",
+      width: widthX,
+      kind: "front",
+      roofView: ridgeAlongX ? "eaves-side" : "gable-end",
+    },
+    {
+      name: "REAR ELEVATION",
+      orientation: "NORTH",
+      width: widthX,
+      kind: "rear",
+      roofView: ridgeAlongX ? "eaves-side" : "gable-end",
+    },
+    {
+      name: "LEFT SIDE ELEVATION",
+      orientation: "WEST",
+      width: widthZ,
+      kind: "side",
+      roofView: ridgeAlongX ? "gable-end" : "eaves-side",
+    },
+    {
+      name: "RIGHT SIDE ELEVATION",
+      orientation: "EAST",
+      width: widthZ,
+      kind: "side",
+      roofView: ridgeAlongX ? "gable-end" : "eaves-side",
+    },
   ];
 
   /* Levels, all parametric rather than described as assumptions. */
@@ -593,30 +634,50 @@ export function buildImportedDxf(
     }
 
     const specOpenings: ElevSheetOpening[] = [];
-    // The door goes nearest the middle of the front face.
-    const doorIndex = face.front
-      ? found.reduce(
-          (best, p, i) =>
-            Math.abs(p.centre - width / 2) <
-            Math.abs(found[best].centre - width / 2)
-              ? i
-              : best,
-          0,
-        )
-      : -1;
+
+    /*
+     * ── What makes each face its own drawing ───────────────────
+     *
+     * The front carries the entrance: a door nearest the middle,
+     * with the canopy over it. The rear carries the way out to
+     * the garden, which in every house this practice draws is a
+     * set of sliding or bifold doors rather than a front door
+     * repeated — so the widest ground-floor opening on the rear
+     * becomes glazed doors down to floor level. The sides get
+     * neither; what they get is the soil vent pipe, because that
+     * is where it goes.
+     *
+     * Without this the rear elevation was the front with the
+     * windows in different places, and a planning officer reading
+     * a front door onto a garden would be right to ask.
+     */
+    const centreMost = found.reduce(
+      (best, p, i) =>
+        Math.abs(p.centre - width / 2) < Math.abs(found[best].centre - width / 2)
+          ? i
+          : best,
+      0,
+    );
+    const widest = found.reduce((best, p, i) => (p.w > found[best].w ? i : best), 0);
+    const doorIndex =
+      face.kind === "front" ? centreMost : face.kind === "rear" ? widest : -1;
+    const doorKind: ElevSheetOpening["kind"] =
+      face.kind === "rear" ? "sliding" : "door";
+    // Garden doors are wider than a front door and read as glazing.
+    const doorMinWidth = face.kind === "rear" ? 1.8 : 0.9;
 
     for (let f = 0; f < storeyCount; f += 1) {
       const floor = f * storey;
       found.forEach((p, i) => {
         const isDoor = f === 0 && i === doorIndex;
-        const half = (isDoor ? Math.max(p.w, 0.9) : p.w) / 2;
+        const half = (isDoor ? Math.max(p.w, doorMinWidth) : p.w) / 2;
         if (p.centre - half < 0 || p.centre + half > width) return;
         specOpenings.push({
           u0: p.centre - half,
           u1: p.centre + half,
           sillM: isDoor ? floor + groundFflM : floor + groundFflM + 0.9,
           headM: floor + groundFflM + 2.1,
-          kind: isDoor ? "door" : "casement",
+          kind: isDoor ? doorKind : "casement",
           hinge: i % 2 === 0 ? "left" : "right",
         });
       });
@@ -626,16 +687,25 @@ export function buildImportedDxf(
       name: face.name,
       orientation: face.orientation,
       widthM: width,
+      spanM: span,
       dpcM,
       groundFflM,
       firstFflM: storeyCount > 1 ? storey + groundFflM : undefined,
       eavesM: wallTop,
+      ridgeM,
       pitchDeg: ASSUMED_ROOF.pitchDeg,
       roof: "gable",
+      roofView: face.roofView,
       openings: specOpenings,
-      rwpAt: [0.3, width - 0.3],
-      svpAt: horizontal ? undefined : width * 0.75,
-      canopy: face.front,
+      // Downpipes go on the corners the gutters drain to, which on
+      // a gable roof are the eaves sides.
+      rwpAt:
+        face.roofView === "eaves-side"
+          ? [0.3, width - 0.3]
+          : [width - 0.3],
+      svpAt: face.kind === "side" ? width * 0.75 : undefined,
+      flueAt: face.kind === "front" ? width * 0.62 : undefined,
+      canopy: face.kind === "front",
     });
 
     /*

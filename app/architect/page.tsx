@@ -194,6 +194,15 @@ export default function ArchitectListPage() {
         >
           Import a client&apos;s plan
         </Link>
+        {/* Elevations without a job behind them. Often what is
+            wanted first is a façade of roughly the right size to
+            look at, before anyone has sent a drawing in. */}
+        <Link
+          href="/architect/elevations"
+          className="mt-4 ml-2 inline-block rounded-full border border-outline-variant/60 px-4 py-2 text-sm font-bold text-on-surface-variant"
+        >
+          Elevations — all four sides
+        </Link>
       </header>
 
       <main className="mx-auto max-w-5xl space-y-6 px-4 md:px-6">

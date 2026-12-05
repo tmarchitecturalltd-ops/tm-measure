@@ -79,6 +79,28 @@ export type ElevationSpec = {
   pitchDeg?: number;
   /** Hipped roofs come in at each end; a gable does not. */
   roof: "gable" | "hipped" | "mono" | "flat";
+  /**
+   * Which way the ridge runs relative to the face being drawn.
+   *
+   * A house has one roof, and it looks different depending on
+   * which side you stand on. Looking at the gable end you see the
+   * triangle; standing at the eaves side you see the roof slope
+   * projected as a band between the eaves line and the ridge
+   * behind it. Drawing the triangle on all four faces — which is
+   * what a single `roof` setting did — gives a building with two
+   * roofs at right angles to each other, and it is the first thing
+   * anyone who reads elevations would notice.
+   */
+  roofView?: "gable-end" | "eaves-side";
+  /**
+   * The span the roof pitches over, where it is not this face.
+   *
+   * On the eaves side the ridge height follows from the depth of
+   * the building, not its width, so deriving it from the face
+   * being drawn gave each of the four views a different ridge on
+   * the same house. Callers that pass `ridgeM` do not need this.
+   */
+  spanM?: number;
   openings: ElevSheetOpening[];
   /** Rainwater and services shown on this face. */
   rwpAt?: number[];
@@ -388,16 +410,19 @@ export function buildElevationView(spec: ElevationSpec): {
 } {
   const out: Row[] = [];
   const W = spec.widthM;
+  // The roof pitches over the span, which is only this face on a
+  // gable end; see `spanM`.
+  const span = spec.spanM ?? W;
   const pitch =
     spec.pitchDeg ??
     (spec.ridgeM && spec.ridgeM > spec.eavesM
-      ? (Math.atan(((spec.ridgeM - spec.eavesM) * 2) / W) * 180) / Math.PI
+      ? (Math.atan(((spec.ridgeM - spec.eavesM) * 2) / span) * 180) / Math.PI
       : 0);
   const ridge =
     spec.ridgeM ??
     (spec.roof === "flat" || spec.roof === "mono"
       ? spec.eavesM
-      : spec.eavesM + (W / 2) * Math.tan((pitch * Math.PI) / 180));
+      : spec.eavesM + (span / 2) * Math.tan((pitch * Math.PI) / 180));
 
   // ── Silhouette, heavy ──────────────────────────────────────────
   out.push(
@@ -406,7 +431,40 @@ export function buildElevationView(spec: ElevationSpec): {
   );
 
   const o = mm(200); // eaves overhang
-  if (spec.roof === "gable") {
+  const view = spec.roofView ?? "gable-end";
+
+  if (spec.roof !== "flat" && spec.roof !== "mono" && view === "eaves-side") {
+    /*
+     * The eaves side: the slope seen face-on, not a second gable.
+     *
+     * From here the roof plane projects as a band the full width of
+     * the house, closed by the verge at each end, with the ridge
+     * line along the top. The courses run horizontally across it,
+     * which is also what tells a reader at a glance that this is
+     * the long side and not the end.
+     */
+    out.push(
+      line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]),
+      line("A-ELEV-WALL", [-o, ridge], [W + o, ridge]),
+      // Verge at each end, raking back to the ridge.
+      line("A-ELEV-WALL", [-o, spec.eavesM], [-o, ridge]),
+      line("A-ELEV-WALL", [W + o, spec.eavesM], [W + o, ridge]),
+      ...tileHatch(
+        [-o, spec.eavesM],
+        [W + o, spec.eavesM],
+        [-o, ridge],
+        [W + o, ridge],
+      ),
+    );
+    if (spec.roof === "hipped") {
+      // The hips come forward at each end of the ridge.
+      const inset = Math.min(W * 0.2, (ridge - spec.eavesM) / Math.tan((pitch * Math.PI) / 180));
+      out.push(
+        line("A-ELEV-ROOF", [-o, spec.eavesM], [inset, ridge]),
+        line("A-ELEV-ROOF", [W + o, spec.eavesM], [W - inset, ridge]),
+      );
+    }
+  } else if (spec.roof === "gable") {
     out.push(
       line("A-ELEV-WALL", [-o, spec.eavesM], [W / 2, ridge]),
       line("A-ELEV-WALL", [W / 2, ridge], [W + o, spec.eavesM]),
@@ -444,8 +502,11 @@ export function buildElevationView(spec: ElevationSpec): {
     line("A-ELEV-ROOF", [-o, spec.eavesM], [-o, spec.eavesM - mm(200)]),
     line("A-ELEV-ROOF", [W + o, spec.eavesM], [W + o, spec.eavesM - mm(200)]),
   );
-  if (ridge > spec.eavesM) {
-    // The ridge itself, 100 mm, and a verge board down each slope.
+  if (ridge > spec.eavesM && view === "eaves-side") {
+    // Seen from the side, the ridge tile is a line along the top.
+    out.push(line("A-ELEV-ROOF", [-o, ridge - mm(100)], [W + o, ridge - mm(100)]));
+  } else if (ridge > spec.eavesM) {
+    // The verge board down each slope, and the ridge tile end-on.
     const half = spec.roof === "hipped" ? W * 0.25 : W / 2;
     out.push(
       line("A-ELEV-ROOF", [-o, spec.eavesM + mm(100)], [half, ridge + mm(100)]),
@@ -544,11 +605,26 @@ export function buildElevationView(spec: ElevationSpec): {
     labelHole(lx, 0.6, 3);
   }
   if (spec.svpAt != null) {
+    /*
+     * The stack, labelled on the wall rather than in the sky.
+     *
+     * The note used to be written beside the vent terminal at
+     * eaves level, which on a gable end puts it inside the roof
+     * triangle on top of the tile hatching. It reads on the
+     * brickwork, like the downpipe label, and the terminal height
+     * is what the drawing shows rather than what the words say.
+     */
+    const sx = spec.svpAt;
     out.push(
-      line("A-ELEV-SERV", [spec.svpAt, 0], [spec.svpAt, spec.eavesM + 0.6]),
-      line("A-ELEV-SERV", [spec.svpAt + 0.11, 0], [spec.svpAt + 0.11, spec.eavesM + 0.6]),
-      text("A-ELEV-ANNO", [spec.svpAt + 0.2, spec.eavesM + 0.4], 110, "SVP — 110 mm, vented above eaves"),
+      line("A-ELEV-SERV", [sx, 0], [sx, spec.eavesM + 0.6]),
+      line("A-ELEV-SERV", [sx + 0.11, 0], [sx + 0.11, spec.eavesM + 0.6]),
+      // The open terminal, drawn so the vent is unmistakable.
+      line("A-ELEV-SERV", [sx - 0.07, spec.eavesM + 0.6], [sx + 0.18, spec.eavesM + 0.6]),
     );
+    const sLabel = "SVP 110";
+    const slx = sx > W / 2 ? sx - 0.1 - sLabel.length * 0.057 : sx + 0.22;
+    out.push(text("A-ELEV-ANNO", [slx, 1.25], 110, sLabel));
+    labelHole(slx, 1.25, sLabel.length);
   }
   if (spec.flueAt != null) {
     /*
@@ -691,7 +767,7 @@ export function buildElevationView(spec: ElevationSpec): {
   );
 
   // ── Roof pitch callout ─────────────────────────────────────────
-  if (pitch > 0.5) {
+  if (pitch > 0.5 && view === "gable-end") {
     const px = W * 0.18;
     const py = spec.eavesM + 0.15;
     const run = 1.0;
@@ -701,6 +777,23 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-DIMS", [px + run, py], [px + run, py + rise]),
       line("A-ELEV-DIMS", [px, py], [px + run, py + rise]),
       text("A-ELEV-DIMS", [px + run + 0.15, py + rise / 2], 130, `${pitch.toFixed(0)}°`),
+    );
+  } else if (pitch > 0.5) {
+    /*
+     * On the eaves side the pitch is written, not drawn.
+     *
+     * The slope runs away from the viewer here, so a triangle on
+     * this face would be claiming an angle that is not in the
+     * view. The figure still has to appear — it is one of the
+     * numbers a planning officer checks against the gable end.
+     */
+    out.push(
+      text(
+        "A-ELEV-DIMS",
+        [W * 0.08, (spec.eavesM + ridge) / 2],
+        130,
+        `Roof pitch ${pitch.toFixed(0)}°`,
+      ),
     );
   }
 
