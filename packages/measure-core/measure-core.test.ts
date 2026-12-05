@@ -73,6 +73,8 @@ import {
   elevationDxf,
   elevationSet,
   elevationSpecs,
+  garageBayWidthM,
+  garageFrontElevation,
   type ElevSetSide,
   type HouseElevations,
 } from "./src/elevationSet.ts";
@@ -5918,7 +5920,9 @@ test("plain mode drops everything that describes the building", () => {
     assert.ok(!/overall/.test(texts), `${side}: a dimension survived`);
     assert.ok(
       // 10000 is the scale bar's own length, not a dimension.
-      !textsOf(plain.rows).some((t) => /^\d{3,5}$/.test(t) && t !== "10000"),
+      !textsOf(plain.rows).some(
+        (t) => /^\d{3,5}$/.test(t) && !/^(1000|2000|5000|10000|20000|50000)$/.test(t),
+      ),
       `${side}: a dimension figure survived`,
     );
     // Leaders and the pitch go; the graphic scale bar stays,
@@ -5928,8 +5932,12 @@ test("plain mode drops everything that describes the building", () => {
     assert.ok(!/°/.test(texts), `${side}: the pitch survived`);
     assert.ok(!/1:100 @/.test(texts), `${side}: the scale note survived`);
     assert.ok(/SCALE/.test(texts), `${side}: the scale bar went with it`);
+    /*
+     * The bar is as long as the building allows, so its label
+     * is whatever it measures rather than a fixed 10000.
+     */
     assert.ok(
-      textsOf(plain.rows).includes("10000"),
+      textsOf(plain.rows).some((t) => /^(1000|2000|5000|10000|20000|50000)$/.test(t)),
       `${side}: the bar has no length on it`,
     );
     // Services.
@@ -6144,14 +6152,30 @@ test("plain and full are the same house", () => {
       const p = r.split("\n");
       return [10, 20, 11, 21].map((c) => p[p.indexOf(String(c)) + 1]).join(",");
     };
-    const inFull = new Set(walls(full.rows).map(key));
-    const extra = walls(plain.rows).filter((r) => !inFull.has(key(r)));
     /*
-     * The only wall-layer line plain adds is the roof base that
-     * replaces the eaves detail, plus the two short returns that
-     * close it against the wall tops.
+     * Compared over the building itself, not the overhang.
+     *
+     * The plain drawing oversails 300 where the detailed one
+     * oversails 200, deliberately — at 200 the verge board
+     * landed on the wall line. So the lines beyond the wall
+     * faces, and the stack above the eaves, are expected to
+     * differ; the wall between them is not.
      */
-    assert.ok(extra.length <= 3, `${side}: plain invented ${extra.length} wall lines`);
+    const spec2 = elevationSpecs(HOUSE)[side];
+    const within = (r: string) => {
+      const p = r.split("\n");
+      const xs = [10, 11].map((c) => Number(p[p.indexOf(String(c)) + 1]) / 1000);
+      const ys = [20, 21].map((c) => Number(p[p.indexOf(String(c)) + 1]) / 1000);
+      return (
+        xs.every((x) => x >= -0.01 && x <= spec2.widthM + 0.01) &&
+        ys.every((y) => y <= spec2.eavesM + 0.01)
+      );
+    };
+    const inFull = new Set(walls(full.rows).filter(within).map(key));
+    const extra = walls(plain.rows)
+      .filter(within)
+      .filter((r) => !inFull.has(key(r)));
+    assert.equal(extra.length, 0, `${side}: plain invented ${extra.length} wall lines`);
   }
 });
 
@@ -6229,4 +6253,261 @@ test("the scale-bar gate accepts either bar and still fails on none", () => {
   const noBar = plainDxf.replace(/\n1\nSCALE\n/, "\n1\n\n");
   const r = checkElevations([{ name: "front", dxf: noBar }], null, { style: "plain" });
   assert.ok(!r.passed, "a missing scale bar should fail");
+});
+
+/* ── Outbuildings, and how much detail they carry ───────────────── */
+
+test("a garage comes out at the figures it was given", () => {
+  /*
+   * Charlie's brief was three numbers — 9600 wide, three doors,
+   * 2250 tall — and everything on the drawing has to follow from
+   * them. The bays are what is left after the piers, so they
+   * always add up to the overall.
+   */
+  const spec = garageFrontElevation();
+  assert.equal(spec.widthM, 9.6);
+  assert.equal(spec.openings.length, 3);
+  for (const o of spec.openings) {
+    assert.equal(Math.round((o.headM - o.sillM) * 1000), 2250, "door height");
+    assert.equal(Math.round((o.u1 - o.u0) * 1000), 2600, "bay width");
+    assert.equal(o.sillM, 0, "a garage door runs to the slab");
+  }
+  // Four piers of 450 and three bays of 2600 make the 9600.
+  const bays = spec.openings.reduce((a, o) => a + (o.u1 - o.u0), 0);
+  const piers = 0.45 * (spec.openings.length + 1);
+  assert.equal(Math.round((bays + piers) * 1000), 9600);
+  assert.equal(Math.round(garageBayWidthM() * 1000), 2600);
+
+  // The brief's own numbers, not the defaults.
+  const wide = garageFrontElevation({ widthM: 7.2, doors: 2, doorHeightM: 2.1 });
+  assert.equal(wide.openings.length, 2);
+  for (const o of wide.openings) {
+    assert.equal(Math.round((o.headM - o.sillM) * 1000), 2100);
+  }
+  assert.equal(
+    Math.round(
+      (wide.openings.reduce((a, o) => a + (o.u1 - o.u0), 0) + 0.45 * 3) * 1000,
+    ),
+    7200,
+  );
+
+  // And it draws: openings inside the wall, heads under the eaves.
+  for (const o of spec.openings) {
+    assert.ok(o.u0 > 0 && o.u1 < spec.widthM, "a bay runs off the end");
+    assert.ok(o.headM < spec.eavesM, "a door head above the eaves");
+  }
+});
+
+test("the scale bar matches the building it is under", () => {
+  /*
+   * It used to be ten metres whatever was drawn, labelled
+   * 10000: a 9.6 m garage carried a rule longer than itself and
+   * a 4 m store one two and a half times its width.
+   */
+  const cases: [number, number][] = [
+    [9.6, 5000],
+    [4.2, 2000],
+    [12.0, 10000],
+    [1.8, 1000],
+    [24.0, 20000],
+  ];
+  for (const [widthM, wantMm] of cases) {
+    const { rows } = buildElevationView({
+      ...elevationSpecs(HOUSE).front,
+      widthM,
+      openings: [],
+      plain: true,
+    });
+    const bar = rows.filter((r) => {
+      if (!r.startsWith("0\nLINE") || !r.includes("A-ELEV-DIMS")) return false;
+      const p = r.split("\n");
+      return (
+        Number(p[p.indexOf("20") + 1]) === Number(p[p.indexOf("21") + 1]) &&
+        Number(p[p.indexOf("20") + 1]) < -2000
+      );
+    });
+    assert.equal(bar.length, 1, `${widthM} m: ${bar.length} bars`);
+    const p = bar[0].split("\n");
+    const len = Math.round(
+      Math.abs(Number(p[p.indexOf("11") + 1]) - Number(p[p.indexOf("10") + 1])),
+    );
+    assert.equal(len, wantMm, `${widthM} m building got a ${len} bar`);
+    // And the label says what it measures.
+    assert.ok(
+      textsOf(rows).includes(String(wantMm)),
+      `${widthM} m: the bar is not labelled ${wantMm}`,
+    );
+    assert.ok(len <= Math.max(1000, widthM * 1000), "a bar longer than the building");
+  }
+});
+
+test("detail level decides what the doors carry", () => {
+  const count = (level: "plain" | "modern" | "detailed") =>
+    buildElevationView({ ...garageFrontElevation({ detailLevel: level }) }).rows.length;
+
+  const modern = count("modern");
+  const plain = count("plain");
+  const detailed = count("detailed");
+
+  // Modern is the barest, detailed the busiest.
+  assert.ok(modern < plain, `modern ${modern} vs plain ${plain}`);
+  assert.ok(plain < detailed, `plain ${plain} vs detailed ${detailed}`);
+
+  // Modern keeps the opening and loses the planks and the arch.
+  const m = buildElevationView(garageFrontElevation({ detailLevel: "modern" })).rows;
+  const spec = garageFrontElevation();
+  const inside = (rows: string[], o: (typeof spec.openings)[number]) =>
+    rows.filter((r) => {
+      if (!r.startsWith("0\nLINE")) return false;
+      const p = r.split("\n");
+      /*
+       * Lines have a direction, so a full-width line drawn
+       * right to left has its larger x first. Comparing the
+       * raw ends let the ground line count as being inside
+       * every opening.
+       */
+      const xs = [
+        Number(p[p.indexOf("10") + 1]) / 1000,
+        Number(p[p.indexOf("11") + 1]) / 1000,
+      ];
+      const ys = [
+        Number(p[p.indexOf("20") + 1]) / 1000,
+        Number(p[p.indexOf("21") + 1]) / 1000,
+      ];
+      /*
+       * Inside the opening means inside it both ways. On x
+       * alone the scale bar's ticks at 1 m and 2 m sit within
+       * the first bay and counted as door joinery.
+       */
+      return (
+        Math.min(...xs) > o.u0 + 0.1 &&
+        Math.max(...xs) < o.u1 - 0.1 &&
+        Math.min(...ys) > o.sillM - 0.01 &&
+        Math.max(...ys) < o.headM + 0.01
+      );
+    }).length;
+  assert.equal(inside(m, spec.openings[0]), 0, "a modern door face should be clean");
+  assert.ok(
+    inside(buildElevationView(spec).rows, spec.openings[0]) > 4,
+    "a plain door keeps its planking",
+  );
+
+  // Only the detailed drawing articulates the piers.
+  const piers = (rows: string[]) =>
+    rows.filter((r) => {
+      if (!r.startsWith("0\nLINE") || !r.includes("A-ELEV-ROOF")) return false;
+      const p = r.split("\n");
+      const x0 = Number(p[p.indexOf("10") + 1]);
+      const x1 = Number(p[p.indexOf("11") + 1]);
+      const y0 = Number(p[p.indexOf("20") + 1]);
+      return Math.abs(x0 - x1) < 1 && Math.abs(y0) < 1;
+    }).length;
+  assert.ok(piers(buildElevationView(garageFrontElevation({ detailLevel: "detailed" })).rows) >= 4);
+  assert.equal(piers(buildElevationView(spec).rows), 0);
+
+  // And the detailed one is the drawing with the measuring on it.
+  const texts = textsOf(
+    buildElevationView(garageFrontElevation({ detailLevel: "detailed" })).rows,
+  ).join(" | ");
+  assert.match(texts, /EAVES \+/);
+  assert.match(texts, /overall/);
+  assert.ok(!/EAVES \+/.test(textsOf(buildElevationView(spec).rows).join(" | ")));
+});
+
+test("the garage's corners are closed at every detail level", () => {
+  for (const level of ["plain", "modern", "detailed"] as const) {
+    const spec = garageFrontElevation({ detailLevel: level });
+    const { rows } = buildElevationView(spec);
+    const seg = (r: string) => {
+      const p = r.split("\n");
+      return {
+        x0: Number(p[p.indexOf("10") + 1]) / 1000,
+        y0: Number(p[p.indexOf("20") + 1]) / 1000,
+        x1: Number(p[p.indexOf("11") + 1]) / 1000,
+        y1: Number(p[p.indexOf("21") + 1]) / 1000,
+      };
+    };
+    const lines = rows.filter((r) => r.startsWith("0\nLINE")).map(seg);
+
+    // The wall stands on the ground and reaches the eaves at
+    // both ends, with no stray stub past the corner.
+    for (const x of [0, spec.widthM]) {
+      const post = lines.filter(
+        (l) =>
+          Math.abs(l.x0 - x) < 0.001 &&
+          Math.abs(l.x1 - x) < 0.001 &&
+          Math.min(l.y0, l.y1) < 0.01 &&
+          Math.max(l.y0, l.y1) > spec.eavesM - 0.01,
+      );
+      assert.ok(post.length >= 1, `${level}: the wall is open at x=${x}`);
+    }
+
+    // The roof base runs unbroken from overhang to overhang.
+    /*
+     * The roof base is roof and wall geometry. On the detailed
+     * drawing the eaves datum is also a line at eaves level,
+     * drawn dashed from 600 outside the building, and scanning
+     * every layer found "gaps" between its dashes.
+     */
+    const base = rows
+      .filter(
+        (r) =>
+          r.startsWith("0\nLINE") &&
+          (r.includes("A-ELEV-WALL") || r.includes("A-ELEV-ROOF")),
+      )
+      .map(seg)
+      .filter((l) => Math.abs(l.y0 - l.y1) < 0.001 && Math.abs(l.y0 - spec.eavesM) < 0.001)
+      .map((l) => [Math.min(l.x0, l.x1), Math.max(l.x0, l.x1)] as [number, number])
+      .sort((a, b) => a[0] - b[0]);
+    assert.ok(base.length > 0, `${level}: no roof base`);
+    let reach = base[0][0];
+    assert.ok(reach <= -0.19, `${level}: the roof base starts at ${reach}`);
+    for (const [a, b] of base) {
+      assert.ok(a <= reach + 0.001, `${level}: a gap in the roof base at ${reach}`);
+      reach = Math.max(reach, b);
+    }
+    assert.ok(reach >= spec.widthM + 0.19, `${level}: the base stops at ${reach}`);
+
+    /*
+     * No building geometry below the ground line. The scale
+     * bar lives down there and is not part of the building,
+     * so the check is on the layers that are.
+     */
+    const under = rows
+      .filter(
+        (r) =>
+          r.startsWith("0\nLINE") &&
+          ["A-ELEV-WALL", "A-ELEV-ROOF", "A-ELEV-GLAZ", "A-ELEV-SERV"].some((l) =>
+            r.includes(l),
+          ),
+      )
+      .map(seg)
+      .filter((l) => Math.min(l.y0, l.y1) < -0.001);
+    assert.equal(under.length, 0, `${level}: ${under.length} lines below ground`);
+  }
+});
+
+test("a garage exports the same drawing in every format", () => {
+  const spec = garageFrontElevation();
+  const dxf = elevationDxf(spec);
+  assert.ok(dxf.startsWith("0\nSECTION") && dxf.trimEnd().endsWith("EOF"));
+  assert.match(dxf, /\$INSUNITS\n70\n4/);
+  assert.ok(dxf.includes("2\nA-ELEV-WALL") && dxf.includes("2\nA-ELEV-GLAZ"));
+  assert.match(dxf, /370\n50/);
+
+  const parsed = parseDxf(dxf);
+  assert.ok(parsed.lines.length > 60);
+  assert.ok(parsed.texts.every((t) => t.value.trim() && t.h >= 150));
+
+  const svg = dxfToSvg(dxf, { width: 1200, height: 700, theme: "paper" });
+  const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+  assert.ok(!svg.includes("<text"), "labels are strokes");
+  for (const m of svg.matchAll(/<polyline points="([^"]+)"/g)) {
+    for (const p of m[1].split(" ")) {
+      const [x, y] = p.split(",").map(Number);
+      assert.ok(x >= vx && x <= vx + vw && y >= vy && y <= vy + vh, `clipped at ${x},${y}`);
+    }
+  }
+  // Same geometry whichever way it is asked for.
+  assert.equal(dxf, elevationDxf(garageFrontElevation()));
 });

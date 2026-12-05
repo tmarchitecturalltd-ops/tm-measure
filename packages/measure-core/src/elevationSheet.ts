@@ -53,8 +53,34 @@ export const ELEVATION_LAYERS: {
 ];
 
 export type ElevSheetOpening = {
-  /** Set by the view: drop the graphic flourishes on this one. */
+  /** Set by the view: how much detail this opening carries. */
   plain?: boolean;
+  detail?: "plain" | "modern" | "detailed";
+  /**
+   * How much of the building's detail the drawing carries.
+   *
+   * ── Three levels, because there are three jobs ─────────────
+   *
+   * "detailed" is the working drawing: levels, dimension
+   * chains, material callouts, brick coursing, planked doors,
+   * articulated piers. It is for building from.
+   *
+   * "plain" is the practice's elevation style: the building,
+   * its roof detail and a scale bar, with nothing measuring it.
+   * The doors keep the pattern they actually have, because on
+   * the older stock that pattern is what the building looks
+   * like.
+   *
+   * "modern" is plain with the stock detail dropped as well —
+   * flush door faces, no planking, no arched heads. Charlie's
+   * observation is that the newer a building is the less there
+   * is to draw, and drawing planks on a flush panel door is
+   * worse than drawing nothing.
+   *
+   * `plain: true` still means "plain", so nothing that already
+   * sets it has to change.
+   */
+  detailLevel?: "plain" | "modern" | "detailed";
   /** A stack on the ridge; omit for a house that has none. */
   chimney?: boolean;
   /** Metres from the left of the face. */
@@ -63,7 +89,11 @@ export type ElevSheetOpening = {
   /** Metres above finished ground level. */
   sillM: number;
   headM: number;
-  kind: "casement" | "fixed" | "sliding" | "door" | "bifold" | "sash";
+  kind: "casement" | "fixed" | "sliding" | "door" | "bifold" | "sash" | "garage";
+  /** A segmental head, as the older timber garage doors have. */
+  arched?: boolean;
+  /** Boarded doors: the spacing of the boards, in metres. */
+  boardM?: number;
   /**
    * A door's pattern, where it is not a plain flush leaf.
    *
@@ -146,6 +176,31 @@ export type ElevationSpec = {
    * the two would start to disagree about the house.
    */
   plain?: boolean;
+  /**
+   * How much of the building's detail the drawing carries.
+   *
+   * ── Three levels, because there are three jobs ─────────────
+   *
+   * "detailed" is the working drawing: levels, dimension
+   * chains, material callouts, brick coursing, planked doors,
+   * articulated piers. It is for building from.
+   *
+   * "plain" is the practice's elevation style: the building,
+   * its roof detail and a scale bar, with nothing measuring it.
+   * The doors keep the pattern they actually have, because on
+   * the older stock that pattern is what the building looks
+   * like.
+   *
+   * "modern" is plain with the stock detail dropped as well —
+   * flush door faces, no planking, no arched heads. Charlie's
+   * observation is that the newer a building is the less there
+   * is to draw, and drawing planks on a flush panel door is
+   * worse than drawing nothing.
+   *
+   * `plain: true` still means "plain", so nothing that already
+   * sets it has to change.
+   */
+  detailLevel?: "plain" | "modern" | "detailed";
   /** A stack on the ridge; omit for a house that has none. */
   chimney?: boolean;
   /**
@@ -378,14 +433,42 @@ function opening(o: ElevSheetOpening): Row[] {
    * show openings flush — an outer frame, an inner frame and the
    * mullions, and nothing banding out past the jambs.
    */
+  /*
+   * ── Cills and thresholds, 50 x 50, oversailing 50 ──────────
+   *
+   * Every opening sits on something. A window has a cill under
+   * it and a door has a step, both 50 deep and both running 50
+   * past the reveal at each end, which is the practice's
+   * detail and the thing that stops an opening reading as a
+   * hole punched in a wall.
+   *
+   * These were taken out of plain mode as "projecting cills",
+   * which was the wrong call: a cill is part of the building,
+   * not a note about it. What plain mode drops is the lintel
+   * band over the head, which is notation about what carries
+   * the opening rather than something you can see.
+   */
+  const over = mm(50);
+  const cill = mm(50);
+  /*
+   * Nothing projects below the ground line.
+   *
+   * A garage door goes straight onto the slab, so a cill under
+   * it would be drawn into the earth — which is what it looked
+   * like: three doors sitting on a step that could not exist.
+   */
+  if (o.sillM > cill + 0.001) out.push(
+    line("A-ELEV-GLAZ", [o.u0 - over, o.sillM], [o.u1 + over, o.sillM]),
+    line("A-ELEV-GLAZ", [o.u0 - over, o.sillM - cill], [o.u1 + over, o.sillM - cill]),
+    line("A-ELEV-GLAZ", [o.u0 - over, o.sillM], [o.u0 - over, o.sillM - cill]),
+    line("A-ELEV-GLAZ", [o.u1 + over, o.sillM], [o.u1 + over, o.sillM - cill]),
+  );
   if (!o.plain) {
-    const over = mm(80);
+    const lOver = mm(80);
     const d = mm(70);
     out.push(
-      line("A-ELEV-GLAZ", [o.u0 - over, o.sillM], [o.u1 + over, o.sillM]),
-      line("A-ELEV-GLAZ", [o.u0 - over, o.sillM - d], [o.u1 + over, o.sillM - d]),
-      line("A-ELEV-GLAZ", [o.u0 - over, o.headM], [o.u1 + over, o.headM]),
-      line("A-ELEV-GLAZ", [o.u0 - over, o.headM + d], [o.u1 + over, o.headM + d]),
+      line("A-ELEV-GLAZ", [o.u0 - lOver, o.headM], [o.u1 + lOver, o.headM]),
+      line("A-ELEV-GLAZ", [o.u0 - lOver, o.headM + d], [o.u1 + lOver, o.headM + d]),
     );
   }
 
@@ -399,6 +482,62 @@ function opening(o: ElevSheetOpening): Row[] {
    * called it a sash, which is the sort of thing that gets
    * built wrong.
    */
+  /*
+   * ── A boarded garage door ──────────────────────────────────
+   *
+   * Vertical boards in a frame, with a segmental head on the
+   * older ones. There is nothing else to it and that is the
+   * point: on a modern building the door is a rectangle, and
+   * the detail belongs on the stock that has it.
+   */
+  if (o.kind === "garage") {
+    /*
+     * On a modern building the door is a face in a frame. The
+     * planks and the segmental head belong to the stock that
+     * has them, and drawing them on a flush sectional door is
+     * worse than drawing nothing at all.
+     */
+    if (o.detail === "modern") return out;
+    const board = o.boardM ?? 0.3;
+    const rise = o.arched ? Math.min(0.2, (o.u1 - o.u0) * 0.07) : 0;
+    const spring = o.headM - f - rise;
+
+    if (o.arched) {
+      /*
+       * The arc as a chord of a circle through the two springing
+       * points and the crown, which is what a segmental arch is.
+       */
+      const half = (o.u1 - o.u0) / 2 - f;
+      const r = (half * half + rise * rise) / (2 * rise);
+      const cx = (o.u0 + o.u1) / 2;
+      const cy = spring - (r - rise);
+      const span = Math.asin(half / r);
+      const steps = 20;
+      for (let i = 0; i < steps; i += 1) {
+        const a0 = Math.PI / 2 - span + ((2 * span) * i) / steps;
+        const a1 = Math.PI / 2 - span + ((2 * span) * (i + 1)) / steps;
+        out.push(
+          line(
+            "A-ELEV-GLAZ",
+            [cx - r * Math.cos(a0), cy + r * Math.sin(a0)],
+            [cx - r * Math.cos(a1), cy + r * Math.sin(a1)],
+          ),
+        );
+      }
+    }
+
+    // The boards, stopping under the arch.
+    for (let x = o.u0 + f + board; x < o.u1 - f - 0.02; x += board) {
+      const dx = Math.abs(x - (o.u0 + o.u1) / 2);
+      const half = (o.u1 - o.u0) / 2 - f;
+      const top = o.arched
+        ? spring + rise * Math.sqrt(Math.max(0, 1 - (dx / half) ** 2))
+        : o.headM - f;
+      out.push(line("A-ELEV-GLAZ", [x, o.sillM + f], [x, top]));
+    }
+    return out;
+  }
+
   if (o.kind === "sash") {
     const mid = (o.sillM + o.headM) / 2;
     out.push(
@@ -535,7 +674,7 @@ function opening(o: ElevSheetOpening): Row[] {
     }
   }
 
-  if (o.kind === "door" && o.style === "victorian") {
+  if (o.kind === "door" && o.style === "victorian" && o.detail !== "modern") {
     /*
      * ── Four panels and a fanlight ─────────────────────────
      *
@@ -639,8 +778,8 @@ function bargeBoard(
  * no stack reads as a new build, which is the wrong thing to say
  * about a Victorian semi.
  */
-function chimney(atX: number, baseY: number, widthM = 0.9): Row[] {
-  const h = 0.95;
+function chimney(atX: number, baseY: number, widthM = 0.9, aboveM = 0.95): Row[] {
+  const h = aboveM;
   const x0 = atX - widthM / 2;
   const x1 = atX + widthM / 2;
   const top = baseY + h;
@@ -658,6 +797,21 @@ function chimney(atX: number, baseY: number, widthM = 0.9): Row[] {
     line("A-ELEV-ROOF", [atX + 0.13, top + cap], [atX + 0.13, top + cap + 0.32]),
     line("A-ELEV-ROOF", [atX - 0.13, top + cap + 0.32], [atX + 0.13, top + cap + 0.32]),
   ];
+}
+
+/**
+ * How far the roof oversails the wall.
+ *
+ * 200 is the practice's eaves figure and is right on a detailed
+ * drawing where the fascia and gutter sit in front of the wall
+ * and separate the two. On the plain drawing there is nothing in
+ * between, and at 200 the verge board landed within 20 of the
+ * wall face — one line, and the wall appeared to run to the
+ * ridge. 300 gives the step something to be seen in.
+ */
+function simpleRoofOverhang(spec: ElevationSpec): number {
+  const detail = spec.detailLevel ?? (spec.plain === true ? "plain" : "detailed");
+  return (spec.simpleRoof ?? detail !== "detailed") ? 0.3 : 0.2;
 }
 
 /* ── The view ──────────────────────────────────────────────────── */
@@ -714,9 +868,12 @@ export function buildElevationView(spec: ElevationSpec): {
     line("A-ELEV-WALL", [W, 0], [W, spec.eavesM]),
   );
 
-  const o = mm(200); // eaves overhang
+  // 300 at the eaves and verge, so the roof oversails visibly.
+  const o = simpleRoofOverhang(spec);
   const view = spec.roofView ?? "gable-end";
-  const plain = spec.plain === true;
+  const detail =
+    spec.detailLevel ?? (spec.plain === true ? "plain" : "detailed");
+  const plain = detail !== "detailed";
   const simpleRoof = spec.simpleRoof ?? plain;
 
   if (spec.roof !== "flat" && spec.roof !== "mono" && view === "eaves-side") {
@@ -815,16 +972,38 @@ export function buildElevationView(spec: ElevationSpec): {
     );
     if (ridge > spec.eavesM) {
       if (view === "eaves-side") {
-        // Seen along the roof: the ridge, and the verge at each end.
+        /*
+         * ── The verge has to be clear of the wall ───────────
+         *
+         * The board was set 180 in from a 200 overhang, which
+         * put it 20 off the face of the wall below — close
+         * enough to read as one line, so the wall appeared to
+         * carry on up to the ridge. At 100 in from a 300
+         * overhang there is 200 of daylight between the verge
+         * and the wall, and the roof reads as sitting on top
+         * of the building rather than being part of it.
+         *
+         * The ridge gets a cap: two lines, not one, because a
+         * single line at the apex is the edge of the roof and
+         * a cap is a tile sitting over it.
+         */
         out.push(
-          line("A-ELEV-ROOF", [-o, ridge - mm(120)], [W + o, ridge - mm(120)]),
-          line("A-ELEV-ROOF", [-o + 0.18, spec.eavesM], [-o + 0.18, ridge]),
-          line("A-ELEV-ROOF", [W + o - 0.18, spec.eavesM], [W + o - 0.18, ridge]),
+          line("A-ELEV-ROOF", [-o, ridge - mm(100)], [W + o, ridge - mm(100)]),
+          line("A-ELEV-ROOF", [-o - 0.05, ridge + mm(60)], [W + o + 0.05, ridge + mm(60)]),
+          line("A-ELEV-ROOF", [-o - 0.05, ridge], [-o - 0.05, ridge + mm(60)]),
+          line("A-ELEV-ROOF", [W + o + 0.05, ridge], [W + o + 0.05, ridge + mm(60)]),
+          line("A-ELEV-ROOF", [-o + 0.1, spec.eavesM], [-o + 0.1, ridge]),
+          line("A-ELEV-ROOF", [W + o - 0.1, spec.eavesM], [W + o - 0.1, ridge]),
         );
       } else if (spec.roof === "gable") {
         out.push(
           ...bargeBoard([-o, spec.eavesM], [W / 2, ridge]),
           ...bargeBoard([W / 2, ridge], [W + o, spec.eavesM]),
+          // The ridge tile, seen end-on.
+          line("A-ELEV-ROOF", [W / 2 - 0.16, ridge], [W / 2 + 0.16, ridge]),
+          line("A-ELEV-ROOF", [W / 2 - 0.16, ridge], [W / 2 - 0.16, ridge + mm(70)]),
+          line("A-ELEV-ROOF", [W / 2 + 0.16, ridge], [W / 2 + 0.16, ridge + mm(70)]),
+          line("A-ELEV-ROOF", [W / 2 - 0.16, ridge + mm(70)], [W / 2 + 0.16, ridge + mm(70)]),
         );
       } else if (spec.roof === "hipped") {
         const inset = W * 0.25;
@@ -872,7 +1051,23 @@ export function buildElevationView(spec: ElevationSpec): {
    * apex and the eaves side along the roof.
    */
   if (spec.chimney && ridge > spec.eavesM) {
-    out.push(...chimney(view === "eaves-side" ? W * 0.72 : W / 2, ridge));
+    /*
+     * ── The stack is seated, not balanced on the apex ────────
+     *
+     * Started at ridge level on a gable end, a 900 stack stood
+     * on a single point with its sides hanging in the air
+     * either side of the apex. A stack straddles the ridge, so
+     * its sides come out of the roof where they cross the
+     * slopes — half its width down the pitch — and the roof
+     * lines then run in front of it.
+     */
+    const stackW = 0.9;
+    const drop =
+      view === "eaves-side"
+        ? 0
+        : (stackW / 2) * Math.tan((pitch * Math.PI) / 180);
+    const at = view === "eaves-side" ? W * 0.72 : W / 2;
+    out.push(...chimney(at, ridge - drop, stackW, 0.95 + drop));
   }
 
   /*
@@ -892,7 +1087,8 @@ export function buildElevationView(spec: ElevationSpec): {
      */
     out.push(
       line("A-ELEV-WALL", [-0.6, 0], [W + 0.6, 0]),
-      line("A-ELEV-ROOF", [-0.06, 0.15], [W + 0.06, 0.15]),
+      // The damp course, which is where the doors sit.
+      line("A-ELEV-ROOF", [-0.06, spec.dpcM], [W + 0.06, spec.dpcM]),
     );
   } else {
     out.push(line("A-ELEV-WALL", [-1.5, 0], [W + 1.5, 0]));
@@ -902,7 +1098,30 @@ export function buildElevationView(spec: ElevationSpec): {
   }
 
   // ── Openings ───────────────────────────────────────────────────
-  for (const op of spec.openings) out.push(...opening({ ...op, plain }));
+  for (const op of spec.openings) out.push(...opening({ ...op, plain, detail }));
+
+  /*
+   * ── Piers between the openings ─────────────────────────────
+   *
+   * On a detailed drawing the brickwork between two openings
+   * is articulated: the pier reads as a pier rather than as
+   * the leftover between two holes. It is a pair of lines
+   * either side of the gap, and it is the first thing to go
+   * when the drawing is meant to be plain.
+   */
+  if (detail === "detailed" && spec.openings.length > 1) {
+    const ground = [...spec.openings]
+      .filter((p) => p.sillM < spec.eavesM / 2)
+      .sort((a, b) => a.u0 - b.u0);
+    for (let i = 0; i < ground.length - 1; i += 1) {
+      const gap = ground[i + 1].u0 - ground[i].u1;
+      if (gap < 0.3 || gap > 1.2) continue;
+      const top = Math.max(ground[i].headM, ground[i + 1].headM) + 0.12;
+      for (const x of [ground[i].u1 + 0.06, ground[i + 1].u0 - 0.06]) {
+        out.push(line("A-ELEV-ROOF", [x, 0], [x, top]));
+      }
+    }
+  }
 
   // Canopy over the entrance, where this face has one.
   const door = spec.canopy
@@ -1431,14 +1650,32 @@ export function buildElevationView(spec: ElevationSpec): {
      * reader has to scale, so the bar is the only way to get a
      * size off it.
      */
-    const bar = 10;
+    /*
+     * ── The bar is as long as the building, near enough ──────
+     *
+     * It was ten metres whatever was drawn, so a 9.6 m garage
+     * carried a rule longer than itself and a 4 m outbuilding
+     * one two and a half times its width — and the label said
+     * 10000 either way, which is a figure about the bar rather
+     * than about the drawing.
+     *
+     * The bar is now the largest round length that fits the
+     * building, from a set of round numbers a reader expects
+     * to see, and the label is that length.
+     */
+    const bar = [1, 2, 5, 10, 20, 50].reduce(
+      (best, m) => (m <= Math.max(1, W) ? m : best),
+      1,
+    );
     const mid = bar / 2;
+    // A tick a metre, or every five once the rule is long.
+    const step = bar >= 20 ? 5 : 1;
     out.push(
       text("A-ELEV-ANNO", [mid - 2.5 * (MIN_TEXT / 1000) * 0.59, by + 0.5], MIN_TEXT, "SCALE"),
       line("A-ELEV-DIMS", [0, by], [bar, by]),
     );
-    for (let i = 0; i <= bar; i += 1) {
-      const tall = i % 5 === 0;
+    for (let i = 0; i <= bar; i += step) {
+      const tall = i % (step * 5) === 0;
       out.push(
         line("A-ELEV-DIMS", [i, by - (tall ? 0.2 : 0.11)], [i, by + (tall ? 0.2 : 0.11)]),
       );

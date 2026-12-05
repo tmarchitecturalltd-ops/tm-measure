@@ -408,3 +408,116 @@ export function elevationSet(
     right: { spec: specs.right, dxf: elevationDxf(specs.right) },
   };
 }
+
+/* ── Outbuildings ───────────────────────────────────────────────── */
+
+export type GarageBrief = {
+  /** Overall across the front, in metres. */
+  widthM?: number;
+  /** How many bays. */
+  doors?: number;
+  doorHeightM?: number;
+  /** Brickwork at each end and between the doors. */
+  pierM?: number;
+  /** Front to back; only the ridge height depends on it. */
+  depthM?: number;
+  pitchDeg?: number;
+  /** Brickwork over the door heads. */
+  overDoorM?: number;
+  roof?: "gable" | "hipped";
+  detailLevel?: "plain" | "modern" | "detailed";
+  /** Segmental heads and planked faces, on the older stock. */
+  arched?: boolean;
+  boardM?: number;
+  name?: string;
+  orientation?: string;
+};
+
+/**
+ * A garage front, from the handful of figures anyone quotes.
+ *
+ * ── Why this is its own builder ───────────────────────────────────
+ *
+ * The house generator lays openings out by rule, which is right
+ * for a house and useless for a garage: what somebody tells you
+ * about a garage is the width, the number of doors and how tall
+ * they are, and everything else follows. Charlie's was "9600 wide,
+ * three doors, 2250 tall" and nothing else, and that is enough.
+ *
+ * The door width is what is left after the piers rather than a
+ * figure of its own, so the bays always add up to the overall —
+ * the arithmetic a drawing is checked on is done once, here.
+ */
+export function garageFrontElevation(brief: GarageBrief = {}): ElevationSpec {
+  const W = brief.widthM ?? 9.6;
+  const bays = Math.max(1, brief.doors ?? 3);
+  const doorH = brief.doorHeightM ?? 2.25;
+  const pier = brief.pierM ?? 0.45;
+  const depth = brief.depthM ?? 6.0;
+  const pitch = brief.pitchDeg ?? 30;
+  const roof = brief.roof ?? "hipped";
+  const eaves = doorH + (brief.overDoorM ?? 0.3);
+  const ridge =
+    eaves + (depth / 2) * Math.tan((pitch * Math.PI) / 180);
+
+  /*
+   * Piers at both ends and between every pair of doors, so the
+   * doors take what is left in equal shares.
+   */
+  const doorW = (W - pier * (bays + 1)) / bays;
+  const openings: ElevSheetOpening[] = [];
+  for (let i = 0; i < bays; i += 1) {
+    const u0 = pier + i * (doorW + pier);
+    openings.push({
+      u0,
+      u1: u0 + doorW,
+      sillM: 0,
+      headM: doorH,
+      kind: "garage",
+      arched: brief.arched ?? true,
+      boardM: brief.boardM ?? 0.3,
+    });
+  }
+
+  return {
+    name: brief.name ?? "FRONT ELEVATION",
+    orientation: brief.orientation,
+    widthM: W,
+    spanM: depth,
+    // A garage door runs to the slab, so there is no plinth to
+    // draw above it and no damp course crossing the openings.
+    dpcM: 0,
+    groundFflM: 0.05,
+    eavesM: eaves,
+    ridgeM: ridge,
+    pitchDeg: pitch,
+    roof,
+    roofView: "eaves-side",
+    openings,
+    detailLevel: brief.detailLevel ?? "plain",
+    chimney: false,
+    /*
+     * The callouts name what is actually there.
+     *
+     * The defaults are a house's — "white uPVC double-glazed
+     * casement windows" — and on the detailed garage that
+     * leader pointed at a boarded timber door and said so.
+     */
+    materials: {
+      walls: "Facing brickwork",
+      roof: "Plain clay tiles to match",
+      windows:
+        (brief.arched ?? true)
+          ? "Timber boarded garage doors, segmental heads"
+          : "Sectional garage doors",
+    },
+  };
+}
+
+/** The bay width a brief works out to, for checking against a tape. */
+export function garageBayWidthM(brief: GarageBrief = {}): number {
+  const W = brief.widthM ?? 9.6;
+  const bays = Math.max(1, brief.doors ?? 3);
+  const pier = brief.pierM ?? 0.45;
+  return (W - pier * (bays + 1)) / bays;
+}

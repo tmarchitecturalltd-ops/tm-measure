@@ -184,32 +184,39 @@ function checkScaleBar(subjects: CheckSubject[]): CheckResult {
      * failure gets waved through with it.
      */
     /*
-     * Either bar counts: the annotated drawing carries a 5 m
-     * rule numbered every metre, the plain one the ten-metre
-     * rule the practice's own sheets use, with SCALE over it
-     * and the length under. What matters is that there is one
-     * and that it can be read.
+     * ── The bar has to agree with its own label ──────────────
+     *
+     * The plain rule is as long as the building allows, from a
+     * set of round lengths, and says what it is; the annotated
+     * one is five metres numbered every metre. Checking for a
+     * fixed ten metres was checking an old hardcoded figure
+     * rather than the drawing: a 9.6 m garage with a correct
+     * 5 m rule on it failed, and a drawing whose bar said
+     * 10000 while measuring 5000 would have passed.
      */
+    const ROUND = [1000, 2000, 5000, 10000, 20000, 50000];
     const bars = lines.filter(
       (l) =>
         l.layer === "A-ELEV-DIMS" &&
         l.y1 === l.y2 &&
         l.y1 < -2000 &&
-        (Math.abs(l.x2 - l.x1) === 5000 || Math.abs(l.x2 - l.x1) === 10000),
+        ROUND.includes(Math.round(Math.abs(l.x2 - l.x1))),
     );
     if (bars.length !== 1) {
       problems.push(`${name}: ${bars.length} scale bars, expected 1`);
       continue;
     }
-    const long = Math.abs(bars[0].x2 - bars[0].x1) === 10000;
-    if (long) {
-      if (!texts.some((t) => t.value === "SCALE")) {
-        problems.push(`${name}: the bar is not labelled SCALE`);
-      }
-      if (!texts.some((t) => t.value === "10000")) {
-        problems.push(`${name}: the bar has no length against it`);
+    const barMm = Math.round(Math.abs(bars[0].x2 - bars[0].x1));
+    if (texts.some((t) => t.value === "SCALE")) {
+      if (!texts.some((t) => t.value === String(barMm))) {
+        problems.push(
+          `${name}: the bar measures ${barMm} and nothing says so`,
+        );
       }
     } else {
+      if (barMm !== 5000) {
+        problems.push(`${name}: a ${barMm} bar with no length against it`);
+      }
       const numerals = texts.filter((t) => /^[0-5]$/.test(t.value)).map((t) => t.value);
       for (const want of ["0", "1", "2", "3", "4", "5"]) {
         if (!numerals.includes(want)) {
