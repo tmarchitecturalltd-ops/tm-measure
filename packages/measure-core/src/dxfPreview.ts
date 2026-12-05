@@ -176,7 +176,36 @@ export type DxfSvgOptions = {
    * SVG is only ever going to be shown in a browser.
    */
   textAsPaths?: boolean;
+  /**
+   * Fit this extent, in drawing units, rather than the content.
+   *
+   * Hand the same one to several drawings and they come out at a
+   * single scale, which is what lets elevations be compared.
+   * Ignored where the content is larger, so nothing is ever
+   * cropped to honour it.
+   */
+  viewExtent?: { width: number; height: number };
 };
+
+/**
+ * The extent that fits every one of these drawings.
+ *
+ * Give the result to each of them as `viewExtent` and they share a
+ * scale. The padding matches what dxfToSvg adds so the number here
+ * and the fit there agree.
+ */
+export function commonExtent(dxfs: string[]): { width: number; height: number } {
+  let width = 0;
+  let height = 0;
+  for (const dxf of dxfs) {
+    const { bounds } = parseDxf(dxf);
+    if (!bounds) continue;
+    const pad = Math.max((bounds.maxX - bounds.minX) * 0.03, 200);
+    width = Math.max(width, bounds.maxX - bounds.minX + pad * 2);
+    height = Math.max(height, bounds.maxY - bounds.minY + pad * 2);
+  }
+  return { width, height };
+}
 
 /**
  * The parsed drawing as an SVG, fitted to the box.
@@ -201,10 +230,28 @@ export function dxfToSvg(dxf: string, opts: DxfSvgOptions = {}): string {
   }
 
   const pad = Math.max((bounds.maxX - bounds.minX) * 0.03, 200);
-  const minX = bounds.minX - pad;
-  const minY = bounds.minY - pad;
-  const w = bounds.maxX - bounds.minX + pad * 2;
-  const h = bounds.maxY - bounds.minY + pad * 2;
+  /*
+   * ── Fitting one drawing, or several to the same scale ──────────
+   *
+   * Fitting each drawing to the box on its own is right for a
+   * single view and wrong the moment two are shown side by side:
+   * a 6.2 m gable end and an 8.4 m front each fill their own
+   * canvas, so the narrower one comes out larger on the page and
+   * the pair are at two different scales. On a set of elevations
+   * that is not a cosmetic problem — the whole point of elevations
+   * is that they can be compared against each other.
+   *
+   * `viewExtent` is the extent, in drawing units, to fit instead:
+   * the caller works out the largest across the set (commonExtent
+   * below) and hands the same one to every view, which puts them
+   * all at one scale, centred in their own boxes.
+   */
+  const fitW = bounds.maxX - bounds.minX + pad * 2;
+  const fitH = bounds.maxY - bounds.minY + pad * 2;
+  const w = Math.max(opts.viewExtent?.width ?? 0, fitW);
+  const h = Math.max(opts.viewExtent?.height ?? 0, fitH);
+  const minX = bounds.minX - pad - (w - fitW) / 2;
+  const minY = bounds.minY - pad - (h - fitH) / 2;
 
   const esc = (s: string) =>
     s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

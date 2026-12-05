@@ -90,7 +90,7 @@ function shift(rows: string[], dx: number, dy: number): string[] {
 }
 
 /** The width of a stroke-font string, for right-aligning a field. */
-const textWidth = (s: string, h: number) => s.length * 0.52 * h;
+const textWidth = (s: string, h: number) => s.length * 0.59 * h;
 
 /**
  * The title block, drawn from its bottom-right corner.
@@ -165,8 +165,8 @@ export function titleBlockRows(
     ),
     text(
       "A-ELEV-TITLE",
-      [x0 + pad, y0 + pad + 150],
-      320,
+      [x0 + pad, y0 + pad + 170],
+      360,
       info.contact ?? "inquiries@tmdesignsltd.com",
     ),
   );

@@ -30,6 +30,7 @@ import {
   elevationSet,
   elevationSpecs,
   buildElevationSheet,
+  commonExtent,
   dxfToSvg,
   type ElevSetSide,
   type ElevSheetInfo,
@@ -106,6 +107,16 @@ export default function ElevationsPage() {
       }
       await new Promise((r) => setTimeout(r, 0));
       const built = elevationSet(house);
+      /*
+       * One scale across the four previews.
+       *
+       * Fitted individually, a 6.2 m gable end fills the same box
+       * as an 8.4 m front and comes out larger on screen — two
+       * elevations of one house at two scales, which defeats the
+       * point of being able to compare them. The widest extent in
+       * the set is given to all of them.
+       */
+      const viewExtent = commonExtent(ELEVATION_SIDES.map((s) => built[s].dxf));
       const next = {} as Generated;
       for (const s of ELEVATION_SIDES) {
         next[s] = {
@@ -114,6 +125,7 @@ export default function ElevationsPage() {
             width: 1400,
             height: 900,
             theme: "paper",
+            viewExtent,
           }),
         };
       }

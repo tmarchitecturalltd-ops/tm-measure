@@ -134,7 +134,19 @@ const mm = (v: number) => v / 1000;
  * to read without leaning in. Sizes are set relative to this so
  * the whole sheet moves together.
  */
-const MIN_TEXT = 130;
+const MIN_TEXT = 150;
+
+/**
+ * How wide one character of MIN_TEXT-high text is, in metres.
+ *
+ * Several places need to know where a label ends: to clear the
+ * coursing behind it, to right-align it, to keep it inside a gap
+ * between openings. They each carried their own guess at the
+ * character width, so changing the text size or the font's advance
+ * silently left the holes and the alignments wrong. Derived once
+ * from the font's own advance instead.
+ */
+const CHAR_W = (MIN_TEXT / 1000) * 0.59;
 
 /** Everything is built in metres and written in millimetres, y up. */
 function line(layer: string, a: [number, number], b: [number, number]): Row {
@@ -604,7 +616,7 @@ export function buildElevationView(spec: ElevationSpec): {
     holes.push({
       x0: x - 0.05,
       y0: y - 0.04,
-      x1: x + chars * 0.085,
+      x1: x + chars * CHAR_W,
       y1: y + 0.16,
     });
   };
@@ -682,7 +694,7 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-SERV", [sx - 0.07, spec.eavesM + 0.6], [sx + 0.18, spec.eavesM + 0.6]),
     );
     const sLabel = "SVP 110";
-    const slx = sx > W / 2 ? sx - 0.1 - sLabel.length * 0.057 : sx + 0.22;
+    const slx = sx > W / 2 ? sx - 0.1 - sLabel.length * CHAR_W : sx + 0.22;
     out.push(text("A-ELEV-ANNO", [slx, 1.25], MIN_TEXT, sLabel));
     labelHole(slx, 1.25, sLabel.length);
   }
@@ -712,7 +724,7 @@ export function buildElevationView(spec: ElevationSpec): {
      * directly below it.
      */
     const label = "Boiler flue";
-    const lw = label.length * 0.057;
+    const lw = label.length * CHAR_W;
     let lx = fx + 0.125 - lw / 2;
     const leftEdge = Math.max(
       0,
@@ -842,7 +854,7 @@ export function buildElevationView(spec: ElevationSpec): {
 
   // ── Material leaders ───────────────────────────────────────────
   const m = spec.materials ?? {};
-  const CHAR = 0.115 * 0.62; // text height 115 mm, average glyph width
+  const CHAR = CHAR_W;
 
   /**
    * A leader with its text beside the shoulder, not through it.
@@ -1001,7 +1013,7 @@ export function buildElevationView(spec: ElevationSpec): {
       text(
         "A-ELEV-DIMS",
         [W / 2 - 0.6, dimY - 0.47],
-        130,
+        MIN_TEXT + 20,
         `${(W * 1000).toFixed(0)} overall`,
       ),
     );

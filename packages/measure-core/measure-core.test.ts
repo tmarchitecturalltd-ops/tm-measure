@@ -67,8 +67,9 @@ import { parseContentStream, calibrateScale, detectWalls } from "./src/pdfPlan.t
 import { assembleSheet, SHEET_CHECKLIST, shortfallNotes } from "./src/sheetStandard.ts";
 import { buildElevationView, elevationLayerRows } from "./src/elevationSheet.ts";
 import { hasGlyph, strokeText, strokeTextWidth } from "./src/strokeFont.ts";
-import { ELEVATION_SIDES, elevationSet, elevationSpecs } from "./src/elevationSet.ts";
+import { ELEVATION_SIDES, elevationDxf, elevationSet, elevationSpecs } from "./src/elevationSet.ts";
 import { buildElevationSheet, titleBlockRows } from "./src/elevationTitleBlock.ts";
+import { commonExtent } from "./src/dxfPreview.ts";
 import {
   buildProposedElevations,
   proposedElevationName,
@@ -4981,4 +4982,87 @@ test("a downpipe cannot be mistaken for the corner of the wall", () => {
       assert.ok(lowest > 0, `${side}: a downpipe reaches the ground line at ${lowest}`);
     }
   }
+});
+
+test("elevations shown together are at one scale", () => {
+  /*
+   * Fitted on its own, a 6.2 m gable end fills the same canvas as
+   * an 8.4 m front, so the narrower view prints larger and the
+   * pair are at two scales. Two elevations of one house that
+   * cannot be held against each other are not much use.
+   */
+  const set = elevationSet(HOUSE);
+  const dxfs = ELEVATION_SIDES.map((s) => set[s].dxf);
+  const viewExtent = commonExtent(dxfs);
+
+  const scales = dxfs.map((dxf) => {
+    const svg = dxfToSvg(dxf, { width: 1200, height: 800, theme: "paper", viewExtent });
+    const [, , vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+    return { vw, vh };
+  });
+  for (const s of scales) {
+    assert.equal(s.vw, scales[0].vw, "the views are at different horizontal scales");
+    assert.equal(s.vh, scales[0].vh, "the views are at different vertical scales");
+  }
+
+  // Without it they genuinely differ, which is the bug this stops.
+  const unfitted = dxfs.map((dxf) => {
+    const svg = dxfToSvg(dxf, { width: 1200, height: 800, theme: "paper" });
+    return Number(/viewBox="([^"]+)"/.exec(svg)![1].split(" ")[2]);
+  });
+  assert.ok(new Set(unfitted).size > 1, "the sides really are different widths");
+});
+
+test("a shared extent never crops a drawing", () => {
+  const set = elevationSet(HOUSE);
+  const dxfs = ELEVATION_SIDES.map((s) => set[s].dxf);
+  const viewExtent = commonExtent(dxfs);
+  for (const dxf of dxfs) {
+    const svg = dxfToSvg(dxf, { width: 1200, height: 800, theme: "paper", viewExtent });
+    const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+    for (const m of svg.matchAll(/<polyline points="([^"]+)"/g)) {
+      for (const p of m[1].split(" ")) {
+        const [x, y] = p.split(",").map(Number);
+        assert.ok(x >= vx && x <= vx + vw && y >= vy && y <= vy + vh, `clipped at ${x},${y}`);
+      }
+    }
+    // An extent smaller than the content is ignored, not obeyed.
+    const tiny = dxfToSvg(dxf, { viewExtent: { width: 10, height: 10 } });
+    const w = Number(/viewBox="([^"]+)"/.exec(tiny)![1].split(" ")[2]);
+    assert.ok(w > 1000, `content squeezed into ${w}`);
+  }
+});
+
+test("letters have air between them at the sizes we set", () => {
+  /*
+   * The email address in the title block is the smallest dense
+   * string on any sheet, and at the old advance its letters ran
+   * together into a bar.
+   */
+  const h = 360;
+  const segs = strokeText("inquiries@tmdesignsltd.com", 0, 0, h);
+  const perChar = strokeTextWidth("x", h);
+  // Glyphs are four units of a ten-unit em, so the gap is whatever
+  // the advance leaves over: it has to be a real fraction of a
+  // character, not a hairline.
+  const gap = perChar - 0.4 * h;
+  assert.ok(gap >= 0.17 * h, `only ${gap.toFixed(1)} between characters at ${h}`);
+  assert.ok(segs.length > 40, "the address should be fully drawn");
+
+  // And the width a caller is told matches where the strokes end.
+  const drawn = Math.max(...segs.flatMap((s) => s.points.map((p) => p[0])));
+  assert.ok(drawn <= strokeTextWidth("inquiries@tmdesignsltd.com", h));
+});
+
+test("fine annotation is set no smaller than the floor", () => {
+  const specs = elevationSpecs(HOUSE);
+  for (const side of ELEVATION_SIDES) {
+    for (const t of parseDxf(elevationDxf(specs[side])).texts) {
+      assert.ok(t.h >= 150, `${side}: "${t.value}" at ${t.h}`);
+    }
+  }
+  // The pitch label sits inside a triangle and needs to be bigger
+  // than the figures around it, not the same.
+  const gable = parseDxf(elevationDxf(specs.left)).texts.find((t) => /°$/.test(t.value));
+  assert.ok(gable && gable.h >= 180, `the pitch label is ${gable?.h}`);
 });

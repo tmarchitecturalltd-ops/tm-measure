@@ -37,8 +37,18 @@
 type Glyph = [number, number][][];
 
 const UNITS_PER_EM = 10;
-/** Monospaced, like the font it replaces. */
-const ADVANCE = 5.2;
+/**
+ * Monospaced, like the font it replaces, with room between letters.
+ *
+ * A glyph is 4 units wide, so at 5.2 the gap between one letter and
+ * the next was 1.2 units — about a fifth of a character. Drawn with
+ * a round-capped pen roughly 0.55 units thick that gap closes to
+ * almost nothing, and a dense string set small, like the email
+ * address in the title block, bunches into a solid bar. 5.9 leaves
+ * nearly half a character of air, which is what the address needs
+ * to be read at 3 mm on a plot.
+ */
+const ADVANCE = 5.9;
 
 const G: Record<string, Glyph> = {
   " ": [],
