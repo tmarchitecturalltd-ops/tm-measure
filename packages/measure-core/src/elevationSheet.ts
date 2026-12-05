@@ -55,6 +55,8 @@ export const ELEVATION_LAYERS: {
 export type ElevSheetOpening = {
   /** Set by the view: drop the graphic flourishes on this one. */
   plain?: boolean;
+  /** A stack on the ridge; omit for a house that has none. */
+  chimney?: boolean;
   /** Metres from the left of the face. */
   u0: number;
   u1: number;
@@ -128,6 +130,8 @@ export type ElevationSpec = {
    * the two would start to disagree about the house.
    */
   plain?: boolean;
+  /** A stack on the ridge; omit for a house that has none. */
+  chimney?: boolean;
   /**
    * Draw the roof as a plane rather than as a roof.
    *
@@ -351,15 +355,23 @@ function opening(o: ElevSheetOpening): Row[] {
   box("A-ELEV-GLAZ", o.u0, o.sillM, o.u1, o.headM);
   box("A-ELEV-GLAZ", o.u0 + f, o.sillM + f, o.u1 - f, o.headM - f);
 
-  // Cill and lintel, both projecting past the reveal.
-  const over = mm(80);
-  const d = mm(70);
-  out.push(
-    line("A-ELEV-GLAZ", [o.u0 - over, o.sillM], [o.u1 + over, o.sillM]),
-    line("A-ELEV-GLAZ", [o.u0 - over, o.sillM - d], [o.u1 + over, o.sillM - d]),
-    line("A-ELEV-GLAZ", [o.u0 - over, o.headM], [o.u1 + over, o.headM]),
-    line("A-ELEV-GLAZ", [o.u0 - over, o.headM + d], [o.u1 + over, o.headM + d]),
-  );
+  /*
+   * Cill and lintel, projecting past the reveal.
+   *
+   * Off in plain mode: the reference drawings this style follows
+   * show openings flush — an outer frame, an inner frame and the
+   * mullions, and nothing banding out past the jambs.
+   */
+  if (!o.plain) {
+    const over = mm(80);
+    const d = mm(70);
+    out.push(
+      line("A-ELEV-GLAZ", [o.u0 - over, o.sillM], [o.u1 + over, o.sillM]),
+      line("A-ELEV-GLAZ", [o.u0 - over, o.sillM - d], [o.u1 + over, o.sillM - d]),
+      line("A-ELEV-GLAZ", [o.u0 - over, o.headM], [o.u1 + over, o.headM]),
+      line("A-ELEV-GLAZ", [o.u0 - over, o.headM + d], [o.u1 + over, o.headM + d]),
+    );
+  }
 
   const lights = Math.max(1, Math.round((o.u1 - o.u0) / 0.7));
   for (let i = 1; i < lights; i += 1) {
@@ -377,7 +389,7 @@ function opening(o: ElevSheetOpening): Row[] {
    */
   const lightW = (o.u1 - o.u0) / lights;
 
-  if (o.kind === "casement") {
+  if (o.kind === "casement" && !o.plain) {
     /*
      * One indicator, on the opening light, not on every pane.
      *
@@ -407,7 +419,7 @@ function opening(o: ElevSheetOpening): Row[] {
         ...dashed("A-ELEV-ANNO", [apexX, mid], [farX, o.headM - f], 0.1),
       );
     }
-  } else if (o.kind === "sliding" || o.kind === "bifold") {
+  } else if ((o.kind === "sliding" || o.kind === "bifold") && !o.plain) {
     const y = (o.sillM + o.headM) / 2;
     out.push(
       line("A-ELEV-ANNO", [o.u0 + 0.2, y], [o.u1 - 0.2, y]),
@@ -446,7 +458,7 @@ function opening(o: ElevSheetOpening): Row[] {
     out.push(line("A-ELEV-GLAZ", [o.u0 + f, rail], [o.u1 - f, rail]));
   }
 
-  if (o.kind === "door") {
+  if (o.kind === "door" && !o.plain) {
     /*
      * The threshold and the handle.
      *
@@ -470,6 +482,58 @@ function opening(o: ElevSheetOpening): Row[] {
   }
 
   return out;
+}
+
+/**
+ * A board running parallel to a roof slope, inside the edge.
+ *
+ * The verge on a gable reads as two lines: the edge of the roof
+ * and the barge board behind it. Offsetting perpendicular rather
+ * than vertically keeps the board a constant width whatever the
+ * pitch, which is what it is in reality and what stops a shallow
+ * roof looking like it has a plank on it.
+ */
+function bargeBoard(
+  a: [number, number],
+  b: [number, number],
+  depthM = 0.18,
+): Row[] {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy) || 1;
+  // (dy, -dx) points into the roof for a slope drawn left to right.
+  const nx = (dy / len) * depthM;
+  const ny = (-dx / len) * depthM;
+  return [line("A-ELEV-ROOF", [a[0] + nx, a[1] + ny], [b[0] + nx, b[1] + ny])];
+}
+
+/**
+ * A chimney stack on the ridge, with its cap and a pot.
+ *
+ * Drawn in both modes. It was in neither, and on the practice's
+ * own drawings every elevation has one — a house with a ridge and
+ * no stack reads as a new build, which is the wrong thing to say
+ * about a Victorian semi.
+ */
+function chimney(atX: number, baseY: number, widthM = 0.9): Row[] {
+  const h = 0.95;
+  const x0 = atX - widthM / 2;
+  const x1 = atX + widthM / 2;
+  const top = baseY + h;
+  const cap = 0.1;
+  return [
+    line("A-ELEV-WALL", [x0, baseY], [x0, top]),
+    line("A-ELEV-WALL", [x1, baseY], [x1, top]),
+    // Corbelled cap, oversailing the stack both sides.
+    line("A-ELEV-WALL", [x0 - 0.07, top], [x1 + 0.07, top]),
+    line("A-ELEV-WALL", [x0 - 0.07, top], [x0 - 0.07, top + cap]),
+    line("A-ELEV-WALL", [x1 + 0.07, top], [x1 + 0.07, top + cap]),
+    line("A-ELEV-WALL", [x0 - 0.07, top + cap], [x1 + 0.07, top + cap]),
+    // One pot.
+    line("A-ELEV-ROOF", [atX - 0.13, top + cap], [atX - 0.13, top + cap + 0.32]),
+    line("A-ELEV-ROOF", [atX + 0.13, top + cap], [atX + 0.13, top + cap + 0.32]),
+    line("A-ELEV-ROOF", [atX - 0.13, top + cap + 0.32], [atX + 0.13, top + cap + 0.32]),
+  ];
 }
 
 /* ── The view ──────────────────────────────────────────────────── */
@@ -603,22 +667,52 @@ export function buildElevationView(spec: ElevationSpec): {
    */
   if (simpleRoof) {
     /*
-     * The roof base, closed across the full width.
+     * ── A roof that still reads as a roof ──────────────────────
      *
-     * With the fascia and gutter gone the eaves line went with
-     * them, and the roof slopes then ran down to a corner with
-     * nothing joining them: an open shape with the wall top
-     * stopping short of it at each end. One line from overhang
-     * to overhang closes the roof against the wall, which is
-     * what the plain drawing needs and the only line of the
-     * eaves detail that is massing rather than detail.
+     * Stripping the eaves detail took the eaves line with it and
+     * left the slopes running down to a corner with nothing
+     * joining them. The first fix closed it with a single line,
+     * which was structurally right and looked like a cardboard
+     * box: no ridge, no verge, no fascia, no stack.
+     *
+     * The practice's own drawings keep all four and carry none of
+     * the hatching or the measuring, which is the distinction
+     * that actually matters. So the roof keeps the lines that
+     * make it a roof — the edge, the board behind it, the line
+     * where it lands on the wall, the ridge, the chimney — and
+     * loses the tile courses and the gutter profile.
      */
-    out.push(line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]));
-    // And the wall tops out to meet it, rather than stopping short.
     out.push(
-      line("A-ELEV-WALL", [-o, spec.eavesM], [0, spec.eavesM]),
-      line("A-ELEV-WALL", [W, spec.eavesM], [W + o, spec.eavesM]),
+      line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]),
+      // The fascia under the roof edge: one board, not a gutter.
+      line("A-ELEV-ROOF", [-o, spec.eavesM - mm(180)], [W + o, spec.eavesM - mm(180)]),
+      line("A-ELEV-ROOF", [-o, spec.eavesM], [-o, spec.eavesM - mm(180)]),
+      line("A-ELEV-ROOF", [W + o, spec.eavesM], [W + o, spec.eavesM - mm(180)]),
     );
+    if (ridge > spec.eavesM) {
+      if (view === "eaves-side") {
+        // Seen along the roof: the ridge, and the verge at each end.
+        out.push(
+          line("A-ELEV-ROOF", [-o, ridge - mm(120)], [W + o, ridge - mm(120)]),
+          line("A-ELEV-ROOF", [-o + 0.18, spec.eavesM], [-o + 0.18, ridge]),
+          line("A-ELEV-ROOF", [W + o - 0.18, spec.eavesM], [W + o - 0.18, ridge]),
+        );
+      } else if (spec.roof === "gable") {
+        out.push(
+          ...bargeBoard([-o, spec.eavesM], [W / 2, ridge]),
+          ...bargeBoard([W / 2, ridge], [W + o, spec.eavesM]),
+        );
+      } else if (spec.roof === "hipped") {
+        const inset = W * 0.25;
+        out.push(
+          ...bargeBoard([-o, spec.eavesM], [inset, ridge]),
+          ...bargeBoard([W - inset, ridge], [W + o, spec.eavesM]),
+          line("A-ELEV-ROOF", [inset, ridge - mm(120)], [W - inset, ridge - mm(120)]),
+        );
+      }
+    } else if (spec.roof === "mono") {
+      out.push(...bargeBoard([-o, spec.eavesM], [W + o, ridge]));
+    }
   } else {
     out.push(
       line("A-ELEV-ROOF", [-o, spec.eavesM], [W + o, spec.eavesM]),
@@ -650,14 +744,34 @@ export function buildElevationView(spec: ElevationSpec): {
   }
 
   /*
+   * The stack sits on the ridge, so the gable end shows it at the
+   * apex and the eaves side along the roof.
+   */
+  if (spec.chimney && ridge > spec.eavesM) {
+    out.push(...chimney(view === "eaves-side" ? W * 0.72 : W / 2, ridge));
+  }
+
+  /*
    * ── Ground ─────────────────────────────────────────────────
    *
    * The line stays in plain mode because the building has to
    * stand on something; the earth hatching goes, because it is
    * notation about the ground rather than the ground itself.
    */
-  out.push(line("A-ELEV-WALL", [-1.5, 0], [W + 1.5, 0]));
-  if (!plain) {
+  if (plain) {
+    /*
+     * A short run-on and a plinth course, as the reference
+     * drawings have: the ground line stops just past the
+     * building rather than running 1.5 m into empty paper, and
+     * the plinth gives the base of the wall the second line it
+     * reads with.
+     */
+    out.push(
+      line("A-ELEV-WALL", [-0.6, 0], [W + 0.6, 0]),
+      line("A-ELEV-ROOF", [-0.06, 0.15], [W + 0.06, 0.15]),
+    );
+  } else {
+    out.push(line("A-ELEV-WALL", [-1.5, 0], [W + 1.5, 0]));
     for (let x = -1.4; x < W + 1.5; x += 0.35) {
       out.push(line("A-ELEV-HATCH", [x, 0], [x - 0.18, -0.18]));
     }
@@ -1180,7 +1294,45 @@ export function buildElevationView(spec: ElevationSpec): {
    * exactly the use the mode is unsuited to.
    */
   const by = -2.7;
-  if (!plain) {
+  if (plain) {
+    /*
+     * The bar the practice's own drawings carry: SCALE over a
+     * ten-metre rule with the length in millimetres under it,
+     * ticked every metre.
+     *
+     * It came off entirely in the first pass, on the reasoning
+     * that a drawing without dimensions should not invite
+     * scaling. That was wrong about these drawings: a plain
+     * elevation with no figures on it is exactly the one a
+     * reader has to scale, so the bar is the only way to get a
+     * size off it.
+     */
+    const bar = 10;
+    const mid = bar / 2;
+    out.push(
+      text("A-ELEV-ANNO", [mid - 2.5 * (MIN_TEXT / 1000) * 0.59, by + 0.5], MIN_TEXT, "SCALE"),
+      line("A-ELEV-DIMS", [0, by], [bar, by]),
+    );
+    for (let i = 0; i <= bar; i += 1) {
+      const tall = i % 5 === 0;
+      out.push(
+        line("A-ELEV-DIMS", [i, by - (tall ? 0.2 : 0.11)], [i, by + (tall ? 0.2 : 0.11)]),
+      );
+    }
+    // Arrowheads at each end, as a drawn rule has.
+    out.push(
+      line("A-ELEV-DIMS", [0, by], [0.3, by + 0.13]),
+      line("A-ELEV-DIMS", [0, by], [0.3, by - 0.13]),
+      line("A-ELEV-DIMS", [bar, by], [bar - 0.3, by + 0.13]),
+      line("A-ELEV-DIMS", [bar, by], [bar - 0.3, by - 0.13]),
+      text(
+        "A-ELEV-DIMS",
+        [mid - 2.5 * (MIN_TEXT / 1000) * 0.59, by - 0.52],
+        MIN_TEXT,
+        `${bar * 1000}`,
+      ),
+    );
+  } else {
     out.push(line("A-ELEV-DIMS", [0, by], [5, by]));
     for (let i = 0; i <= 5; i += 1) {
       const tall = i % 5 === 0;
@@ -1196,8 +1348,7 @@ export function buildElevationView(spec: ElevationSpec): {
   return {
     rows: out,
     width: chainX + 3.6,
-    // Nothing below the title in plain mode, so less room needed.
-    height: ridge + (plain ? 2.4 : 3.8),
+      height: ridge + 4.2,
   };
 }
 

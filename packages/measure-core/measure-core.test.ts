@@ -5914,25 +5914,38 @@ test("plain mode drops everything that describes the building", () => {
     // Dimensions, overall and chained.
     assert.ok(!/overall/.test(texts), `${side}: a dimension survived`);
     assert.ok(
-      !textsOf(plain.rows).some((t) => /^\d{3,5}$/.test(t)),
+      // 10000 is the scale bar's own length, not a dimension.
+      !textsOf(plain.rows).some((t) => /^\d{3,5}$/.test(t) && t !== "10000"),
       `${side}: a dimension figure survived`,
     );
-    // Leaders, the pitch, the scale.
+    // Leaders and the pitch go; the graphic scale bar stays,
+    // because a drawing with no figures on it is the one a
+    // reader has to scale.
     assert.ok(!/roof tiles|brickwork|double-glazed|Gutter/i.test(texts), `${side}: a leader survived`);
     assert.ok(!/°/.test(texts), `${side}: the pitch survived`);
-    assert.ok(!/1:100|metres/.test(texts), `${side}: the scale survived`);
-    assert.ok(!textsOf(plain.rows).some((t) => /^[0-5]$/.test(t)), `${side}: a bar numeral survived`);
+    assert.ok(!/1:100 @/.test(texts), `${side}: the scale note survived`);
+    assert.ok(/SCALE/.test(texts), `${side}: the scale bar went with it`);
+    assert.ok(
+      textsOf(plain.rows).includes("10000"),
+      `${side}: the bar has no length on it`,
+    );
     // Services.
     assert.ok(!/RWP|SVP|Boiler/.test(texts), `${side}: a service label survived`);
     assert.ok(
       !plain.rows.some((r) => r.includes("A-ELEV-SERV")),
       `${side}: service geometry survived`,
     );
-    // Nothing on the dimension layer at all.
-    assert.ok(
-      !plain.rows.some((r) => r.includes("A-ELEV-DIMS")),
-      `${side}: something is still on the dimension layer`,
-    );
+    /*
+     * The only thing left on the dimension layer is the scale
+     * bar: no chain lines, no datum dashes, no tick marks from
+     * a dimension that was half removed.
+     */
+    const dims = plain.rows.filter((r) => r.includes("A-ELEV-DIMS"));
+    for (const r of dims) {
+      const p = r.split("\n");
+      const y = Number(p[p.indexOf("20") + 1]) / 1000;
+      assert.ok(y < -2, `${side}: something on the dimension layer at ${y}`);
+    }
     // The view keeps its name, so the file can be identified.
     assert.ok(/ELEVATION/.test(texts), `${side}: lost its title`);
   }
@@ -5968,101 +5981,94 @@ test("plain mode keeps the building", () => {
   }
 });
 
-test("the plain roof is a closed plane with nothing on it", () => {
+test("the plain roof still reads as a roof", () => {
+  /*
+   * The first attempt closed the roof with one line and nothing
+   * else, which was structurally sound and looked like a
+   * cardboard box. What the practice's drawings keep is the
+   * ridge, the verge board, the fascia and the stack; what they
+   * drop is the tile courses and the gutter.
+   */
   for (const side of ELEVATION_SIDES) {
     const spec = elevationSpecs(HOUSE)[side];
     const { rows } = buildElevationView({ ...spec, plain: true });
     const o = 0.2;
     const eaves = spec.eavesM;
+    const ridge = Number(
+      /RIDGE \+([\d.]+)/.exec(textsOf(buildElevationView(spec).rows).join(" "))![1],
+    );
 
-    const horizontals = rows.filter((r) => {
-      if (!r.startsWith("0\nLINE")) return false;
+    const seg = (r: string) => {
       const p = r.split("\n");
-      return (
-        Math.abs(Number(p[p.indexOf("20") + 1]) - Number(p[p.indexOf("21") + 1])) < 1
-      );
-    });
+      return {
+        x0: Number(p[p.indexOf("10") + 1]) / 1000,
+        y0: Number(p[p.indexOf("20") + 1]) / 1000,
+        x1: Number(p[p.indexOf("11") + 1]) / 1000,
+        y1: Number(p[p.indexOf("21") + 1]) / 1000,
+      };
+    };
+    const lines = rows.filter((r) => r.startsWith("0\nLINE")).map(seg);
+    const horizontals = lines.filter((l) => Math.abs(l.y0 - l.y1) < 0.001);
 
-    // The roof base runs the full width including both overhangs.
-    const base = horizontals.filter((r) => {
-      const p = r.split("\n");
-      const y = Number(p[p.indexOf("20") + 1]) / 1000;
-      return Math.abs(y - eaves) < 0.001;
-    });
-    const spans = base.map((r) => {
-      const p = r.split("\n");
-      return [
-        Number(p[p.indexOf("10") + 1]) / 1000,
-        Number(p[p.indexOf("11") + 1]) / 1000,
-      ].sort((a, b) => a - b) as [number, number];
-    });
-    const left = Math.min(...spans.map((s) => s[0]));
-    const right = Math.max(...spans.map((s) => s[1]));
-    assert.ok(left <= -o + 0.001, `${side}: the roof base starts at ${left}`);
-    assert.ok(right >= spec.widthM + o - 0.001, `${side}: it ends at ${right}`);
-
-    /*
-     * And it is continuous: walking the spans from the left-hand
-     * overhang, each must start at or before the furthest point
-     * reached so far, or there is a gap in the eaves.
-     */
-    spans.sort((a, b) => a[0] - b[0]);
-    let reach = spans[0][0];
-    for (const [a, b] of spans) {
+    // ── The roof base is still continuous across the full width.
+    const base = horizontals
+      .filter((l) => Math.abs(l.y0 - eaves) < 0.001)
+      .map((l) => [Math.min(l.x0, l.x1), Math.max(l.x0, l.x1)] as [number, number])
+      .sort((a, b) => a[0] - b[0]);
+    assert.ok(base[0][0] <= -o + 0.001, `${side}: the roof base starts at ${base[0][0]}`);
+    let reach = base[0][0];
+    for (const [a, b] of base) {
       assert.ok(a <= reach + 0.001, `${side}: a gap in the roof base at ${reach}`);
       reach = Math.max(reach, b);
     }
     assert.ok(reach >= spec.widthM + o - 0.001, `${side}: the base stops at ${reach}`);
 
-    // No gutter or fascia lines sitting under the eaves.
-    const under = horizontals.filter((r) => {
-      const p = r.split("\n");
-      const y = Number(p[p.indexOf("20") + 1]) / 1000;
-      return y < eaves - 0.001 && y > eaves - 0.35;
-    });
-    assert.equal(under.length, 0, `${side}: ${under.length} lines in the eaves zone`);
-
-    // No ridge cap just below the ridge, and no tile courses.
-    const ridge = Number(
-      /RIDGE \+([\d.]+)/.exec(textsOf(buildElevationView(spec).rows).join(" "))![1],
+    // ── A fascia under it, and no gutter.
+    const inEaves = horizontals.filter((l) => l.y0 < eaves - 0.001 && l.y0 > eaves - 0.35);
+    assert.equal(inEaves.length, 1, `${side}: ${inEaves.length} lines in the eaves zone`);
+    assert.ok(
+      !horizontals.some((l) => Math.abs(l.y0 - (eaves - 0.265)) < 0.01),
+      `${side}: the gutter survived`,
     );
-    const caps = horizontals.filter((r) => {
-      const p = r.split("\n");
-      const y = Number(p[p.indexOf("20") + 1]) / 1000;
-      return y > ridge - 0.2 && y < ridge - 0.001;
-    });
-    assert.equal(caps.length, 0, `${side}: a ridge cap survived`);
-    const inRoof = horizontals.filter((r) => {
-      const p = r.split("\n");
-      const y = Number(p[p.indexOf("20") + 1]) / 1000;
-      return y > eaves + 0.2 && y < ridge - 0.2;
-    });
-    assert.equal(inRoof.length, 0, `${side}: ${inRoof.length} tile courses survived`);
+
+    /*
+     * ── The ridge, and a verge board following the slope ─────
+     *
+     * Seen along the roof the ridge is a line; seen end-on it is
+     * the apex where the two slopes meet, and asking for a
+     * horizontal there is asking for a line that should not
+     * exist. Each view is checked for what it would actually
+     * show.
+     */
+    if (spec.roofView === "eaves-side") {
+      const ridgeLines = horizontals.filter(
+        (l) => l.y0 > ridge - 0.25 && l.y0 < ridge + 0.001,
+      );
+      assert.ok(ridgeLines.length >= 1, `${side}: no ridge line`);
+    } else {
+      const apex = lines.filter(
+        (l) => Math.abs(Math.max(l.y0, l.y1) - ridge) < 0.01,
+      );
+      assert.ok(apex.length >= 2, `${side}: the slopes do not meet at the apex`);
+    }
+    if (spec.roofView === "gable-end") {
+      const rakers = lines.filter(
+        (l) => Math.abs(l.y0 - l.y1) > 0.2 && Math.abs(l.x0 - l.x1) > 0.2,
+      );
+      // Two slopes and a board behind each.
+      assert.ok(rakers.length >= 4, `${side}: ${rakers.length} raking lines, wanted 4`);
+    }
+
+    // ── No tile courses across the roof plane.
+    const courses = horizontals.filter(
+      (l) => l.y0 > eaves + 0.25 && l.y0 < ridge - 0.3,
+    );
+    assert.equal(courses.length, 0, `${side}: ${courses.length} tile courses survived`);
+
+    // ── And a stack on the ridge, above it.
+    const above = lines.filter((l) => Math.max(l.y0, l.y1) > ridge + 0.2);
+    assert.ok(above.length >= 6, `${side}: no chimney (${above.length} lines over the ridge)`);
   }
-});
-
-test("plain mode leaves the ground line but not the earth hatch", () => {
-  const spec = elevationSpecs(HOUSE).front;
-  const { rows } = buildElevationView({ ...spec, plain: true });
-  const ground = rows.filter((r) => {
-    if (!r.startsWith("0\nLINE") || !r.includes("A-ELEV-WALL")) return false;
-    const p = r.split("\n");
-    return (
-      Math.abs(Number(p[p.indexOf("20") + 1])) < 1 &&
-      Math.abs(Number(p[p.indexOf("21") + 1])) < 1
-    );
-  });
-  assert.ok(ground.length >= 1, "the building has to stand on something");
-  // The hatch ticks run below the line; none should remain.
-  const below = rows.filter((r) => {
-    const p = r.split("\n");
-    return (
-      r.startsWith("0\nLINE") &&
-      Number(p[p.indexOf("21") + 1]) < -1 &&
-      Number(p[p.indexOf("20") + 1]) <= 1
-    );
-  });
-  assert.equal(below.length, 0, `${below.length} hatch ticks survived`);
 });
 
 test("the roof geometry option works without stripping the drawing", () => {

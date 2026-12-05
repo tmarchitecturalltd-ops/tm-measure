@@ -273,6 +273,8 @@ export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, Elev
       svpAt: side === "left" ? pier : undefined,
       flueAt: side === "front" ? pier : undefined,
       canopy: side === "front",
+      // Every house this practice draws has a stack on the ridge.
+      chimney: true,
     };
   };
 
