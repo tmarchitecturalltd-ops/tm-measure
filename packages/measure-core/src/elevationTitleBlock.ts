@@ -89,8 +89,43 @@ function shift(rows: string[], dx: number, dy: number): string[] {
   });
 }
 
-/** The width of a stroke-font string, for right-aligning a field. */
 const textWidth = (s: string, h: number) => s.length * 0.59 * h;
+
+/**
+ * What a set of rows actually occupies, labels included.
+ *
+ * A label contributes the box it is written in rather than its
+ * insertion point: the leader notes are left-anchored and run out
+ * to the left of the building, so measuring their origins alone
+ * understates the drawing by the length of the longest one.
+ */
+function rowsBounds(rows: string[]): { x0: number; y0: number; x1: number; y1: number } {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const row of rows) {
+    const p = row.split("\n");
+    const isText = p[1] === "TEXT";
+    const h = isText ? Number(p[p.indexOf("40") + 1]) : 0;
+    const value = isText ? p[p.indexOf("1") + 1] ?? "" : "";
+    for (let i = 0; i + 1 < p.length; i += 2) {
+      const code = Number(p[i]);
+      const v = Number(p[i + 1]);
+      if (!Number.isFinite(v)) continue;
+      if (code === 10 || code === 11) {
+        x0 = Math.min(x0, v);
+        x1 = Math.max(x1, v + (isText ? textWidth(value, h) : 0));
+      } else if (code === 20 || code === 21) {
+        y0 = Math.min(y0, v - (isText ? h * 0.25 : 0));
+        y1 = Math.max(y1, v + (isText ? h * 0.75 : 0));
+      }
+    }
+  }
+  return { x0, y0, x1, y1 };
+}
+
+/** The width of a stroke-font string, for right-aligning a field. */
 
 /**
  * The title block, drawn from its bottom-right corner.
@@ -235,24 +270,44 @@ export function buildElevationSheet(
   const gap = 3000;
   const margin = 2500;
 
-  // Columns take the widest view in them, rows the tallest.
+  /*
+   * ── Placed by what they actually occupy ────────────────────────
+   *
+   * A view's reported width and height are how much room it needs,
+   * but its own origin is the bottom-left corner of the building,
+   * not of the drawing: the leaders run out to the left of it and
+   * the title sits below. Laying the sheet out by shifting that
+   * origin to the column position put nine labels off the left-
+   * hand edge of the border — the leftmost 5.2 m outside the
+   * sheet. On screen they were still visible, because the preview
+   * fits whatever it is given; on a plot trimmed to the border
+   * they would simply be gone, and they are the ones naming the
+   * materials.
+   *
+   * So each view is measured and then moved by its own bounding
+   * box, which is the same measure-then-place arrangement the
+   * views themselves use internally and for the same reason.
+   */
+  const boxes = views.map((v) => rowsBounds(v.rows));
+
   const colW = [0, 0];
   const rowH = [0, 0];
-  views.forEach((v, i) => {
+  boxes.forEach((b, i) => {
     const c = i % 2;
     const r = Math.floor(i / 2);
-    colW[c] = Math.max(colW[c], v.width * 1000);
-    rowH[r] = Math.max(rowH[r] ?? 0, v.height * 1000);
+    colW[c] = Math.max(colW[c], b.x1 - b.x0);
+    rowH[r] = Math.max(rowH[r], b.y1 - b.y0);
   });
 
   const body: string[] = [];
   views.forEach((v, i) => {
     const c = i % 2;
     const r = Math.floor(i / 2);
-    const x = margin + (c === 1 ? colW[0] + gap : 0);
+    const b = boxes[i];
+    const left = margin + (c === 1 ? colW[0] + gap : 0);
     // Rows run down the sheet, so the first is the highest.
-    const topOfRow = -(margin + (r === 1 ? rowH[0] + gap : 0));
-    body.push(...shift(v.rows, x, topOfRow - v.height * 1000));
+    const top = -(margin + (r === 1 ? rowH[0] + gap : 0));
+    body.push(...shift(v.rows, left - b.x0, top - b.y1));
   });
 
   const sheetW = margin * 2 + colW[0] + gap + colW[1];

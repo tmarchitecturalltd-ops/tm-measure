@@ -200,7 +200,7 @@ export function commonExtent(dxfs: string[]): { width: number; height: number } 
   for (const dxf of dxfs) {
     const { bounds } = parseDxf(dxf);
     if (!bounds) continue;
-    const pad = Math.max((bounds.maxX - bounds.minX) * 0.03, 200);
+    const pad = Math.max((bounds.maxX - bounds.minX) * 0.04, 600);
     width = Math.max(width, bounds.maxX - bounds.minX + pad * 2);
     height = Math.max(height, bounds.maxY - bounds.minY + pad * 2);
   }
@@ -229,9 +229,16 @@ export function dxfToSvg(dxf: string, opts: DxfSvgOptions = {}): string {
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="${bg}"/></svg>`;
   }
 
-  const pad = Math.max((bounds.maxX - bounds.minX) * 0.03, 200);
+  const pad = Math.max((bounds.maxX - bounds.minX) * 0.04, 600);
   /*
-   * ── Fitting one drawing, or several to the same scale ──────────
+   * ── Margin, and fitting several drawings to the same scale ─────
+   *
+   * The margin was 3% of the width with a 200 mm floor, which left
+   * the left-hand leader labels finishing a few millimetres from
+   * the edge: not clipped, but close enough that it reads as
+   * though they have been. 4% with a 600 mm floor is a margin you
+   * can see. commonExtent below pads to match.
+   *
    *
    * Fitting each drawing to the box on its own is right for a
    * single view and wrong the moment two are shown side by side:

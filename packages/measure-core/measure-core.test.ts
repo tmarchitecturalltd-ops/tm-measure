@@ -5150,3 +5150,111 @@ test("the lettered-up sheet is still fully inside its view", () => {
   const pitch = parseDxf(dxf).texts.find((t) => /^\d+°$/.test(t.value));
   assert.ok(pitch && pitch.h >= 230, `the pitch label is ${pitch?.h} on the sheet`);
 });
+
+/** What rows occupy, counting the box each label is written in. */
+function inkBounds(dxf: string) {
+  const p = parseDxf(dxf);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const l of p.lines) {
+    x0 = Math.min(x0, l.x1, l.x2);
+    x1 = Math.max(x1, l.x1, l.x2);
+    y0 = Math.min(y0, l.y1, l.y2);
+    y1 = Math.max(y1, l.y1, l.y2);
+  }
+  for (const t of p.texts) {
+    x0 = Math.min(x0, t.x);
+    x1 = Math.max(x1, t.x + t.value.length * 0.59 * t.h);
+    y0 = Math.min(y0, t.y - t.h * 0.25);
+    y1 = Math.max(y1, t.y + t.h * 0.75);
+  }
+  return { x0, y0, x1, y1 };
+}
+
+test("nothing on the sheet falls outside the border", () => {
+  /*
+   * A view's own origin is the corner of the building, not of the
+   * drawing: the material leaders run out to the left of it. Laid
+   * out by that origin, nine labels ended up off the left-hand
+   * edge of the border — the furthest 5.2 m outside the sheet.
+   * Visible in a preview, which fits whatever it is given, and
+   * gone from a plot trimmed to the frame.
+   */
+  const houses = [
+    HOUSE,
+    { ...HOUSE, widthM: 12.0, depthM: 7.0, storeys: 3 },
+    { ...HOUSE, widthM: 4.6, depthM: 4.2, storeys: 1 },
+  ];
+  for (const house of houses) {
+    const s = elevationSpecs(house);
+    const dxf = buildElevationSheet([s.front, s.rear, s.left, s.right], SHEET_INFO);
+    const parsed = parseDxf(dxf);
+
+    const frame = parsed.lines.filter((l) => l.layer === "A-ELEV-TITLE");
+    const bx0 = Math.min(...frame.map((l) => Math.min(l.x1, l.x2)));
+    const bx1 = Math.max(...frame.map((l) => Math.max(l.x1, l.x2)));
+    const by0 = Math.min(...frame.map((l) => Math.min(l.y1, l.y2)));
+    const by1 = Math.max(...frame.map((l) => Math.max(l.y1, l.y2)));
+
+    for (const t of parsed.texts) {
+      const right = t.x + t.value.length * 0.59 * t.h;
+      assert.ok(t.x >= bx0, `"${t.value}" starts at ${t.x.toFixed(0)}, border at ${bx0}`);
+      assert.ok(right <= bx1, `"${t.value}" ends at ${right.toFixed(0)}, border at ${bx1}`);
+      assert.ok(t.y >= by0 && t.y <= by1, `"${t.value}" is off the sheet vertically`);
+    }
+    for (const l of parsed.lines) {
+      assert.ok(
+        Math.min(l.x1, l.x2) >= bx0 && Math.max(l.x1, l.x2) <= bx1,
+        `a line on ${l.layer} crosses the border`,
+      );
+    }
+  }
+});
+
+test("each view keeps a visible margin round its own drawing", () => {
+  const set = elevationSet(HOUSE);
+  for (const side of ELEVATION_SIDES) {
+    const svg = dxfToSvg(set[side].dxf, { width: 1200, height: 800, theme: "paper" });
+    const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+    const b = inkBounds(set[side].dxf);
+    /*
+     * The left-hand leader labels are the thing that was finishing
+     * a few millimetres from the edge. The margin has to be a
+     * margin, not a rounding error.
+     */
+    assert.ok(b.x0 - vx >= 500, `${side}: only ${(b.x0 - vx).toFixed(0)} to the left`);
+    assert.ok(vx + vw - b.x1 >= 500, `${side}: only ${(vx + vw - b.x1).toFixed(0)} to the right`);
+    // SVG y runs the other way from the drawing's.
+    assert.ok(-b.y1 - vy >= 400, `${side}: only ${(-b.y1 - vy).toFixed(0)} above`);
+    assert.ok(vy + vh - -b.y0 >= 400, `${side}: only ${(vy + vh + b.y0).toFixed(0)} below`);
+  }
+});
+
+test("the dashboard exports and the files on disk are one code path", () => {
+  /*
+   * The page builds its previews from elevationSet and its sheet
+   * from elevationSpecs + buildElevationSheet, which is what the
+   * scripts that produce elev-front.dxf and elev-all-four.dxf
+   * call. If those ever diverged, the thing reviewed and the
+   * thing downloaded would not be the same drawing.
+   */
+  const house = HOUSE;
+  const a = elevationSet(house);
+  const b = elevationSet(house);
+  for (const side of ELEVATION_SIDES) {
+    assert.equal(a[side].dxf, b[side].dxf, `${side} is not deterministic`);
+    assert.equal(a[side].dxf, elevationDxf(elevationSpecs(house)[side]));
+  }
+  const s = elevationSpecs(house);
+  const sheet = buildElevationSheet([s.front, s.rear, s.left, s.right], {
+    ...SHEET_INFO,
+    date: "2026-12-05",
+  });
+  assert.equal(
+    sheet,
+    buildElevationSheet([s.front, s.rear, s.left, s.right], {
+      ...SHEET_INFO,
+      date: "2026-12-05",
+    }),
+    "the sheet is not deterministic",
+  );
+});
