@@ -4245,3 +4245,69 @@ test("wall coursing stops clear of the openings and their surrounds", () => {
   });
   assert.equal(through.length, 0, `${through.length} courses run through the door`);
 });
+
+test("the printed horizontal chain always sums to the overall", () => {
+  /*
+   * Geometries chosen to push openings close together, hard against
+   * a corner, and across the whole width — the cases where a stop
+   * gets dropped and the chain silently stops adding up.
+   */
+  const cases: { w: number; ops: [number, number][] }[] = [
+    { w: 8.4, ops: [[0.9, 2.3], [3.6, 4.7], [6.1, 7.5]] },
+    { w: 5.0, ops: [[0.1, 1.2], [1.3, 2.4]] },      // 100 mm pier
+    { w: 9.6, ops: [[0, 1.2], [8.4, 9.6]] },        // hard to the corners
+    { w: 4.2, ops: [] },                             // blank wall
+    { w: 12.0, ops: [[0.2, 0.45], [5, 7], [11.8, 12]] }, // slivers
+  ];
+
+  for (const c of cases) {
+    const { rows } = buildElevationView({
+      ...SPEC,
+      widthM: c.w,
+      openings: c.ops.map(([u0, u1]) => ({
+        u0,
+        u1,
+        sillM: 1.3,
+        headM: 2.5,
+        kind: "casement" as const,
+        hinge: "left" as const,
+      })),
+      rwpAt: [],
+      svpAt: undefined,
+      canopy: false,
+    });
+    // The horizontal chain is the only run of figures below ground.
+    const figures = rows
+      .filter((r) => r.startsWith("0\nTEXT"))
+      .map((r) => {
+        const p = r.split("\n");
+        return { y: Number(p[p.indexOf("20") + 1]), s: p[p.indexOf("1") + 1] };
+      })
+      .filter((t) => t.y < -200 && t.y > -600 && /^\d+$/.test(t.s))
+      .map((t) => Number(t.s));
+    const overall = Math.round(c.w * 1000);
+    const sum = figures.reduce((a, b) => a + b, 0);
+    assert.equal(
+      sum,
+      overall,
+      `width ${c.w}: chain ${figures.join("+")} = ${sum}, overall ${overall}`,
+    );
+  }
+});
+
+test("the scale bar is a true 5 m with a tick every metre", () => {
+  const { rows } = buildElevationView(SPEC);
+  const numbered = textsOf(rows).filter((t) => /^[0-5]$/.test(t));
+  assert.deepEqual(numbered, ["0", "1", "2", "3", "4", "5"]);
+  // The bar itself spans exactly 5000 mm at the drawing's own scale.
+  const bar = rows.filter((r) => {
+    const p = r.split("\n");
+    if (!r.startsWith("0\nLINE")) return false;
+    const y = Number(p[p.indexOf("20") + 1]);
+    const y2 = Number(p[p.indexOf("21") + 1]);
+    const x0 = Number(p[p.indexOf("10") + 1]);
+    const x1 = Number(p[p.indexOf("11") + 1]);
+    return y === y2 && Math.abs(x1 - x0) === 5000;
+  });
+  assert.equal(bar.length, 1, "exactly one 5 m bar");
+});

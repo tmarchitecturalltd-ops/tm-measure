@@ -505,7 +505,22 @@ export function buildElevationView(spec: ElevationSpec): {
     y1: op.headM + mm(110),
   }));
   if (canopyHole) holes.push(canopyHole);
-  out.push(...brickHatch(0, 0, W, spec.eavesM, holes));
+
+  /*
+   * A label written on the wall needs the wall cleared behind it.
+   *
+   * "RWP" and "Boiler flue" sit on the brickwork, and the coursing
+   * ran straight through the letters. The hatch takes a hole the
+   * size of the text, the same way it does for an opening.
+   */
+  const labelHole = (x: number, y: number, chars: number) => {
+    holes.push({
+      x0: x - 0.05,
+      y0: y - 0.04,
+      x1: x + chars * 0.085,
+      y1: y + 0.16,
+    });
+  };
 
   // ── Rainwater goods and services ───────────────────────────────
   for (const x of spec.rwpAt ?? []) {
@@ -524,9 +539,9 @@ export function buildElevationView(spec: ElevationSpec): {
      * brickwork on the right-hand pipe and is unreadable.
      */
     const nearRight = x > W / 2;
-    out.push(
-      text("A-ELEV-ANNO", [nearRight ? x - 0.62 : x + 0.22, 0.6], 110, "RWP"),
-    );
+    const lx = nearRight ? x - 0.62 : x + 0.22;
+    out.push(text("A-ELEV-ANNO", [lx, 0.6], 110, "RWP"));
+    labelHole(lx, 0.6, 3);
   }
   if (spec.svpAt != null) {
     out.push(
@@ -536,15 +551,38 @@ export function buildElevationView(spec: ElevationSpec): {
     );
   }
   if (spec.flueAt != null) {
+    /*
+     * The flue terminal, with its label clear of it.
+     *
+     * The text used to start 350 mm along at the mid-height of the
+     * two terminal lines, which at 110 mm high put the words
+     * between them with the strokes running through the letters.
+     * It now sits a clear 200 mm below the lower line and further
+     * out, with the terminal closed off so it reads as a box.
+     */
+    const fx = spec.flueAt;
     out.push(
-      line("A-ELEV-SERV", [spec.flueAt, 2.2], [spec.flueAt + 0.25, 2.2]),
-      line("A-ELEV-SERV", [spec.flueAt, 2.35], [spec.flueAt + 0.25, 2.35]),
-      text("A-ELEV-ANNO", [spec.flueAt + 0.35, 2.25], 110, "Boiler flue"),
+      line("A-ELEV-SERV", [fx, 2.2], [fx + 0.25, 2.2]),
+      line("A-ELEV-SERV", [fx, 2.35], [fx + 0.25, 2.35]),
+      line("A-ELEV-SERV", [fx + 0.25, 2.2], [fx + 0.25, 2.35]),
+      text("A-ELEV-ANNO", [fx + 0.42, 1.95], 110, "Boiler flue"),
     );
+    labelHole(fx + 0.42, 1.95, 11);
   }
 
-  // ── Datum lines and level markers, right-hand side ─────────────
-  const datumX = W + 1.2;
+  // The coursing, now that everything sitting on it is known.
+  out.push(...brickHatch(0, 0, W, spec.eavesM, holes));
+
+  /*
+   * ── Datum lines and level markers, right-hand side ─────────────
+   *
+   * The markers stand clear of the ground line, which runs 1.5 m
+   * past the building: at W + 1.2 the ground datum's triangle and
+   * its "GL +0.000" sat inside the ground hatching, with the hatch
+   * ticks running through the figure that every other level on the
+   * drawing is measured from.
+   */
+  const datumX = W + 2.0;
   const levels: [number, string][] = [
     [0, "GL +0.000"],
     [spec.dpcM, `DPC +${spec.dpcM.toFixed(3)}`],
@@ -578,7 +616,8 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-DIMS", [datumX, y], [datumX + 0.18, y + 0.1]),
       line("A-ELEV-DIMS", [datumX + 0.18, y + 0.1], [datumX + 0.18, y - 0.1]),
       line("A-ELEV-DIMS", [datumX + 0.18, y - 0.1], [datumX, y]),
-      text("A-ELEV-DIMS", [lx + 0.28, y - 0.05], 120, label),
+      // Ground level reads above its own line, not into the hatch.
+      text("A-ELEV-DIMS", [lx + 0.28, y === 0 ? 0.09 : y - 0.05], 120, label),
     );
     if (step) out.push(line("A-ELEV-DIMS", [datumX + 0.18, y], [lx + 0.22, y]));
   }
@@ -707,9 +746,30 @@ export function buildElevationView(spec: ElevationSpec): {
     for (const op of spec.openings.filter((p) => p.sillM < spec.eavesM / 2)) {
       stops.push(Number(op.u0.toFixed(3)), Number(op.u1.toFixed(3)));
     }
-    const across = [...new Set(stops)]
-      .filter((x) => x >= 0 && x <= W)
-      .sort((a, b) => a - b);
+    /*
+     * Every stop that survives gets a figure, and they add up.
+     *
+     * Segments too narrow to carry a figure at 1:100 used to be
+     * drawn and left blank, so the chain read 900, 1400, 1300 …
+     * and came out short of the overall by whatever had been
+     * skipped — the one arithmetic error nobody forgives on a
+     * drawing. A stop closer than 350 mm to the one before it is
+     * now dropped from the chain rather than kept and left
+     * unlabelled, so what is printed always sums to the total.
+     */
+    const across: number[] = [];
+    for (const x of [...new Set(stops)]
+      .filter((v) => v >= 0 && v <= W)
+      .sort((a, b) => a - b)) {
+      if (across.length && x - across[across.length - 1] < 0.35) {
+        // Keep the run's end, never the overall extremes.
+        if (x === W) across[across.length - 1] = W;
+        continue;
+      }
+      across.push(x);
+    }
+    if (across[0] !== 0) across.unshift(0);
+    if (across[across.length - 1] !== W) across.push(W);
 
     out.push(line("A-ELEV-DIMS", [0, dimY], [W, dimY]));
     for (const x of across) {
@@ -717,7 +777,6 @@ export function buildElevationView(spec: ElevationSpec): {
     }
     for (let i = 0; i < across.length - 1; i += 1) {
       const span = across[i + 1] - across[i];
-      if (span < 0.35) continue;
       out.push(
         text(
           "A-ELEV-DIMS",
