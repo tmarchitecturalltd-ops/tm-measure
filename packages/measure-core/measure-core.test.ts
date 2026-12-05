@@ -79,6 +79,22 @@ import { buildElevationSheet, titleBlockRows } from "./src/elevationTitleBlock.t
 import { commonExtent } from "./src/dxfPreview.ts";
 import { checkElevations, reportLines } from "./src/elevationChecks.ts";
 import {
+  housePlans,
+  proposedExtension,
+  roomArea,
+  type FloorPlan,
+} from "./src/floorPlanModel.ts";
+import { buildFloorPlanView, floorPlanDxf, planLayerRows } from "./src/floorPlanSheet.ts";
+import { checkFloorPlans } from "./src/floorPlanChecks.ts";
+import {
+  classifyWalls,
+  cleanTracedWalls,
+  dropFloatingTicks,
+  dropSheetFurniture,
+  joinCollinear,
+  splitStoreys,
+} from "./src/wallCleanup.ts";
+import {
   buildProposedElevations,
   proposedElevationName,
 } from "./src/proposalElevation.ts";
@@ -5376,4 +5392,316 @@ test("a pack is the same drawing however it was asked for", () => {
     (s) => /viewBox="([^"]+)"/.exec(a.sides[s].svg)![1].split(" ")[2],
   );
   assert.equal(new Set(widths).size, 1, `previews at ${widths.join(", ")}`);
+});
+
+/*
+ * ── Floor plans ─────────────────────────────────────────────────
+ *
+ * The same shape of suite as the elevations: the drawing carries
+ * what the standard asks for, the figures reconcile, the gates
+ * fail when something is wrong, and the tracer cleanup keeps what
+ * is a wall and drops what is not.
+ */
+
+const PLANS = housePlans({ widthM: 8.4, depthM: 6.2, storeys: 2 });
+const PROPOSED = proposedExtension(PLANS[0], { depthM: 3.5 });
+
+test("a generated plan has rooms, walls and openings that agree", () => {
+  for (const plan of PLANS) {
+    assert.ok(plan.rooms.length >= 3, `${plan.name}: ${plan.rooms.length} rooms`);
+    assert.ok(plan.walls.filter((w) => w.external).length === 4, "four external walls");
+    assert.ok(plan.walls.some((w) => !w.external), "and some partitions");
+    // Every opening is on a wall that exists.
+    for (const o of plan.openings) {
+      const w = plan.walls[o.wall];
+      assert.ok(w, `${plan.name}: an opening on wall ${o.wall}, which is not there`);
+      const len = Math.hypot(w.b.x - w.a.x, w.b.z - w.a.z);
+      assert.ok(
+        o.atM >= -0.01 && o.atM + o.widthM <= len + 0.01,
+        `${plan.name}: an opening runs off the end of its wall`,
+      );
+    }
+    // Rooms sit inside the building, not through its walls.
+    for (const r of plan.rooms) {
+      assert.ok(r.x0 >= -0.01 && r.x1 <= plan.widthM + 0.01, `${r.name} is outside`);
+      assert.ok(r.z0 >= -0.01 && r.z1 <= plan.depthM + 0.01, `${r.name} is outside`);
+    }
+  }
+  // A house with stairs has them on both floors.
+  assert.ok(PLANS[0].stairs.length === 1 && PLANS[1].stairs.length === 1);
+});
+
+test("the plan drawing carries the whole standard", () => {
+  for (const plan of [...PLANS, PROPOSED]) {
+    const rows = buildFloorPlanView(plan).rows;
+    const used = new Set(
+      rows.map((r) => {
+        const p = r.split("\n");
+        return p[p.indexOf("8") + 1];
+      }),
+    );
+    for (const layer of ["A-WALL-EXTR", "A-DOOR", "A-ANNO-DIMS", "A-ANNO-TEXT", "A-ANNO-HATC"]) {
+      assert.ok(used.has(layer), `${plan.name}: nothing on ${layer}`);
+    }
+    const texts = textsOf(rows);
+    assert.ok(texts.includes("N"), `${plan.name}: no north point`);
+    assert.ok(texts.some((t) => /1:100 @ A3/.test(t)), `${plan.name}: no scale note`);
+    assert.ok(texts.some((t) => /overall$/.test(t)), `${plan.name}: no overall dimension`);
+    assert.ok(texts.some((t) => /m2$/.test(t)), `${plan.name}: no areas`);
+    assert.ok(texts.includes(plan.name.toUpperCase()), `${plan.name}: no title`);
+  }
+  // Stairs get their direction, which is the point of drawing them.
+  assert.ok(textsOf(buildFloorPlanView(PLANS[1]).rows).includes("UP"));
+});
+
+test("the plan's lineweight hierarchy means something", () => {
+  const table = planLayerRows().join("\n");
+  const weight = (layer: string) =>
+    Number(new RegExp(`2\\n${layer}\\n[\\s\\S]*?370\\n(\\d+)`).exec(table)?.[1]);
+  // Cut walls heaviest, frames medium, annotation and hatch light.
+  assert.equal(weight("A-WALL-EXTR"), 50);
+  assert.equal(weight("A-WALL-NEW"), 50);
+  assert.equal(weight("A-DOOR"), 25);
+  assert.equal(weight("A-GLAZ"), 25);
+  assert.equal(weight("A-FLOR-FIXT"), 13);
+  assert.equal(weight("A-ANNO-DIMS"), 13);
+  assert.equal(weight("A-ANNO-TEXT"), 13);
+  assert.ok(weight("A-WALL-EXTR") > weight("A-DOOR"));
+  assert.ok(weight("A-DOOR") > weight("A-ANNO-HATC"));
+});
+
+test("a proposed plan says what is new and what is coming out", () => {
+  // New work on its own layer, so it reads as new without a key.
+  const rows = buildFloorPlanView(PROPOSED).rows;
+  assert.ok(rows.some((r) => r.includes("A-WALL-NEW")), "no new work shown");
+  assert.ok(
+    PROPOSED.walls.filter((w) => w.status === "proposed").length === 3,
+    "a rear extension is three new walls",
+  );
+  // The structural opening, with the steel noted.
+  assert.ok(PROPOSED.openings.some((o) => o.kind === "opening" && o.status === "proposed"));
+  const notes = (PROPOSED.notes ?? []).map((n) => n.text).join(" | ");
+  assert.match(notes, /structural opening/i);
+  assert.match(notes, /steel over/i);
+  assert.match(notes, /rooflight/i);
+  assert.match(notes, /RWP|soakaway/i);
+  // Garden doors, and the new room measured.
+  assert.ok(PROPOSED.openings.some((o) => o.kind === "bifold"));
+  const added = PROPOSED.rooms.find((r) => r.status === "proposed");
+  assert.ok(added && roomArea(added) > 15, `the new room is ${added && roomArea(added)}`);
+  // Demolition is drawn dashed when there is any.
+  const withDemo: FloorPlan = {
+    ...PLANS[0],
+    walls: PLANS[0].walls.map((w, i) => (i === 4 ? { ...w, status: "demolished" as const } : w)),
+  };
+  assert.ok(buildFloorPlanView(withDemo).rows.some((r) => r.includes("A-WALL-DEMO")));
+});
+
+test("the extension does not count the house's depth twice", () => {
+  /*
+   * The new walls run to negative z while the front wall stays
+   * where it was, so taking the larger of `depthM` and the walls
+   * dimensioned a 6.2 m house with a 3.5 m extension at 13200.
+   */
+  const texts = textsOf(buildFloorPlanView(PROPOSED).rows);
+  assert.ok(texts.includes("9700 overall"), texts.filter((t) => /overall/.test(t)).join(" | "));
+  assert.equal(PROPOSED.depthM, 9.7);
+});
+
+test("every plan passes every gate", () => {
+  const sets: FloorPlan[][] = [
+    PLANS,
+    [PROPOSED],
+    housePlans({ widthM: 5.4, depthM: 7.8, storeys: 1 }),
+    housePlans({ widthM: 11.0, depthM: 9.2, storeys: 3, solidWalls: true }),
+    [proposedExtension(housePlans({ widthM: 9.0, depthM: 7.0, storeys: 2 })[0], {
+      depthM: 4.0,
+      widthM: 5.0,
+      offsetM: 2.0,
+    })],
+  ];
+  for (const plans of sets) {
+    const report = checkFloorPlans(plans, plans.map((p) => floorPlanDxf(p)));
+    assert.ok(report.passed, reportLines(report).join("\n"));
+  }
+});
+
+test("the plan gates fail when something is actually wrong", () => {
+  const good = PLANS[0];
+  const dxf = (p: FloorPlan) => [floorPlanDxf(p)];
+
+  // A perimeter left open.
+  const open: FloorPlan = { ...good, walls: good.walls.filter((_, i) => i !== 1) };
+  const r1 = checkFloorPlans([open], dxf(open));
+  assert.ok(r1.failures.some((f) => f.id === "perimeter"), reportLines(r1).join("\n"));
+
+  // A wall nobody builds.
+  const fat: FloorPlan = {
+    ...good,
+    walls: good.walls.map((w, i) => (i === 0 ? { ...w, thicknessM: 0.9 } : w)),
+  };
+  assert.ok(checkFloorPlans([fat], dxf(fat)).failures.some((f) => f.id === "thickness"));
+
+  // A corridor nobody fits down.
+  const tight: FloorPlan = {
+    ...good,
+    rooms: good.rooms.map((r) => (r.name === "HALL" ? { ...r, x1: r.x0 + 0.6 } : r)),
+  };
+  assert.ok(checkFloorPlans([tight], dxf(tight)).failures.some((f) => f.id === "clearances"));
+
+  // A room the drawing does not label.
+  const unnamed: FloorPlan = {
+    ...good,
+    rooms: [...good.rooms, { name: "STORE", x0: 1, z0: 1, x1: 3, z1: 3, status: "existing" }],
+  };
+  const r4 = checkFloorPlans([unnamed], [floorPlanDxf(good)]);
+  assert.ok(r4.failures.some((f) => f.id === "rooms"), reportLines(r4).join("\n"));
+
+  // A trace of the title block left in.
+  const stray: FloorPlan = {
+    ...good,
+    walls: [
+      ...good.walls,
+      {
+        a: { x: 40, z: 0 },
+        b: { x: 48, z: 0 },
+        thicknessM: 0.3,
+        external: true,
+        status: "existing" as const,
+      },
+    ],
+  };
+  assert.ok(checkFloorPlans([stray], dxf(stray)).failures.some((f) => f.id === "strays"));
+});
+
+/* ── Cleaning up what the tracer found ──────────────────────────── */
+
+const wall = (x0: number, z0: number, x1: number, z1: number, t = 0.3) => ({
+  a: { x: x0, z: z0 },
+  b: { x: x1, z: z1 },
+  thicknessM: t,
+});
+
+test("sheet borders and title-block grids are dropped", () => {
+  /*
+   * The building is a cluster in the middle of the page; the
+   * border runs round the whole sheet and the title block sits in
+   * a corner, both far from it. Position is what tells them
+   * apart, because thickness does not.
+   */
+  const house = [
+    wall(0, 0, 8, 0),
+    wall(8, 0, 8, 6),
+    wall(8, 6, 0, 6),
+    wall(0, 6, 0, 0),
+    wall(3, 0, 3, 6, 0.1),
+    wall(3, 3, 8, 3, 0.1),
+    wall(0, 3, 3, 3, 0.1),
+    wall(5, 0, 5, 3, 0.1),
+  ];
+  const sheet = [
+    wall(-30, -20, 50, -20), // the border
+    wall(-30, 30, 50, 30),
+    wall(40, 20, 50, 20), // the title block grid
+    wall(40, 22, 50, 22),
+    wall(40, 24, 50, 24),
+  ];
+  const kept = dropSheetFurniture([...house, ...sheet]);
+  assert.ok(kept.length >= house.length - 1, `kept only ${kept.length}`);
+  for (const w of kept) {
+    assert.ok(
+      Math.max(w.a.x, w.b.x) < 20 && Math.min(w.a.z, w.b.z) > -10,
+      `a sheet line survived: ${JSON.stringify(w)}`,
+    );
+  }
+});
+
+test("floating ticks go, piers between openings stay", () => {
+  const walls = [
+    wall(0, 0, 8, 0),
+    wall(8, 0, 8, 6),
+    wall(8, 6, 0, 6),
+    wall(0, 6, 0, 0),
+    // A pier: short, but joined to the outline at one end.
+    wall(3, 0, 3, 0.9, 0.1),
+    // A room-name underline and a bit of furniture: short, loose.
+    wall(4.2, 2.6, 5.1, 2.6, 0.1),
+    wall(6.0, 4.0, 6.6, 4.0, 0.1),
+  ];
+  const kept = dropFloatingTicks(walls);
+  assert.equal(kept.length, 5, JSON.stringify(kept.map((w) => w.a)));
+  assert.ok(kept.some((w) => w.a.x === 3 && w.a.z === 0), "the pier should stay");
+  assert.ok(!kept.some((w) => w.a.z === 2.6), "the underline should go");
+});
+
+test("walls interrupted by a door become one run", () => {
+  /*
+   * Two segments on one line with a doorway between them are one
+   * wall with an opening in it. Left apart, the opening cannot be
+   * found and there is nothing to dimension from.
+   */
+  const joined = joinCollinear([wall(0, 0, 3.2, 0), wall(4.1, 0, 8, 0)]);
+  assert.equal(joined.length, 1);
+  assert.equal(joined[0].a.x, 0);
+  assert.equal(joined[0].b.x, 8);
+
+  // A gap too wide to be an opening is two walls, not one.
+  assert.equal(joinCollinear([wall(0, 0, 3, 0), wall(7, 0, 10, 0)]).length, 2);
+  // And walls that merely cross are left alone.
+  assert.equal(joinCollinear([wall(0, 0, 8, 0), wall(4, -3, 4, 3)]).length, 2);
+});
+
+test("thickness separates external walls from partitions", () => {
+  const classified = classifyWalls([
+    wall(0, 0, 8, 0, 0.3),
+    wall(0, 0, 8, 0, 0.27),
+    wall(0, 0, 8, 0, 0.1),
+    wall(0, 0, 8, 0, 0.15),
+  ]);
+  assert.deepEqual(
+    classified.map((w) => w.external),
+    [true, true, false, false],
+  );
+});
+
+test("the cleanup runs end to end on a messy trace", () => {
+  const traced = [
+    // The house.
+    wall(0, 0, 3.4, 0),
+    wall(4.3, 0, 8, 0),
+    wall(8, 0, 8, 6),
+    wall(8, 6, 0, 6),
+    wall(0, 6, 0, 0),
+    wall(3, 0.6, 3, 6, 0.1),
+    // The sheet.
+    wall(-40, -30, 60, -30),
+    wall(50, 25, 60, 25),
+    wall(50, 27, 60, 27),
+    // A room-name underline.
+    wall(5.4, 3.2, 6.3, 3.2, 0.1),
+  ];
+  const clean = cleanTracedWalls(traced);
+  // The front wall is one run again, the sheet is gone, the
+  // underline is gone, and the partition is still a partition.
+  assert.ok(clean.length >= 5 && clean.length <= 6, `${clean.length} walls`);
+  assert.ok(!clean.some((w) => Math.abs(w.a.x) > 20 || Math.abs(w.a.z) > 20), "sheet survived");
+  assert.ok(!clean.some((w) => w.a.z === 3.2), "the underline survived");
+  assert.ok(clean.some((w) => !w.external), "the partition was lost");
+  const front = clean.find((w) => w.a.z === 0 && w.b.z === 0 && w.external);
+  assert.ok(front && Math.abs(front.b.x - front.a.x) > 7.5, "the door gap was not joined");
+});
+
+test("a sheet with two plans on it splits into two", () => {
+  const plan = (dx: number) => [
+    wall(dx, 0, dx + 8, 0),
+    wall(dx + 8, 0, dx + 8, 6),
+    wall(dx + 8, 6, dx, 6),
+    wall(dx, 6, dx, 0),
+  ];
+  const split = splitStoreys(classifyWalls([...plan(0), ...plan(12)]));
+  assert.equal(split.length, 2);
+  assert.equal(split[0].length, 4);
+  assert.equal(split[1].length, 4);
+  // One plan stays one plan.
+  assert.equal(splitStoreys(classifyWalls(plan(0))).length, 1);
 });
