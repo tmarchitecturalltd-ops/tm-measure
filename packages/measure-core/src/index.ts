@@ -31,3 +31,4 @@ export * from "./sheetStandard";
 export * from "./elevationSheet";
 export * from "./strokeFont";
 export * from "./elevationSet";
+export * from "./elevationTitleBlock";

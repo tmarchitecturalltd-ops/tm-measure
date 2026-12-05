@@ -101,6 +101,10 @@ export type ElevationSpec = {
    * the same house. Callers that pass `ridgeM` do not need this.
    */
   spanM?: number;
+  /**
+   * The scale printed under the title; false where a sheet says it.
+   */
+  scaleNote?: string | false;
   openings: ElevSheetOpening[];
   /** Rainwater and services shown on this face. */
   rwpAt?: number[];
@@ -322,17 +326,26 @@ function opening(o: ElevSheetOpening): Row[] {
       const apexX = o.hinge === "right" ? b : a;
       const farX = o.hinge === "right" ? a : b;
       const mid = (o.sillM + o.headM) / 2;
+      /*
+       * On the thin layer, because it is not a built thing.
+       *
+       * The hinge V was drawn at 0.25 mm alongside the frames and
+       * cills, so a mark saying which way the sash swings carried
+       * the same weight as the sash. Opening indicators, like
+       * dimensions, describe the building rather than being part
+       * of it, and belong at 0.13.
+       */
       out.push(
-        ...dashed("A-ELEV-GLAZ", [farX, o.sillM + f], [apexX, mid], 0.1),
-        ...dashed("A-ELEV-GLAZ", [apexX, mid], [farX, o.headM - f], 0.1),
+        ...dashed("A-ELEV-ANNO", [farX, o.sillM + f], [apexX, mid], 0.1),
+        ...dashed("A-ELEV-ANNO", [apexX, mid], [farX, o.headM - f], 0.1),
       );
     }
   } else if (o.kind === "sliding" || o.kind === "bifold") {
     const y = (o.sillM + o.headM) / 2;
     out.push(
-      line("A-ELEV-GLAZ", [o.u0 + 0.2, y], [o.u1 - 0.2, y]),
-      line("A-ELEV-GLAZ", [o.u1 - 0.2, y], [o.u1 - 0.35, y + 0.08]),
-      line("A-ELEV-GLAZ", [o.u1 - 0.2, y], [o.u1 - 0.35, y - 0.08]),
+      line("A-ELEV-ANNO", [o.u0 + 0.2, y], [o.u1 - 0.2, y]),
+      line("A-ELEV-ANNO", [o.u1 - 0.2, y], [o.u1 - 0.35, y + 0.08]),
+      line("A-ELEV-ANNO", [o.u1 - 0.2, y], [o.u1 - 0.35, y - 0.08]),
     );
   }
 
@@ -778,23 +791,6 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-DIMS", [px, py], [px + run, py + rise]),
       text("A-ELEV-DIMS", [px + run + 0.15, py + rise / 2], 130, `${pitch.toFixed(0)}°`),
     );
-  } else if (pitch > 0.5) {
-    /*
-     * On the eaves side the pitch is written, not drawn.
-     *
-     * The slope runs away from the viewer here, so a triangle on
-     * this face would be claiming an angle that is not in the
-     * view. The figure still has to appear — it is one of the
-     * numbers a planning officer checks against the gable end.
-     */
-    out.push(
-      text(
-        "A-ELEV-DIMS",
-        [W * 0.08, (spec.eavesM + ridge) / 2],
-        130,
-        `Roof pitch ${pitch.toFixed(0)}°`,
-      ),
-    );
   }
 
   // ── Material leaders ───────────────────────────────────────────
@@ -847,9 +843,38 @@ export function buildElevationView(spec: ElevationSpec): {
     m.walls ?? "Facing brickwork to match existing",
     "left",
   );
-  // The rainwater goods, with the practice's own sizes on them.
+  /*
+   * The pitch, on the faces where it cannot be drawn.
+   *
+   * A triangle on the eaves side would claim an angle that is not
+   * in that view — the slope runs away from the viewer. The figure
+   * still has to appear, because it is one of the numbers checked
+   * against the gable end, so it comes out on a leader with the
+   * other callouts instead of floating over the tile coursing
+   * where it had nothing but luck keeping it legible.
+   */
+  if (pitch > 0.5 && view === "eaves-side") {
+    leader(
+      [W * 0.3, (spec.eavesM + ridge) / 2],
+      [-1.4, ridge + 0.75],
+      `Roof pitch ${pitch.toFixed(0)}° — see gable end`,
+      "left",
+    );
+  }
+
+  /*
+   * The rainwater goods, pointing at where they actually are.
+   *
+   * On an eaves side the gutter runs the length of the face, so
+   * anywhere along it will do. On a gable end it exists only as
+   * the stub you see end-on at each eaves corner, and a leader
+   * landing mid-wall there reads as though it were labelling the
+   * verge. It goes to the corner.
+   */
   leader(
-    [W * 0.14, spec.eavesM - mm(230)],
+    view === "eaves-side"
+      ? [W * 0.14, spec.eavesM - mm(230)]
+      : [-o + 0.04, spec.eavesM - mm(130)],
     [-1.4, spec.eavesM + 0.45],
     "Gutter 100 wide × 65 deep on 200 fascia, 68 dia. RWP",
     "left",
@@ -939,10 +964,19 @@ export function buildElevationView(spec: ElevationSpec): {
   const title = spec.orientation
     ? `${spec.name} (${spec.orientation})`
     : spec.name;
-  out.push(
-    text("A-ELEV-ANNO", [0, -1.75], 200, title.toUpperCase()),
-    text("A-ELEV-DIMS", [0, -2.2], 120, "1:100 @ A3"),
-  );
+  out.push(text("A-ELEV-ANNO", [0, -1.75], 200, title.toUpperCase()));
+  /*
+   * The scale note, unless the sheet is going to say it.
+   *
+   * A view issued on its own has to carry its own scale. On a
+   * combined sheet the title block states it once, and four views
+   * each saying "1:100 @ A3" under a block saying "@ A1" is a
+   * contradiction on the face of the drawing — the sort a checker
+   * has to stop and resolve.
+   */
+  if (spec.scaleNote !== false) {
+    out.push(text("A-ELEV-DIMS", [0, -2.2], 120, spec.scaleNote ?? "1:100 @ A3"));
+  }
   // Graphic scale bar under the title: 5 m in metre divisions.
   const by = -2.7;
   out.push(line("A-ELEV-DIMS", [0, by], [5, by]));

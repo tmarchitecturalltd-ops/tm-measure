@@ -68,6 +68,7 @@ import { assembleSheet, SHEET_CHECKLIST, shortfallNotes } from "./src/sheetStand
 import { buildElevationView, elevationLayerRows } from "./src/elevationSheet.ts";
 import { hasGlyph, strokeText, strokeTextWidth } from "./src/strokeFont.ts";
 import { ELEVATION_SIDES, elevationSet, elevationSpecs } from "./src/elevationSet.ts";
+import { buildElevationSheet, titleBlockRows } from "./src/elevationTitleBlock.ts";
 import {
   buildProposedElevations,
   proposedElevationName,
@@ -4693,6 +4694,201 @@ test("services are fixed to brickwork, never across an opening", () => {
         (spec.svpAt ?? 1) > 0 && (spec.svpAt ?? 1) < spec.widthM,
         `${side}: the stack is off the wall`,
       );
+    }
+  }
+});
+
+/* ── Lineweight discipline ──────────────────────────────────────── */
+
+/** The lineweight, in hundredths of a millimetre, a layer plots at. */
+function weightOf(layer: string): number {
+  const table = elevationLayerRows().join("\n");
+  const m = new RegExp(`2\\n${layer}\\n[\\s\\S]*?370\\n(\\d+)`).exec(table);
+  return m ? Number(m[1]) : NaN;
+}
+
+test("opening indicators plot thin, not as heavy as the frames", () => {
+  /*
+   * A mark describing how a window opens is not a built element
+   * and must not carry a built element's weight. The hinge V and
+   * the sliding arrow were on the 0.25 mm frame layer, so at a
+   * glance they read as mullions.
+   */
+  const specs = elevationSpecs(HOUSE);
+  for (const side of ELEVATION_SIDES) {
+    const rows = buildElevationView(specs[side]).rows;
+    const spec = specs[side];
+
+    const slider = spec.openings.find((o) => o.kind === "sliding");
+    const casement = spec.openings.find((o) => o.kind === "casement")!;
+
+    // Everything inside an opening that is not frame, cill or
+    // lintel has to be on a layer that plots at 0.13.
+    const insideGlass = rows.filter((r) => {
+      if (!r.startsWith("0\nLINE")) return false;
+      const p = r.split("\n");
+      const layer = p[p.indexOf("8") + 1];
+      if (layer !== "A-ELEV-ANNO" && layer !== "A-ELEV-HATCH") return false;
+      const x = Number(p[p.indexOf("10") + 1]) / 1000;
+      const y = Number(p[p.indexOf("20") + 1]) / 1000;
+      return (
+        x > casement.u0 && x < casement.u1 && y > casement.sillM && y < casement.headM
+      );
+    });
+    assert.ok(insideGlass.length > 0, `${side}: no thin indicator strokes`);
+
+    if (slider) {
+      const arrow = rows.filter((r) => {
+        if (!r.startsWith("0\nLINE")) return false;
+        const p = r.split("\n");
+        const y = Number(p[p.indexOf("20") + 1]) / 1000;
+        const x = Number(p[p.indexOf("10") + 1]) / 1000;
+        const mid = (slider.sillM + slider.headM) / 2;
+        return Math.abs(y - mid) < 0.12 && x > slider.u0 && x < slider.u1;
+      });
+      assert.ok(arrow.length >= 3, `${side}: no sliding arrow`);
+      for (const r of arrow) {
+        const layer = r.split("\n")[r.split("\n").indexOf("8") + 1];
+        assert.ok(
+          weightOf(layer) <= 13,
+          `${side}: the sliding arrow is on ${layer} at ${weightOf(layer)}`,
+        );
+      }
+    }
+  }
+  // And the hierarchy itself is intact.
+  assert.equal(weightOf("A-ELEV-WALL"), 50);
+  assert.equal(weightOf("A-ELEV-GLAZ"), 25);
+  assert.equal(weightOf("A-ELEV-ANNO"), 13);
+  assert.equal(weightOf("A-ELEV-HATCH"), 13);
+});
+
+test("the pitch is a triangle on the gable and a leader elsewhere", () => {
+  const specs = elevationSpecs(HOUSE);
+  // Gable end: the angle is in the view, so it is drawn.
+  const gable = textsOf(buildElevationView(specs.left).rows);
+  assert.ok(gable.includes("35°"), gable.join(" | "));
+  assert.ok(!gable.some((t) => /Roof pitch/.test(t)), "no leader needed on a gable");
+
+  // Eaves side: the slope runs away, so it is a leader note.
+  const eaves = textsOf(buildElevationView(specs.front).rows);
+  assert.ok(
+    eaves.some((t) => /^Roof pitch 35° — see gable end$/.test(t)),
+    eaves.join(" | "),
+  );
+  assert.ok(!eaves.includes("35°"), "no triangle label on the eaves side");
+});
+
+/* ── The issue sheet ────────────────────────────────────────────── */
+
+const SHEET_INFO = {
+  project: "14 Alma Terrace, Farnham GU9 7QR",
+  title: "PROPOSED ELEVATIONS",
+  drawingNumber: "TM-224-EL-01",
+  revision: "P2",
+  date: "2026-12-05",
+  paper: "A1" as const,
+};
+
+function sheetDxf(info = SHEET_INFO) {
+  const s = elevationSpecs(HOUSE);
+  return buildElevationSheet([s.front, s.rear, s.left, s.right], info);
+}
+
+test("the sheet carries everything needed to issue it", () => {
+  const texts = parseDxf(sheetDxf()).texts.map((t) => t.value);
+  const joined = texts.join(" | ");
+  assert.match(joined, /14 Alma Terrace/, "the site");
+  assert.match(joined, /PROPOSED ELEVATIONS/, "what it shows");
+  assert.match(joined, /1:100 @ A1/, "scale and paper");
+  assert.match(joined, /TM-224-EL-01/, "drawing number");
+  assert.match(joined, /\| P2 \|/, "revision");
+  assert.match(joined, /2026-12-05/, "date");
+  assert.match(joined, /TM Architectural Designs Ltd/, "practice");
+  assert.match(joined, /inquiries@tmdesignsltd\.com/, "contact");
+  // And all four views are on it.
+  for (const name of ["FRONT", "REAR", "LEFT SIDE", "RIGHT SIDE"]) {
+    assert.ok(
+      texts.some((t) => t.startsWith(`${name} ELEVATION`)),
+      `${name} is missing from the sheet`,
+    );
+  }
+});
+
+test("the sheet states the scale once, not five times", () => {
+  /*
+   * Each view prints its own scale when issued alone. On a sheet
+   * whose title block says A1, four views saying A3 underneath it
+   * is a contradiction on the face of the drawing.
+   */
+  const texts = parseDxf(sheetDxf()).texts.map((t) => t.value);
+  assert.equal(texts.filter((t) => /^1:100 @/.test(t)).length, 1);
+  assert.ok(!texts.includes("1:100 @ A3"), "a view is still claiming A3");
+});
+
+test("the title block sits inside its own box, clear of the drawings", () => {
+  const block = titleBlockRows(SHEET_INFO, 0, 0);
+  // Every field is inside the frame: the site address used to be
+  // written above the top edge of the block.
+  for (const row of block.rows) {
+    const p = row.split("\n");
+    const ys = [p.indexOf("20"), p.indexOf("21")]
+      .filter((i) => i >= 0)
+      .map((i) => Number(p[i + 1]));
+    for (const y of ys) {
+      assert.ok(y >= -1 && y <= block.height + 1, `${row.split("\n").pop()} at y ${y}`);
+    }
+  }
+
+  // And nothing on the sheet lands on top of it.
+  const dxf = sheetDxf();
+  const parsed = parseDxf(dxf);
+  const b = parsed.bounds!;
+  const blockBox = {
+    x0: b.maxX - 900 - block.width,
+    x1: b.maxX - 900,
+    y0: b.minY + 900,
+    y1: b.minY + 900 + block.height,
+  };
+  const intruders = parsed.lines.filter((l) => {
+    if (l.layer === "A-ELEV-TITLE") return false;
+    const inside = (x: number, y: number) =>
+      x > blockBox.x0 && x < blockBox.x1 && y > blockBox.y0 && y < blockBox.y1;
+    return inside(l.x1, l.y1) || inside(l.x2, l.y2);
+  });
+  assert.equal(intruders.length, 0, `${intruders.length} lines cross the title block`);
+});
+
+test("the four views on the sheet do not overlap each other", () => {
+  /*
+   * Each view is placed by its own measured extent. Overlapping
+   * elevations is the failure this arrangement exists to stop, and
+   * it has happened every time the layout was done by arithmetic.
+   */
+  const s = elevationSpecs(HOUSE);
+  const specs = [s.front, s.rear, s.left, s.right];
+  const parsed = parseDxf(buildElevationSheet(specs, SHEET_INFO));
+
+  // Group the title texts: each view's name marks where it sits.
+  const titles = parsed.texts.filter((t) => / ELEVATION \(/.test(t.value));
+  assert.equal(titles.length, 4);
+  for (let i = 0; i < titles.length; i += 1) {
+    for (let j = i + 1; j < titles.length; j += 1) {
+      const dx = Math.abs(titles[i].x - titles[j].x);
+      const dy = Math.abs(titles[i].y - titles[j].y);
+      assert.ok(dx > 3000 || dy > 3000, `${titles[i].value} sits on ${titles[j].value}`);
+    }
+  }
+});
+
+test("the sheet renders with every label inside the view", () => {
+  const svg = dxfToSvg(sheetDxf(), { width: 1700, height: 1200, theme: "paper" });
+  const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+  assert.ok(!svg.includes("<text"), "labels are strokes");
+  for (const m of svg.matchAll(/<polyline points="([^"]+)"/g)) {
+    for (const p of m[1].split(" ")) {
+      const [x, y] = p.split(",").map(Number);
+      assert.ok(x >= vx && x <= vx + vw && y >= vy && y <= vy + vh, `clipped at ${x},${y}`);
     }
   }
 });

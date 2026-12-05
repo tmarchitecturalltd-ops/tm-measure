@@ -28,18 +28,31 @@ import { useCallback, useMemo, useState } from "react";
 import {
   ELEVATION_SIDES,
   elevationSet,
+  elevationSpecs,
+  buildElevationSheet,
   dxfToSvg,
   type ElevSetSide,
+  type ElevSheetInfo,
   type HouseElevations,
 } from "@tm-designs/measure-core";
 
-type Generated = Record<ElevSetSide, { dxf: string; svg: string }>;
+type Generated = Record<ElevSetSide, { dxf: string; svg: string }> & {
+  /** All four on one sheet, with the title block. */
+  sheet: { dxf: string; svg: string };
+};
 
-const LABEL: Record<ElevSetSide, string> = {
+type ViewKey = ElevSetSide | "sheet";
+
+/* The sheet is last, because it is the thing you check once the
+   four views are right rather than the one you start from. */
+const VIEWS: ViewKey[] = [...ELEVATION_SIDES, "sheet"];
+
+const LABEL: Record<ViewKey, string> = {
   front: "Front",
   rear: "Rear",
   left: "Left side",
   right: "Right side",
+  sheet: "All four (sheet)",
 };
 
 export default function ElevationsPage() {
@@ -52,10 +65,17 @@ export default function ElevationsPage() {
     roof: "gable",
     frontFaces: "S",
   });
+  const [info, setInfo] = useState<ElevSheetInfo>({
+    project: "",
+    title: "PROPOSED ELEVATIONS",
+    drawingNumber: "TM-000-EL-01",
+    revision: "P1",
+    paper: "A3",
+  });
   const [state, setState] = useState<"idle" | "working" | "done" | "error">("idle");
   const [error, setError] = useState("");
   const [out, setOut] = useState<Generated | null>(null);
-  const [side, setSide] = useState<ElevSetSide>("front");
+  const [side, setSide] = useState<ViewKey>("front");
   const [zoom, setZoom] = useState(1);
 
   const set = useCallback(
@@ -97,13 +117,26 @@ export default function ElevationsPage() {
           }),
         };
       }
+      /*
+       * The sheet is built from the same specs as the four views,
+       * so it cannot drift from what is previewed beside it.
+       */
+      const specs = elevationSpecs(house);
+      const sheetDxf = buildElevationSheet(
+        [specs.front, specs.rear, specs.left, specs.right],
+        { ...info, project: info.project.trim() || "Untitled site" },
+      );
+      next.sheet = {
+        dxf: sheetDxf,
+        svg: dxfToSvg(sheetDxf, { width: 1700, height: 1200, theme: "paper" }),
+      };
       setOut(next);
       setState("done");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not draw the elevations.");
       setState("error");
     }
-  }, [house]);
+  }, [house, info]);
 
   const download = useCallback(
     (name: string, body: BlobPart, type: string) => {
@@ -242,6 +275,79 @@ export default function ElevationsPage() {
             </label>
           </div>
 
+          {/* What goes in the title block. Only on the combined
+              sheet, because a single view is for working on and
+              the sheet is the thing that gets issued. */}
+          <div className="mt-6 border-t border-outline-variant/20 pt-5">
+            <p className="font-label mb-3 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+              Title block
+            </p>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <label className="block sm:col-span-2">
+                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                  Project or site address
+                </span>
+                <input
+                  value={info.project}
+                  onChange={(e) => setInfo((v) => ({ ...v, project: e.target.value }))}
+                  placeholder="14 Alma Terrace, Farnham GU9 7QR"
+                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+                />
+              </label>
+              <label className="block">
+                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                  Sheet title
+                </span>
+                <select
+                  value={info.title}
+                  onChange={(e) => setInfo((v) => ({ ...v, title: e.target.value }))}
+                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+                >
+                  <option>PROPOSED ELEVATIONS</option>
+                  <option>EXISTING ELEVATIONS</option>
+                </select>
+              </label>
+              <label className="block">
+                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                  Drawing number
+                </span>
+                <input
+                  value={info.drawingNumber ?? ""}
+                  onChange={(e) =>
+                    setInfo((v) => ({ ...v, drawingNumber: e.target.value }))
+                  }
+                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+                />
+              </label>
+              <label className="block">
+                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                  Revision
+                </span>
+                <input
+                  value={info.revision ?? ""}
+                  onChange={(e) => setInfo((v) => ({ ...v, revision: e.target.value }))}
+                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+                />
+              </label>
+              <label className="block">
+                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                  Sheet size
+                </span>
+                <select
+                  value={info.paper}
+                  onChange={(e) =>
+                    setInfo((v) => ({ ...v, paper: e.target.value as ElevSheetInfo["paper"] }))
+                  }
+                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+                >
+                  <option value="A3">1:100 @ A3</option>
+                  <option value="A2">1:100 @ A2</option>
+                  <option value="A1">1:100 @ A1</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -270,7 +376,7 @@ export default function ElevationsPage() {
                 so switching is instant and nothing reloads. */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap gap-2" role="tablist" aria-label="Elevation">
-                {ELEVATION_SIDES.map((s) => (
+                {VIEWS.map((s) => (
                   <button
                     key={s}
                     type="button"
@@ -336,9 +442,29 @@ export default function ElevationsPage() {
               <button
                 type="button"
                 onClick={downloadAllDxf}
+                className="rounded-full border border-outline-variant/40 px-5 py-2 text-xs font-bold uppercase tracking-widest"
+              >
+                Four separate DXFs
+              </button>
+              {/* The issue drawing: four views, a border and the
+                  title block, as one file. */}
+              <button
+                type="button"
+                onClick={() =>
+                  download("elevations-sheet.dxf", out.sheet.dxf, "application/dxf")
+                }
                 className="rounded-full bg-primary px-5 py-2 text-xs font-bold uppercase tracking-widest text-on-primary"
               >
-                All four as DXF
+                Sheet as DXF
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  download("elevations-sheet.svg", out.sheet.svg, "image/svg+xml")
+                }
+                className="rounded-full bg-primary px-5 py-2 text-xs font-bold uppercase tracking-widest text-on-primary"
+              >
+                Sheet as SVG
               </button>
             </div>
           </section>
