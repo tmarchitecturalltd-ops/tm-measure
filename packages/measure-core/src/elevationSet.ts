@@ -105,6 +105,7 @@ function faceOpenings(
   storeys: number,
   storeyHeightM: number,
   fflM: number,
+  eavesM: number,
 ): ElevSheetOpening[] {
   const out: ElevSheetOpening[] = [];
   const count = Math.max(1, Math.round(widthM / 3));
@@ -123,17 +124,40 @@ function faceOpenings(
         )
       : -1;
 
+  /*
+   * ── How close a head may come to the eaves ─────────────────────
+   *
+   * A window head 2100 above its floor is the usual figure, and on
+   * the top storey it put the lintel within 65 mm of the gutter —
+   * the sash and the roof touching, which is not buildable and
+   * reads on the drawing as a mistake. There has to be enough
+   * brickwork above the lintel to carry it.
+   *
+   * 450 mm of wall between the top of the lintel and the underside
+   * of the gutter is what the practice leaves: a course or two
+   * plus the cavity tray. The head drops to suit rather than the
+   * storey height changing, because the floor levels are fixed by
+   * the section and the datums are dimensioned off them.
+   */
+  const lintelMm = 0.07;
+  const gutterSoffit = eavesM - 0.265;
+  const headCeiling = gutterSoffit - 0.45 - lintelMm;
+
   for (let f = 0; f < storeys; f += 1) {
     const floor = f * storeyHeightM;
     centres.forEach((c, i) => {
       const isDoor = f === 0 && i === doorAt;
       const w = isDoor ? (side === "rear" ? 2.4 : 0.95) : 1.3;
       if (c - w / 2 < 0.4 || c + w / 2 > widthM - 0.4) return;
+      const sillM = isDoor ? floor + fflM : floor + fflM + 0.9;
+      const headM = Math.min(floor + fflM + 2.1, headCeiling);
+      // A head pushed below its own cill is no opening at all.
+      if (headM - sillM < 0.6) return;
       out.push({
         u0: c - w / 2,
         u1: c + w / 2,
-        sillM: isDoor ? floor + fflM : floor + fflM + 0.9,
-        headM: floor + fflM + 2.1,
+        sillM,
+        headM,
         kind: isDoor ? (side === "rear" ? "sliding" : "door") : "casement",
         hinge: i % 2 === 0 ? "left" : "right",
       });
@@ -216,6 +240,7 @@ export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, Elev
       house.storeys,
       storeyHeightM,
       groundFflM,
+      eavesM,
     );
     // Ground-floor openings are what a pipe has to miss.
     const atGround = openings.filter((o) => o.sillM < groundFflM + storeyHeightM);
@@ -232,7 +257,15 @@ export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, Elev
        * downpipes are. A gable end gets one at the corner it
        * shares with the eaves run, not a pair of its own.
        */
-      rwpAt: roofView === "eaves-side" ? [0.3, widthM - 0.3] : [widthM - 0.3],
+      /*
+       * Set in from the corner rather than on it.
+       *
+       * At 300 mm the pipe sat on top of the corner's own wall
+       * line; 500 leaves daylight between the two so each reads
+       * as itself, and is where a bracket can actually be fixed
+       * clear of the return.
+       */
+      rwpAt: roofView === "eaves-side" ? [0.5, widthM - 0.57] : [widthM - 0.57],
       // The stack goes on a side wall, on a pier rather than glass.
       svpAt: side === "left" ? pier : undefined,
       flueAt: side === "front" ? pier : undefined,

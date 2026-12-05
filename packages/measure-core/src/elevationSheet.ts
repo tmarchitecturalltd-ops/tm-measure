@@ -123,6 +123,19 @@ type Row = string;
 const pair = (code: number, value: string | number) => code + "\n" + value;
 const mm = (v: number) => v / 1000;
 
+/**
+ * The smallest text that goes on a drawing, in millimetres.
+ *
+ * At 1:100 a 95 mm character is 0.95 mm on the paper, which is
+ * legible on a single view blown up on screen and gone by the time
+ * four of them are on one sheet — the scale-bar numerals and the
+ * dimension figures were the first to go. 130 mm is 1.3 mm on an
+ * A3 print, which is about the floor for something a checker has
+ * to read without leaning in. Sizes are set relative to this so
+ * the whole sheet moves together.
+ */
+const MIN_TEXT = 130;
+
 /** Everything is built in metres and written in millimetres, y up. */
 function line(layer: string, a: [number, number], b: [number, number]): Row {
   return [
@@ -598,12 +611,46 @@ export function buildElevationView(spec: ElevationSpec): {
 
   // ── Rainwater goods and services ───────────────────────────────
   for (const x of spec.rwpAt ?? []) {
+    /*
+     * ── A downpipe that cannot be read as a wall line ───────────
+     *
+     * Two parallel verticals a hundred millimetres apart, run
+     * close to the corner of the building, are exactly what the
+     * outer leaf of the wall looks like — and the complaint was
+     * fair: on a printed sheet the pair read as a duplicated wall
+     * edge rather than as a pipe.
+     *
+     * Three things fix it, and all three are what a real one has.
+     * The pipe starts below the gutter and stops above the ground
+     * rather than running the full height of the wall, so neither
+     * end lines up with a wall line. It has brackets at
+     * centres, which nothing structural does. And it ends in a
+     * shoe turned out over a gully, which is unmistakably
+     * plumbing.
+     */
+    const top = spec.eavesM - mm(330);
+    const foot = 0.3;
+    const bore = mm(68);
     out.push(
-      line("A-ELEV-SERV", [x, 0], [x, spec.eavesM - mm(265)]),
-      line("A-ELEV-SERV", [x + 0.1, 0], [x + 0.1, spec.eavesM - mm(265)]),
-      // A shoe at the foot, where the pipe meets the gully.
-      line("A-ELEV-SERV", [x, 0.25], [x - 0.12, 0.05]),
-      line("A-ELEV-SERV", [x + 0.1, 0.25], [x - 0.02, 0.05]),
+      line("A-ELEV-SERV", [x, foot], [x, top]),
+      line("A-ELEV-SERV", [x + bore, foot], [x + bore, top]),
+      // Swan neck off the gutter outlet.
+      line("A-ELEV-SERV", [x, top], [x - mm(90), spec.eavesM - mm(200)]),
+      line("A-ELEV-SERV", [x + bore, top], [x - mm(22), spec.eavesM - mm(200)]),
+    );
+    // Brackets, at the spacing they are actually fixed at.
+    for (let y = foot + 0.6; y < top - 0.2; y += 1.8) {
+      out.push(
+        line("A-ELEV-SERV", [x - mm(45), y], [x + bore + mm(45), y]),
+        line("A-ELEV-SERV", [x - mm(45), y], [x - mm(45), y + mm(60)]),
+        line("A-ELEV-SERV", [x + bore + mm(45), y], [x + bore + mm(45), y + mm(60)]),
+      );
+    }
+    // The shoe, turned out over the gully.
+    out.push(
+      line("A-ELEV-SERV", [x, foot], [x - mm(130), 0.06]),
+      line("A-ELEV-SERV", [x + bore, foot], [x - mm(62), 0.06]),
+      line("A-ELEV-SERV", [x - mm(130), 0.06], [x - mm(62), 0.06]),
     );
     /*
      * The label goes to whichever side has the sheet, not the wall.
@@ -614,7 +661,7 @@ export function buildElevationView(spec: ElevationSpec): {
      */
     const nearRight = x > W / 2;
     const lx = nearRight ? x - 0.62 : x + 0.22;
-    out.push(text("A-ELEV-ANNO", [lx, 0.6], 110, "RWP"));
+    out.push(text("A-ELEV-ANNO", [lx, 0.6], MIN_TEXT, "RWP"));
     labelHole(lx, 0.6, 3);
   }
   if (spec.svpAt != null) {
@@ -636,7 +683,7 @@ export function buildElevationView(spec: ElevationSpec): {
     );
     const sLabel = "SVP 110";
     const slx = sx > W / 2 ? sx - 0.1 - sLabel.length * 0.057 : sx + 0.22;
-    out.push(text("A-ELEV-ANNO", [slx, 1.25], 110, sLabel));
+    out.push(text("A-ELEV-ANNO", [slx, 1.25], MIN_TEXT, sLabel));
     labelHole(slx, 1.25, sLabel.length);
   }
   if (spec.flueAt != null) {
@@ -676,7 +723,7 @@ export function buildElevationView(spec: ElevationSpec): {
       ...spec.openings.filter((p) => p.u0 >= fx + 0.25).map((p) => p.u0),
     );
     lx = Math.max(leftEdge + 0.1, Math.min(lx, rightEdge - lw - 0.1));
-    out.push(text("A-ELEV-ANNO", [lx, 1.78], 110, label));
+    out.push(text("A-ELEV-ANNO", [lx, 1.78], MIN_TEXT, label));
     labelHole(lx, 1.78, label.length);
   }
 
@@ -727,7 +774,7 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-DIMS", [datumX + 0.18, y + 0.1], [datumX + 0.18, y - 0.1]),
       line("A-ELEV-DIMS", [datumX + 0.18, y - 0.1], [datumX, y]),
       // Ground level reads above its own line, not into the hatch.
-      text("A-ELEV-DIMS", [lx + 0.28, y === 0 ? -0.33 : y - 0.05], 120, label),
+      text("A-ELEV-DIMS", [lx + 0.28, y === 0 ? -0.33 : y - 0.05], MIN_TEXT + 10, label),
     );
     if (step) out.push(line("A-ELEV-DIMS", [datumX + 0.18, y], [lx + 0.22, y]));
   }
@@ -768,7 +815,7 @@ export function buildElevationView(spec: ElevationSpec): {
   for (let i = 0; i < stops.length - 1; i += 1) {
     const span = stops[i + 1] - stops[i];
     out.push(
-      text("A-ELEV-DIMS", [chainX + 0.18, (stops[i] + stops[i + 1]) / 2], 110, (span * 1000).toFixed(0)),
+      text("A-ELEV-DIMS", [chainX + 0.18, (stops[i] + stops[i + 1]) / 2], MIN_TEXT, (span * 1000).toFixed(0)),
     );
   }
   // Overall, on its own line outboard of the chain.
@@ -776,7 +823,7 @@ export function buildElevationView(spec: ElevationSpec): {
     line("A-ELEV-DIMS", [chainX + 1.2, 0], [chainX + 1.2, ridge]),
     line("A-ELEV-DIMS", [chainX + 1.08, 0], [chainX + 1.32, 0]),
     line("A-ELEV-DIMS", [chainX + 1.08, ridge], [chainX + 1.32, ridge]),
-    text("A-ELEV-DIMS", [chainX + 1.38, ridge / 2], 130, `${(ridge * 1000).toFixed(0)} overall`),
+    text("A-ELEV-DIMS", [chainX + 1.38, ridge / 2], MIN_TEXT + 20, `${(ridge * 1000).toFixed(0)} overall`),
   );
 
   // ── Roof pitch callout ─────────────────────────────────────────
@@ -789,7 +836,7 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-DIMS", [px, py], [px + run, py]),
       line("A-ELEV-DIMS", [px + run, py], [px + run, py + rise]),
       line("A-ELEV-DIMS", [px, py], [px + run, py + rise]),
-      text("A-ELEV-DIMS", [px + run + 0.15, py + rise / 2], 130, `${pitch.toFixed(0)}°`),
+      text("A-ELEV-DIMS", [px + run + 0.2, py + rise / 2], MIN_TEXT + 40, `${pitch.toFixed(0)}°`),
     );
   }
 
@@ -818,7 +865,7 @@ export function buildElevationView(spec: ElevationSpec): {
     out.push(
       line("A-ELEV-ANNO", from, to),
       line("A-ELEV-ANNO", to, end),
-      text("A-ELEV-ANNO", [textX, to[1] + 0.06], 115, label),
+      text("A-ELEV-ANNO", [textX, to[1] + 0.06], MIN_TEXT, label),
     );
   };
 
@@ -941,7 +988,7 @@ export function buildElevationView(spec: ElevationSpec): {
         text(
           "A-ELEV-DIMS",
           [(across[i] + across[i + 1]) / 2 - span * 0.22, dimY + 0.08],
-          105,
+          MIN_TEXT,
           (span * 1000).toFixed(0),
         ),
       );
@@ -975,7 +1022,7 @@ export function buildElevationView(spec: ElevationSpec): {
    * has to stop and resolve.
    */
   if (spec.scaleNote !== false) {
-    out.push(text("A-ELEV-DIMS", [0, -2.2], 120, spec.scaleNote ?? "1:100 @ A3"));
+    out.push(text("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, spec.scaleNote ?? "1:100 @ A3"));
   }
   // Graphic scale bar under the title: 5 m in metre divisions.
   const by = -2.7;
@@ -986,9 +1033,9 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-DIMS", [i, by - (tall ? 0.18 : 0.1)], [i, by + (tall ? 0.18 : 0.1)]),
     );
     // Every metre numbered, so the bar can be read and not just seen.
-    out.push(text("A-ELEV-DIMS", [i - 0.07, by + 0.28], 95, `${i}`));
+    out.push(text("A-ELEV-DIMS", [i - 0.08, by + 0.3], MIN_TEXT, `${i}`));
   }
-  out.push(text("A-ELEV-DIMS", [5.25, by - 0.05], 110, "metres"));
+  out.push(text("A-ELEV-DIMS", [5.3, by - 0.05], MIN_TEXT, "metres"));
 
   return {
     rows: out,

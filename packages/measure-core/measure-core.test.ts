@@ -4892,3 +4892,93 @@ test("the sheet renders with every label inside the view", () => {
     }
   }
 });
+
+test("no label anywhere is too small to read on a sheet", () => {
+  /*
+   * At 1:100 a 95 mm character is under a millimetre on the paper
+   * — fine on one view blown up on screen, gone once four of them
+   * are on an A3. 130 mm is the floor.
+   */
+  const specs = elevationSpecs(HOUSE);
+  const views = [specs.front, specs.rear, specs.left, specs.right];
+  const sheet = buildElevationSheet(views, SHEET_INFO);
+  for (const t of parseDxf(sheet).texts) {
+    assert.ok(t.h >= 130, `"${t.value}" is set at ${t.h}`);
+  }
+});
+
+test("window heads keep clear of the eaves", () => {
+  /*
+   * A head 2100 above the top floor used to land 65 mm under the
+   * gutter: the sash touching the roof, with no brickwork over
+   * the lintel to carry it.
+   */
+  const houses = [
+    HOUSE,
+    { ...HOUSE, storeyHeightM: 2.4 },
+    { ...HOUSE, storeys: 3, storeyHeightM: 2.45 },
+    { ...HOUSE, storeys: 1, storeyHeightM: 2.7 },
+  ];
+  for (const house of houses) {
+    const specs = elevationSpecs(house);
+    for (const side of ELEVATION_SIDES) {
+      const spec = specs[side];
+      const gutterSoffit = spec.eavesM - 0.265;
+      for (const o of spec.openings) {
+        const lintelTop = o.headM + 0.07;
+        assert.ok(
+          gutterSoffit - lintelTop >= 0.44,
+          `${side}: a lintel at ${lintelTop.toFixed(3)} under a gutter at ${gutterSoffit.toFixed(3)}`,
+        );
+        assert.ok(o.headM - o.sillM >= 0.6, `${side}: an opening only ${o.headM - o.sillM} tall`);
+      }
+      assert.ok(spec.openings.length > 0, `${side}: every face needs openings`);
+    }
+  }
+});
+
+test("a downpipe cannot be mistaken for the corner of the wall", () => {
+  const specs = elevationSpecs(HOUSE);
+  for (const side of ELEVATION_SIDES) {
+    const spec = specs[side];
+    const rows = buildElevationView(spec).rows;
+    const serv = rows.filter((r) => r.includes("A-ELEV-SERV"));
+
+    for (const x of spec.rwpAt ?? []) {
+      // Clear of the corner it runs beside.
+      const corner = Math.min(x, Math.abs(spec.widthM - x));
+      assert.ok(corner >= 0.45, `${side}: a pipe ${corner.toFixed(2)} off the corner`);
+    }
+    // Brackets and a shoe: horizontals and diagonals, which a wall
+    // line never has.
+    const horizontals = serv.filter((r) => {
+      const p = r.split("\n");
+      return (
+        r.startsWith("0\nLINE") &&
+        Math.abs(Number(p[p.indexOf("20") + 1]) - Number(p[p.indexOf("21") + 1])) < 1 &&
+        Math.abs(Number(p[p.indexOf("10") + 1]) - Number(p[p.indexOf("11") + 1])) > 10
+      );
+    });
+    assert.ok(horizontals.length >= 3, `${side}: only ${horizontals.length} bracket lines`);
+
+    /*
+     * The downpipe stops short of the ground rather than meeting
+     * it like a wall does. The soil stack is a different case and
+     * is excluded: that one really does go into the drain.
+     */
+    for (const x of spec.rwpAt ?? []) {
+      const near = serv.filter((r) => {
+        const p = r.split("\n");
+        const px = Number(p[p.indexOf("10") + 1]) / 1000;
+        return Math.abs(px - x) < 0.3;
+      });
+      const lowest = Math.min(
+        ...near.flatMap((r) => {
+          const p = r.split("\n");
+          return [Number(p[p.indexOf("20") + 1]), Number(p[p.indexOf("21") + 1])];
+        }),
+      );
+      assert.ok(lowest > 0, `${side}: a downpipe reaches the ground line at ${lowest}`);
+    }
+  }
+});

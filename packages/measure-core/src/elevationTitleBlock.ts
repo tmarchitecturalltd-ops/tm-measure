@@ -107,9 +107,23 @@ export function titleBlockRows(
   right: number,
   bottom: number,
 ): { rows: string[]; width: number; height: number } {
-  const W = 3400;
-  const rowH = 420;
-  const pad = 110;
+  /*
+   * ── Sized for the paper, not for the model ─────────────────────
+   *
+   * Everything on these drawings is in real-world millimetres and
+   * plotted at 1:100, so a block 3400 wide came out 34 mm across
+   * on the sheet — about a third the width of a business card,
+   * with 1.1 mm lettering in it. A title block is read at arm's
+   * length and is the one thing on the sheet that is not to
+   * scale with the building.
+   *
+   * 17000 units is 170 mm plotted, which is the usual width down
+   * the right-hand edge, and the text follows: 2.8 mm for a field
+   * label, 4.2 mm for its value, 5.6 mm for the practice name.
+   */
+  const W = 17000;
+  const rowH = 1500;
+  const pad = 420;
   const rows: string[] = [];
   const x0 = right - W;
 
@@ -145,32 +159,32 @@ export function titleBlockRows(
     line("A-ELEV-TITLE", [x0, y0 + rowH * 2], [right, y0 + rowH * 2]),
     text(
       "A-ELEV-TITLE",
-      [x0 + pad, y0 + rowH * 1.18],
-      210,
+      [x0 + pad, y0 + rowH * 1.22],
+      560,
       info.practice ?? "TM Architectural Designs Ltd",
     ),
     text(
       "A-ELEV-TITLE",
-      [x0 + pad, y0 + pad + 40],
-      130,
+      [x0 + pad, y0 + pad + 150],
+      320,
       info.contact ?? "inquiries@tmdesignsltd.com",
     ),
   );
 
   // Number and revision, in their own box on the right.
-  const numX = right - 1180;
+  const numX = right - 5400;
   rows.push(
     line("A-ELEV-TITLE", [numX, y0 + rowH * 2], [numX, y0 + rowH * 3]),
     line("A-ELEV-TITLE", [x0, y0 + rowH * 3], [right, y0 + rowH * 3]),
-    text("A-ELEV-TITLE", [x0 + pad, y0 + rowH * 2.62], 110, "DRAWING NUMBER"),
+    text("A-ELEV-TITLE", [x0 + pad, y0 + rowH * 2.66], 280, "DRAWING NUMBER"),
     text(
       "A-ELEV-TITLE",
-      [x0 + pad, y0 + rowH * 2.18],
-      190,
+      [x0 + pad, y0 + rowH * 2.14],
+      480,
       info.drawingNumber ?? "TM-000-EL",
     ),
-    text("A-ELEV-TITLE", [numX + pad, y0 + rowH * 2.62], 110, "REVISION"),
-    text("A-ELEV-TITLE", [numX + pad, y0 + rowH * 2.18], 190, info.revision ?? "P1"),
+    text("A-ELEV-TITLE", [numX + pad, y0 + rowH * 2.66], 280, "REVISION"),
+    text("A-ELEV-TITLE", [numX + pad, y0 + rowH * 2.14], 480, info.revision ?? "P1"),
   );
 
   /*
@@ -185,8 +199,8 @@ export function titleBlockRows(
     const y = y0 + rowH * (3 + i);
     if (i > 0) rows.push(line("A-ELEV-TITLE", [x0, y], [right, y]));
     rows.push(
-      text("A-ELEV-TITLE", [x0 + pad, y + rowH * 0.62], 110, label),
-      text("A-ELEV-TITLE", [x0 + pad, y + rowH * 0.18], 170, value),
+      text("A-ELEV-TITLE", [x0 + pad, y + rowH * 0.6], 280, label),
+      text("A-ELEV-TITLE", [x0 + pad, y + rowH * 0.14], 420, value),
     );
   });
 
