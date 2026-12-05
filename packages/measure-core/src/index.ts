@@ -32,3 +32,4 @@ export * from "./elevationSheet";
 export * from "./strokeFont";
 export * from "./elevationSet";
 export * from "./elevationTitleBlock";
+export * from "./elevationChecks";

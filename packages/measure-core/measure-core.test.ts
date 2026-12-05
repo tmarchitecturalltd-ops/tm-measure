@@ -67,9 +67,17 @@ import { parseContentStream, calibrateScale, detectWalls } from "./src/pdfPlan.t
 import { assembleSheet, SHEET_CHECKLIST, shortfallNotes } from "./src/sheetStandard.ts";
 import { buildElevationView, elevationLayerRows } from "./src/elevationSheet.ts";
 import { hasGlyph, strokeText, strokeTextWidth } from "./src/strokeFont.ts";
-import { ELEVATION_SIDES, elevationDxf, elevationSet, elevationSpecs } from "./src/elevationSet.ts";
+import {
+  ELEVATION_SIDES,
+  buildElevationPack,
+  elevationDxf,
+  elevationSet,
+  elevationSpecs,
+  type HouseElevations,
+} from "./src/elevationSet.ts";
 import { buildElevationSheet, titleBlockRows } from "./src/elevationTitleBlock.ts";
 import { commonExtent } from "./src/dxfPreview.ts";
+import { checkElevations, reportLines } from "./src/elevationChecks.ts";
 import {
   buildProposedElevations,
   proposedElevationName,
@@ -5257,4 +5265,115 @@ test("the dashboard exports and the files on disk are one code path", () => {
     }),
     "the sheet is not deterministic",
   );
+});
+
+/* ── The gates that run on drawings nobody reviewed ─────────────── */
+
+test("a sound pack passes every gate", () => {
+  const pack = buildElevationPack(HOUSE, SHEET_INFO);
+  assert.ok(
+    pack.report.passed,
+    reportLines(pack.report).join("\n"),
+  );
+  assert.equal(pack.report.failures.length, 0);
+  // Seven gates, and every one of them actually ran.
+  assert.equal(pack.report.results.length, 7);
+  for (const r of pack.report.results) assert.ok(r.title.length > 10);
+});
+
+test("the gates hold across the shapes of house we draw", () => {
+  const houses: HouseElevations[] = [
+    HOUSE,
+    { ...HOUSE, storeys: 1, widthM: 5.0, depthM: 4.2 },
+    { ...HOUSE, storeys: 3, widthM: 12.4, depthM: 9.1, pitchDeg: 42 },
+    { ...HOUSE, roof: "flat", pitchDeg: 0 },
+    { ...HOUSE, roof: "hipped" },
+    // Square: the ridge has to pick an axis and the set still agrees.
+    { ...HOUSE, widthM: 7.0, depthM: 7.0 },
+    // The case that found a false alarm in the scale-bar gate: at
+    // 4.6 m wide the eaves lines are exactly 5000 long.
+    { widthM: 4.6, depthM: 3.8, storeys: 1, roof: "flat", pitchDeg: 0 },
+  ];
+  for (const house of houses) {
+    const pack = buildElevationPack(house, SHEET_INFO);
+    assert.ok(
+      pack.report.passed,
+      `${house.widthM}×${house.depthM}, ${house.storeys} storey, ${house.roof}:\n` +
+        reportLines(pack.report).join("\n"),
+    );
+  }
+});
+
+test("the gates actually fail when something is wrong", () => {
+  /*
+   * A check that cannot fail is decoration. Each of these breaks
+   * one thing in a drawing that is otherwise sound and asserts
+   * that the matching gate — and ideally only it — notices.
+   */
+  const good = elevationDxf(elevationSpecs(HOUSE).front);
+  const subject = (dxf: string) => [{ name: "front", dxf }];
+
+  // A label emptied out.
+  const blanked = good.replace(/\n1\n[^\n]*GL \+0\.000/, "\n1\n");
+  const r1 = checkElevations(subject(blanked));
+  assert.ok(!r1.passed, "an empty label should fail");
+  assert.ok(r1.failures.some((f) => f.id === "labels"));
+
+  // A dimension figure quietly changed.
+  const wrongDim = good.replace(/\n1\n2500\n/, "\n1\n2400\n");
+  const r2 = checkElevations(subject(wrongDim));
+  assert.ok(!r2.passed, "a chain that does not add up should fail");
+  assert.ok(r2.failures.some((f) => f.id === "dimensions"));
+
+  // The layer table stripped, as a naive exporter would.
+  const noLayers = good.replace(/2\nA-ELEV-WALL/g, "2\n0");
+  const r3 = checkElevations(subject(noLayers));
+  assert.ok(!r3.passed, "a DXF without our layers should fail");
+  assert.ok(r3.failures.some((f) => f.id === "dxf"));
+
+  // Two views disagreeing about the house.
+  const other = elevationDxf({ ...elevationSpecs(HOUSE).left, eavesM: 4.9 });
+  const r4 = checkElevations([
+    { name: "front", dxf: good },
+    { name: "left", dxf: other },
+  ]);
+  assert.ok(!r4.passed, "two different eaves levels should fail");
+  assert.ok(r4.failures.some((f) => f.id === "one-scale"));
+});
+
+test("the report reads as something a person can act on", () => {
+  const broken = elevationDxf(elevationSpecs(HOUSE).front).replace(
+    /\n1\n2500\n/,
+    "\n1\n2400\n",
+  );
+  const lines = reportLines(checkElevations([{ name: "front", dxf: broken }]));
+  assert.ok(lines.some((l) => l.startsWith("FAIL")));
+  assert.ok(lines.some((l) => /not \d+/.test(l)), lines.join("\n"));
+  assert.match(lines[lines.length - 1], /checks failed/);
+
+  const fine = reportLines(buildElevationPack(HOUSE, SHEET_INFO).report);
+  assert.equal(fine[fine.length - 1], "All checks passed.");
+});
+
+test("a pack is the same drawing however it was asked for", () => {
+  /*
+   * The dashboard button and the batch command both call
+   * buildElevationPack. If they ever produced different bytes,
+   * the drawing reviewed on screen would not be the one filed.
+   */
+  const a = buildElevationPack(HOUSE, { ...SHEET_INFO, date: "2026-12-05" });
+  const b = buildElevationPack(HOUSE, { ...SHEET_INFO, date: "2026-12-05" });
+  assert.equal(a.sheet.dxf, b.sheet.dxf);
+  assert.equal(a.sheet.svg, b.sheet.svg);
+  for (const side of ELEVATION_SIDES) {
+    assert.equal(a.sides[side].dxf, b.sides[side].dxf);
+    assert.equal(a.sides[side].svg, b.sides[side].svg);
+    // The pack's views are the same ones elevationSet produces.
+    assert.equal(a.sides[side].dxf, elevationDxf(elevationSpecs(HOUSE)[side]));
+  }
+  // And the four previews share one scale, as the set does.
+  const widths = ELEVATION_SIDES.map(
+    (s) => /viewBox="([^"]+)"/.exec(a.sides[s].svg)![1].split(" ")[2],
+  );
+  assert.equal(new Set(widths).size, 1, `previews at ${widths.join(", ")}`);
 });

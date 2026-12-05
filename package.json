@@ -13,7 +13,8 @@
     "mobile": "npm run start --prefix mobile",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON packages/measure-core/*.test.ts"
+    "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON packages/measure-core/*.test.ts",
+    "elevations": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-elevations.ts"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.4",

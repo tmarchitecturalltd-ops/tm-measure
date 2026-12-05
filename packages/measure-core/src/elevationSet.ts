@@ -26,6 +26,9 @@
  * the building, the gable.
  */
 
+import { checkElevations, type CheckReport } from "./elevationChecks.ts";
+import { commonExtent, dxfToSvg } from "./dxfPreview.ts";
+import { buildElevationSheet, type ElevSheetInfo } from "./elevationTitleBlock.ts";
 import {
   buildElevationView,
   elevationLayerRows,
@@ -308,6 +311,63 @@ export function elevationDxf(spec: ElevationSpec): string {
       "0\nEOF",
     ].join("\n") + "\n"
   );
+}
+
+/**
+ * Everything one house produces, generated and then checked.
+ *
+ * This is what both the dashboard button and the batch command
+ * call, so a drawing downloaded by hand and one produced by an
+ * overnight run are the same file, and are held to the same
+ * standard. The report comes back with the drawings rather than
+ * being something a caller has to remember to ask for: nobody
+ * reviews these before they are issued, which is the point of
+ * generating them, so the checking has to be unavoidable.
+ */
+export function buildElevationPack(
+  house: HouseElevations,
+  info: ElevSheetInfo,
+): {
+  sides: Record<ElevSetSide, { spec: ElevationSpec; dxf: string; svg: string }>;
+  sheet: { dxf: string; svg: string };
+  report: CheckReport;
+} {
+  const specs = elevationSpecs(house);
+  const dxfs = {} as Record<ElevSetSide, string>;
+  for (const side of ELEVATION_SIDES) dxfs[side] = elevationDxf(specs[side]);
+
+  // One scale across the set, so the views can be compared.
+  const viewExtent = commonExtent(ELEVATION_SIDES.map((s) => dxfs[s]));
+
+  const sides = {} as Record<ElevSetSide, { spec: ElevationSpec; dxf: string; svg: string }>;
+  for (const side of ELEVATION_SIDES) {
+    sides[side] = {
+      spec: specs[side],
+      dxf: dxfs[side],
+      svg: dxfToSvg(dxfs[side], {
+        width: 1400,
+        height: 900,
+        theme: "paper",
+        viewExtent,
+      }),
+    };
+  }
+
+  const sheetDxf = buildElevationSheet(
+    ELEVATION_SIDES.map((s) => specs[s]),
+    info,
+  );
+  const sheet = {
+    dxf: sheetDxf,
+    svg: dxfToSvg(sheetDxf, { width: 1700, height: 1200, theme: "paper" }),
+  };
+
+  const report = checkElevations(
+    ELEVATION_SIDES.map((s) => ({ name: s, dxf: dxfs[s] })),
+    { name: "sheet", dxf: sheetDxf },
+  );
+
+  return { sides, sheet, report };
 }
 
 /** Every side, ready to preview or download. */

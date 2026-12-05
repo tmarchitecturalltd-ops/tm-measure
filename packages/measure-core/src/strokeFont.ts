@@ -133,7 +133,19 @@ const G: Record<string, Glyph> = {
   "]": [[[1, 7], [3, 7], [3, 0], [1, 0]]],
   "×": [[[0.8, 1.6], [3.2, 4.4]], [[0.8, 4.4], [3.2, 1.6]]],
   "=": [[[0.5, 2.2], [3.5, 2.2]], [[0.5, 3.8], [3.5, 3.8]]],
-  "@": [[[3.4, 2], [2.6, 1.4], [1.6, 1.8], [1.6, 3], [2.6, 3.6], [3.4, 3], [3.4, 1.4], [4, 1.4], [4, 5], [1, 6], [0, 4], [0, 2], [1, 0], [3, 0]]],
+  /*
+   * The at-sign, drawn with fewer strokes than it had.
+   *
+   * It was a fourteen-point path crowding an inner bowl against
+   * an outer ring, and in an email address set at 3 mm the two
+   * merged into a blob between the words either side of it. An
+   * open ring with a short tail and a plain bowl reads at that
+   * size and is still unmistakably an at-sign.
+   */
+  "@": [
+    [[3.6, 1.2], [2.4, 1.2], [2.0, 2.0], [2.4, 2.9], [3.4, 2.9], [3.6, 2.0], [3.6, 1.2]],
+    [[3.6, 1.2], [4.0, 1.6], [4.0, 4.4], [3.2, 5.4], [1.2, 5.4], [0.2, 4.2], [0.2, 2.0], [1.2, 0.6], [3.0, 0.6]],
+  ],
   "%": [[[0, 0], [4, 7]], [[0.3, 5.4], [1.5, 5.4], [1.5, 7], [0.3, 7], [0.3, 5.4]], [[2.5, 0], [3.7, 0], [3.7, 1.6], [2.5, 1.6], [2.5, 0]]],
   "'": [[[2, 6], [2, 7]]],
   '"': [[[1.4, 6], [1.4, 7]], [[2.6, 6], [2.6, 7]]],

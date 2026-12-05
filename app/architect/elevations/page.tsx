@@ -24,22 +24,32 @@
  */
 
 import Link from "next/link";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ELEVATION_SIDES,
-  elevationSet,
-  elevationSpecs,
-  buildElevationSheet,
-  commonExtent,
-  dxfToSvg,
+  buildElevationPack,
+  reportLines,
+  type CheckReport,
   type ElevSetSide,
   type ElevSheetInfo,
   type HouseElevations,
 } from "@tm-designs/measure-core";
 
+const ENDPOINT_KEY = "tm.architect.endpoint";
+const SECRET_KEY = "tm.architect.secret";
+
+/** A job as the Apps Script endpoint returns it. */
+type Job = {
+  jobId: string;
+  client: string;
+  address: string;
+  status: string;
+};
+
 type Generated = Record<ElevSetSide, { dxf: string; svg: string }> & {
   /** All four on one sheet, with the title block. */
   sheet: { dxf: string; svg: string };
+  report: CheckReport;
 };
 
 type ViewKey = ElevSetSide | "sheet";
@@ -79,6 +89,72 @@ export default function ElevationsPage() {
   const [side, setSide] = useState<ViewKey>("front");
   const [zoom, setZoom] = useState(1);
 
+  /*
+   * Which views to produce.
+   *
+   * All four is the normal case and the default; a single side is
+   * for when one face has been redrawn and only that one needs
+   * reissuing. Either way the whole set is generated, because the
+   * four have to agree with each other and checking that is most
+   * of what the gates do — the choice decides what is offered to
+   * download, not what gets drawn.
+   */
+  const [wanted, setWanted] = useState<"all" | ElevSetSide>("all");
+
+  /*
+   * The job this set belongs to, so the drawings can go back to it.
+   *
+   * Elevations generated against a project are worth keeping with
+   * the project; ones typed in to see what a size looks like are
+   * not. The picker is optional for that reason.
+   */
+  const [endpoint, setEndpoint] = useState("");
+  const [secret, setSecret] = useState("");
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobId, setJobId] = useState("");
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveNote, setSaveNote] = useState("");
+
+  useEffect(() => {
+    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
+    setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
+  }, []);
+
+  const post = useCallback(
+    async (body: Record<string, unknown>) => {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        body: JSON.stringify({ ...body, secret }),
+      });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || "The server refused that.");
+      return json;
+    },
+    [endpoint, secret],
+  );
+
+  const loadJobs = useCallback(async () => {
+    if (!endpoint) return;
+    try {
+      const json = await post({ action: "jobs" });
+      setJobs((json.jobs as Job[]) ?? []);
+    } catch (e) {
+      setSaveNote(e instanceof Error ? e.message : "Could not load the jobs.");
+      setSaveState("error");
+    }
+  }, [endpoint, post]);
+
+  useEffect(() => {
+    void loadJobs();
+  }, [loadJobs]);
+
+  /* Picking a job fills in the address, which is what the title
+     block wants and what somebody would otherwise retype. */
+  useEffect(() => {
+    const job = jobs.find((j) => j.jobId === jobId);
+    if (job?.address) setInfo((v) => ({ ...v, project: job.address }));
+  }, [jobId, jobs]);
+
   const set = useCallback(
     <K extends keyof HouseElevations>(key: K, value: HouseElevations[K]) => {
       setHouse((h) => ({ ...h, [key]: value }));
@@ -106,42 +182,24 @@ export default function ElevationsPage() {
         throw new Error("Storeys has to be between 1 and 4.");
       }
       await new Promise((r) => setTimeout(r, 0));
-      const built = elevationSet(house);
+
       /*
-       * One scale across the four previews.
+       * One call builds the views, the sheet and the report.
        *
-       * Fitted individually, a 6.2 m gable end fills the same box
-       * as an 8.4 m front and comes out larger on screen — two
-       * elevations of one house at two scales, which defeats the
-       * point of being able to compare them. The widest extent in
-       * the set is given to all of them.
+       * The batch command calls the same thing, so a drawing
+       * downloaded here and one produced by a scheduled run are
+       * the same file, checked the same way.
        */
-      const viewExtent = commonExtent(ELEVATION_SIDES.map((s) => built[s].dxf));
+      const pack = buildElevationPack(house, {
+        ...info,
+        project: info.project.trim() || "Untitled site",
+      });
       const next = {} as Generated;
       for (const s of ELEVATION_SIDES) {
-        next[s] = {
-          dxf: built[s].dxf,
-          svg: dxfToSvg(built[s].dxf, {
-            width: 1400,
-            height: 900,
-            theme: "paper",
-            viewExtent,
-          }),
-        };
+        next[s] = { dxf: pack.sides[s].dxf, svg: pack.sides[s].svg };
       }
-      /*
-       * The sheet is built from the same specs as the four views,
-       * so it cannot drift from what is previewed beside it.
-       */
-      const specs = elevationSpecs(house);
-      const sheetDxf = buildElevationSheet(
-        [specs.front, specs.rear, specs.left, specs.right],
-        { ...info, project: info.project.trim() || "Untitled site" },
-      );
-      next.sheet = {
-        dxf: sheetDxf,
-        svg: dxfToSvg(sheetDxf, { width: 1700, height: 1200, theme: "paper" }),
-      };
+      next.sheet = pack.sheet;
+      next.report = pack.report;
       setOut(next);
       setState("done");
     } catch (e) {
@@ -197,6 +255,57 @@ export default function ElevationsPage() {
       URL.revokeObjectURL(url);
     }
   }, [out, side, download]);
+
+  /**
+   * Put the drawings back on the job, in Drive.
+   *
+   * A set that lives only in a browser tab is one refresh from
+   * gone, and the next person to open the job has no way of
+   * knowing it was ever made. What goes up is the sheet, the
+   * views the person asked for, and the check report, so the job
+   * carries the evidence the drawings passed as well as the
+   * drawings.
+   */
+  const saveToJob = useCallback(async () => {
+    if (!out || !jobId) return;
+    setSaveState("saving");
+    setSaveNote("");
+    const toBase64 = (text: string) => {
+      const bytes = new TextEncoder().encode(text);
+      let binary = "";
+      for (const b of bytes) binary += String.fromCharCode(b);
+      return btoa(binary);
+    };
+    try {
+      const files: { name: string; body: string; mime: string }[] = [
+        { name: "elevations-sheet.dxf", body: out.sheet.dxf, mime: "application/dxf" },
+        { name: "elevations-sheet.svg", body: out.sheet.svg, mime: "image/svg+xml" },
+      ];
+      for (const s of wanted === "all" ? ELEVATION_SIDES : [wanted]) {
+        files.push({ name: `${s}-elevation.dxf`, body: out[s].dxf, mime: "application/dxf" });
+      }
+      files.push({
+        name: "elevation-checks.txt",
+        body: reportLines(out.report).join("\n"),
+        mime: "text/plain",
+      });
+
+      for (const f of files) {
+        await post({
+          action: "job_save",
+          id: jobId,
+          name: f.name,
+          base64: toBase64(f.body),
+          mimeType: f.mime,
+        });
+      }
+      setSaveNote(`${files.length} files saved to the job`);
+      setSaveState("saved");
+    } catch (e) {
+      setSaveNote(e instanceof Error ? e.message : "Could not save to the job.");
+      setSaveState("error");
+    }
+  }, [out, jobId, wanted, post]);
 
   const downloadAllDxf = useCallback(() => {
     if (!out) return;
@@ -281,6 +390,51 @@ export default function ElevationsPage() {
                 {["N", "NE", "E", "SE", "S", "SW", "W", "NW"].map((c) => (
                   <option key={c} value={c}>
                     {c}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {/* The job, and which views are wanted. Both optional:
+              a set typed in to see what a size looks like has no
+              project behind it and wants all four. */}
+          <div className="mt-6 grid gap-4 border-t border-outline-variant/20 pt-5 sm:grid-cols-2">
+            <label className="block">
+              <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                Project
+              </span>
+              <select
+                value={jobId}
+                onChange={(e) => setJobId(e.target.value)}
+                className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+              >
+                <option value="">Not attached to a job</option>
+                {jobs.map((j) => (
+                  <option key={j.jobId} value={j.jobId}>
+                    {j.address || j.client || j.jobId}
+                  </option>
+                ))}
+              </select>
+              {!endpoint && (
+                <span className="mt-1 block text-xs text-on-surface-variant">
+                  Set the Apps Script endpoint on the dashboard to list jobs.
+                </span>
+              )}
+            </label>
+            <label className="block">
+              <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                Views to issue
+              </span>
+              <select
+                value={wanted}
+                onChange={(e) => setWanted(e.target.value as "all" | ElevSetSide)}
+                className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+              >
+                <option value="all">All four elevations</option>
+                {ELEVATION_SIDES.map((s) => (
+                  <option key={s} value={s}>
+                    {LABEL[s]} only
                   </option>
                 ))}
               </select>
@@ -382,6 +536,42 @@ export default function ElevationsPage() {
           </div>
         </section>
 
+        {/* ── What the checks found ──────────────────────────────
+            These drawings are issued without anyone reviewing
+            them first, so the gates run on every pack and what
+            they find is put in front of the person about to
+            download it, passing or not. */}
+        {out && (
+          <section
+            className={`rounded-xl border p-5 ${
+              out.report.passed
+                ? "border-outline-variant/30 bg-surface-container-low"
+                : "border-error/50 bg-error-container/20"
+            }`}
+          >
+            <p className="font-label text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+              Checks
+            </p>
+            <p className="mt-1 text-sm font-bold">
+              {out.report.passed
+                ? `All ${out.report.results.length} checks passed — ready to issue`
+                : `${out.report.failures.length} of ${out.report.results.length} checks failed — do not issue`}
+            </p>
+            <ul className="mt-3 space-y-1 text-xs">
+              {out.report.results.map((r) => (
+                <li key={r.id} className={r.passed ? "text-on-surface-variant" : "text-error"}>
+                  <span className="font-bold">{r.passed ? "PASS" : "FAIL"}</span> {r.title}
+                  {r.problems.map((p) => (
+                    <span key={p} className="mt-0.5 block pl-10 text-error">
+                      {p}
+                    </span>
+                  ))}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {out && (
           <section className="rounded-xl border border-outline-variant/30 bg-surface-container-low p-5">
             {/* Side switcher. The four are always generated together,
@@ -478,6 +668,28 @@ export default function ElevationsPage() {
               >
                 Sheet as SVG
               </button>
+              {jobId && (
+                <button
+                  type="button"
+                  onClick={saveToJob}
+                  disabled={saveState === "saving"}
+                  className="rounded-full border border-primary px-5 py-2 text-xs font-bold uppercase tracking-widest text-primary disabled:opacity-60"
+                >
+                  {saveState === "saving" ? "Saving…" : "Save to the job"}
+                </button>
+              )}
+            </div>
+            {saveNote && (
+              <p
+                className={`mt-3 text-xs font-bold ${
+                  saveState === "error" ? "text-error" : "text-primary"
+                }`}
+                role={saveState === "error" ? "alert" : undefined}
+              >
+                {saveNote}
+              </p>
+            )}
+            <div className="hidden">
             </div>
           </section>
         )}
