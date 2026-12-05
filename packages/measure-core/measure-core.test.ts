@@ -4107,7 +4107,7 @@ test("the title carries the orientation, the scale and a bar", () => {
   const texts = textsOf(rows).join(" | ");
   assert.match(texts, /FRONT ELEVATION \(SOUTH-WEST\)/);
   assert.match(texts, /1:100 @ A3/);
-  assert.match(texts, /5 m/);
+  assert.match(texts, /metres/);
 });
 
 test("materials are named by leader rather than left to guesswork", () => {
@@ -4115,6 +4115,7 @@ test("materials are named by leader rather than left to guesswork", () => {
   assert.match(texts, /roof tiles/i);
   assert.match(texts, /brickwork/i);
   assert.match(texts, /double-glazed/i);
+  assert.match(texts, /Gutter 100 wide/);
 });
 
 test("rainwater goods and the soil vent are drawn and named", () => {

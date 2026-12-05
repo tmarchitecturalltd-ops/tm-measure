@@ -512,7 +512,20 @@ export function buildElevationView(spec: ElevationSpec): {
     out.push(
       line("A-ELEV-SERV", [x, 0], [x, spec.eavesM - mm(265)]),
       line("A-ELEV-SERV", [x + 0.1, 0], [x + 0.1, spec.eavesM - mm(265)]),
-      text("A-ELEV-ANNO", [x + 0.18, 0.6], 110, "RWP"),
+      // A shoe at the foot, where the pipe meets the gully.
+      line("A-ELEV-SERV", [x, 0.25], [x - 0.12, 0.05]),
+      line("A-ELEV-SERV", [x + 0.1, 0.25], [x - 0.02, 0.05]),
+    );
+    /*
+     * The label goes to whichever side has the sheet, not the wall.
+     *
+     * A downpipe sits a few hundred millimetres in from the corner,
+     * so a label always written to its right runs into the
+     * brickwork on the right-hand pipe and is unreadable.
+     */
+    const nearRight = x > W / 2;
+    out.push(
+      text("A-ELEV-ANNO", [nearRight ? x - 0.62 : x + 0.22, 0.6], 110, "RWP"),
     );
   }
   if (spec.svpAt != null) {
@@ -660,6 +673,13 @@ export function buildElevationView(spec: ElevationSpec): {
     m.walls ?? "Facing brickwork to match existing",
     "left",
   );
+  // The rainwater goods, with the practice's own sizes on them.
+  leader(
+    [W * 0.14, spec.eavesM - mm(230)],
+    [-1.4, spec.eavesM + 0.45],
+    "Gutter 100 wide × 65 deep on 200 fascia, 68 dia. RWP",
+    "left",
+  );
   // The window callout points at a real opening, low on the face.
   const lowest = [...spec.openings]
     .filter((op) => op.kind !== "door")
@@ -733,9 +753,14 @@ export function buildElevationView(spec: ElevationSpec): {
   const by = -2.7;
   out.push(line("A-ELEV-DIMS", [0, by], [5, by]));
   for (let i = 0; i <= 5; i += 1) {
-    out.push(line("A-ELEV-DIMS", [i, by - (i % 5 === 0 ? 0.18 : 0.1)], [i, by + (i % 5 === 0 ? 0.18 : 0.1)]));
+    const tall = i % 5 === 0;
+    out.push(
+      line("A-ELEV-DIMS", [i, by - (tall ? 0.18 : 0.1)], [i, by + (tall ? 0.18 : 0.1)]),
+    );
+    // Every metre numbered, so the bar can be read and not just seen.
+    out.push(text("A-ELEV-DIMS", [i - 0.07, by + 0.28], 95, `${i}`));
   }
-  out.push(text("A-ELEV-DIMS", [5.1, by - 0.05], 110, "5 m"));
+  out.push(text("A-ELEV-DIMS", [5.25, by - 0.05], 110, "metres"));
 
   return {
     rows: out,

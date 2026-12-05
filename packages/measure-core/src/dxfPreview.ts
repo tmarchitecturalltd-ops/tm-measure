@@ -108,9 +108,16 @@ export function parseDxf(dxf: string): DxfParsed {
  * the preview and Charlie's screen agree, and "the red bit" means
  * the same thing in both.
  */
-function colourFor(layer: string): string {
+function colourFor(layer: string, theme: "dark" | "paper" = "dark"): string {
   // Dimensions green, annotation red, geometry white — the same
   // convention the DXF layers carry, so the preview and CAD agree.
+  if (theme === "paper") {
+    if (/-DIMS/.test(layer)) return "#1f6f3f";
+    if (/-NOTES|-COMPLIANCE/.test(layer)) return "#b00020";
+    if (/-ELEV-NEW|-PROP-WALLS|-PROP-OPENINGS|-BEAMS/.test(layer)) return "#c0392b";
+    if (/-HATCH/.test(layer)) return "#6b7280";
+    return "#111111";
+  }
   if (/-DIMS/.test(layer)) return "#4ade80";
   if (/-NOTES|-COMPLIANCE/.test(layer)) return "#ff4d4d";
   if (/-ELEV-NEW|-PROP-WALLS|-PROP-OPENINGS|-BEAMS/.test(layer)) return "#ff8f8f";
@@ -134,6 +141,15 @@ export type DxfSvgOptions = {
    * being true the moment the view is resized.
    */
   scaleBar?: boolean;
+  /**
+   * "dark" is the dashboard's screen preview; "paper" is a drawing.
+   *
+   * On paper the linework and the text are near-black on white, so
+   * the file survives being printed, pasted into a document or
+   * opened by something that supplies its own white page — none of
+   * which are safe for white text.
+   */
+  theme?: "dark" | "paper";
 };
 
 /**
@@ -147,7 +163,8 @@ export function dxfToSvg(dxf: string, opts: DxfSvgOptions = {}): string {
   const { lines, texts, bounds } = parseDxf(dxf);
   const width = opts.width ?? 1200;
   const height = opts.height ?? 800;
-  const bg = opts.background ?? "#13161a";
+  const theme = opts.theme ?? "dark";
+  const bg = opts.background ?? (theme === "paper" ? "#ffffff" : "#13161a");
 
   const keep = opts.layerFilter ?? (() => true);
   const ls = lines.filter((l) => keep(l.layer));
@@ -170,16 +187,44 @@ export function dxfToSvg(dxf: string, opts: DxfSvgOptions = {}): string {
   // whatever scale the fit landed on.
   const stroke = Math.max(w, h) / 1400;
 
+  /*
+   * ── Why y is negated here rather than flipped at the group ──────
+   *
+   * DXF y is up and SVG y is down. Flipping the whole drawing with
+   * one `scale(1 -1)` on a group is tidy, but it turns every label
+   * upside down, so each piece of text then needed its own
+   * `transform="translate(…) scale(1 -1)"` with x and y left at
+   * zero. Several renderers that are not browsers -- CAD importers,
+   * and the converters behind "insert picture" -- honour transforms
+   * on shapes but place `<text x="0" y="0">` at the origin and
+   * leave it there, off the edge of the view. The drawing arrives
+   * complete and apparently wordless.
+   *
+   * Negating y as each entity is written costs one subtraction and
+   * leaves text as plain x/y with no transform at all, which every
+   * renderer handles.
+   */
   const body: string[] = [];
   for (const l of ls) {
     body.push(
-      `<line x1="${l.x1.toFixed(1)}" y1="${l.y1.toFixed(1)}" x2="${l.x2.toFixed(1)}" y2="${l.y2.toFixed(1)}" stroke="${colourFor(l.layer)}" stroke-width="${stroke.toFixed(2)}" />`,
+      `<line x1="${l.x1.toFixed(1)}" y1="${(-l.y1).toFixed(1)}" x2="${l.x2.toFixed(1)}" y2="${(-l.y2).toFixed(1)}" stroke="${colourFor(l.layer, theme)}" stroke-width="${stroke.toFixed(2)}" />`,
     );
   }
+  /*
+   * The font is named "monospace" and nothing else.
+   *
+   * It used to ask for "ui-monospace, monospace". `ui-monospace` is
+   * a CSS generic that only browsers know; a renderer that treats
+   * the list as literal family names looks for a font actually
+   * called "ui-monospace", fails, and drops the run rather than
+   * falling through to the generic behind it. That is the other
+   * half of why a downloaded copy of this file can come out with
+   * every line in place and not one word on it.
+   */
   for (const t of ts) {
     if (!t.value) continue;
     body.push(
-      `<text x="0" y="0" transform="translate(${t.x.toFixed(1)} ${t.y.toFixed(1)}) scale(1 -1)" font-family="ui-monospace, monospace" font-size="${t.h.toFixed(1)}" fill="${colourFor(t.layer)}">${esc(t.value)}</text>`,
+      `<text x="${t.x.toFixed(1)}" y="${(-t.y).toFixed(1)}" font-family="monospace" font-size="${t.h.toFixed(1)}" fill="${colourFor(t.layer, theme)}" xml:space="preserve">${esc(t.value)}</text>`,
     );
   }
 
@@ -197,19 +242,20 @@ export function dxfToSvg(dxf: string, opts: DxfSvgOptions = {}): string {
     const x0 = minX + pad * 0.5;
     const y0 = minY + pad * 0.5;
     const tick = Math.max(h / 90, 60);
-    const col = "#b9c0c8";
+    const col = theme === "paper" ? "#333333" : "#b9c0c8";
+    const sw = (stroke * 2).toFixed(2);
     body.push(
-      `<line x1="${x0}" y1="${y0}" x2="${x0 + barMm}" y2="${y0}" stroke="${col}" stroke-width="${(stroke * 2).toFixed(2)}" />`,
-      `<line x1="${x0}" y1="${y0 - tick / 2}" x2="${x0}" y2="${y0 + tick / 2}" stroke="${col}" stroke-width="${(stroke * 2).toFixed(2)}" />`,
-      `<line x1="${x0 + barMm}" y1="${y0 - tick / 2}" x2="${x0 + barMm}" y2="${y0 + tick / 2}" stroke="${col}" stroke-width="${(stroke * 2).toFixed(2)}" />`,
-      `<text x="0" y="0" transform="translate(${x0} ${y0 + tick}) scale(1 -1)" font-family="ui-monospace, monospace" font-size="${(tick * 1.4).toFixed(0)}" fill="${col}">${barMm / 1000} m</text>`,
+      `<line x1="${x0}" y1="${-y0}" x2="${x0 + barMm}" y2="${-y0}" stroke="${col}" stroke-width="${sw}" />`,
+      `<line x1="${x0}" y1="${-(y0 - tick / 2)}" x2="${x0}" y2="${-(y0 + tick / 2)}" stroke="${col}" stroke-width="${sw}" />`,
+      `<line x1="${x0 + barMm}" y1="${-(y0 - tick / 2)}" x2="${x0 + barMm}" y2="${-(y0 + tick / 2)}" stroke="${col}" stroke-width="${sw}" />`,
+      `<text x="${x0.toFixed(1)}" y="${(-(y0 + tick)).toFixed(1)}" font-family="monospace" font-size="${(tick * 1.4).toFixed(0)}" fill="${col}">${barMm / 1000} m</text>`,
     );
   }
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX.toFixed(1)} ${(-(minY + h)).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}">`,
     `<rect x="${minX.toFixed(1)}" y="${(-(minY + h)).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${bg}"/>`,
-    `<g transform="scale(1 -1)">`,
+    `<g>`,
     ...body,
     `</g>`,
     `</svg>`,
