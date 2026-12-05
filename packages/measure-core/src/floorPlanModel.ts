@@ -84,11 +84,40 @@ export type FpStair = {
   z0: number;
   widthM: number;
   lengthM: number;
-  /** Which way the flight rises on the page. */
+  /**
+   * Which way the flight rises, as a physical fact.
+   *
+   * The same flight appears on both plans and rises the same way
+   * on each; what changes is the floor you are standing on. The
+   * ground floor plan had it rising one way and the first floor
+   * the other, which is a staircase that cannot exist.
+   */
   direction: "up-north" | "up-south" | "up-east" | "up-west";
+  /**
+   * UP on the floor you climb from, DN on the floor you arrive at.
+   *
+   * Both plans show the same flight. Labelling both UP leaves a
+   * reader on the first floor looking at a stair that apparently
+   * goes up again, which on a two-storey house is a drop.
+   */
+  label: "UP" | "DN";
   treads: number;
   status: WorkStatus;
 };
+
+/**
+ * Treads for a flight of a given length.
+ *
+ * A domestic going is 220 to 300 mm and the practice works to
+ * 250, which with a 2.6 m floor-to-floor gives thirteen risers
+ * and twelve treads — the standard arrangement here. Deriving it
+ * from the length means a shorter hall produces a steeper flight
+ * that is still within Part K rather than thirteen treads
+ * squeezed into whatever space is left.
+ */
+export function treadsFor(lengthM: number, goingM = 0.25): number {
+  return Math.max(9, Math.min(16, Math.round(lengthM / goingM)));
+}
 
 export type FloorPlan = {
   /** GROUND FLOOR PLAN, FIRST FLOOR PLAN … */
@@ -100,6 +129,15 @@ export type FloorPlan = {
   openings: FpOpening[];
   rooms: FpRoom[];
   stairs: FpStair[];
+  /**
+   * Rooflights over, drawn dashed because they are above the cut.
+   *
+   * A note saying "2 no. rooflights over" with nothing to point
+   * at is a promise; two dashed rectangles in the roof zone with
+   * the note against one of them is something a builder can set
+   * out and an officer can count.
+   */
+  rooflights?: { x0: number; z0: number; x1: number; z1: number }[];
   /** Notes with a leader, for steels, rooflights and drainage. */
   notes?: { at: Pt2; text: string; status: WorkStatus }[];
 };
@@ -272,13 +310,15 @@ export function housePlans(house: HousePlan): FloorPlan[] {
         },
       );
       if (house.storeys > 1) {
+        const flight = Math.min(3.6, iz1 - splitZ);
         stairs.push({
           x0: ix0 + 0.05,
           z0: splitZ - 0.4,
           widthM: hallW - 0.1,
-          lengthM: Math.min(3.6, iz1 - splitZ),
+          lengthM: flight,
           direction: "up-south",
-          treads: 13,
+          label: "UP",
+          treads: treadsFor(flight),
           status: "existing",
         });
       }
@@ -321,13 +361,16 @@ export function housePlans(house: HousePlan): FloorPlan[] {
         external: false,
         status: "existing",
       });
+      const flight = Math.min(3.6, iz1 - splitZ);
       stairs.push({
         x0: ix0 + 0.05,
         z0: splitZ - 0.4,
         widthM: hallW - 0.1,
-        lengthM: Math.min(3.6, iz1 - splitZ),
-        direction: "up-north",
-        treads: 13,
+        lengthM: flight,
+        // The same flight, seen from the top: it goes down.
+        direction: "up-south",
+        label: "DN",
+        treads: treadsFor(flight),
         status: "existing",
       });
     }
@@ -498,13 +541,47 @@ export function proposedExtension(
     status: "proposed",
   });
 
+  /*
+   * Rooflights drawn where they go, and the note pointing at one.
+   *
+   * Set out across the new roof with the same gap between them as
+   * from the walls, which is how they would actually be framed
+   * between the rafters, and kept clear of the middle of the room
+   * so the note's leader does not cross the room's own label.
+   */
+  const count = ext.rooflights ?? 2;
+  const rooflights: NonNullable<FloorPlan["rooflights"]> = [];
+  if (count > 0) {
+    const inset = 0.6;
+    const span = extW - inset * 2;
+    const each = span / (count + (count - 1) * 0.35);
+    for (let i = 0; i < count; i += 1) {
+      const x = offset + inset + i * each * 1.35;
+      rooflights.push({
+        x0: x,
+        z0: z0 + 0.5,
+        x1: x + each,
+        z1: z0 + Math.min(1.2, ext.depthM * 0.35) + 0.5,
+      });
+    }
+    notes.push({
+      // On the edge of the first rooflight, not in mid-air.
+      at: { x: rooflights[0].x1, z: (rooflights[0].z0 + rooflights[0].z1) / 2 },
+      text: `${count} no. rooflights over`,
+      status: "proposed",
+    });
+  }
+
+  /*
+   * The downpipe note lands on the corner it serves.
+   *
+   * It was anchored 400 mm in from the corner at an arbitrary
+   * depth, so the leader started in the middle of the new room
+   * and pointed at nothing. A rainwater pipe goes on the external
+   * corner, and that is where the leader starts.
+   */
   notes.push({
-    at: { x: offset + extW / 2, z: z0 + ext.depthM * 0.45 },
-    text: `${ext.rooflights ?? 2} no. rooflights over`,
-    status: "proposed",
-  });
-  notes.push({
-    at: { x: offset + extW - 0.4, z: z0 + 0.3 },
+    at: { x: offset + extW, z: z0 + 0.25 },
     text: "New RWP to soakaway, min. 5 m from building",
     status: "proposed",
   });
@@ -516,6 +593,7 @@ export function proposedExtension(
     walls,
     openings,
     rooms,
+    rooflights,
     notes,
   };
 }

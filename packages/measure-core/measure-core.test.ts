@@ -82,9 +82,15 @@ import {
   housePlans,
   proposedExtension,
   roomArea,
+  treadsFor,
   type FloorPlan,
 } from "./src/floorPlanModel.ts";
-import { buildFloorPlanView, floorPlanDxf, planLayerRows } from "./src/floorPlanSheet.ts";
+import {
+  buildFloorPlanView,
+  buildPlanSheet,
+  floorPlanDxf,
+  planLayerRows,
+} from "./src/floorPlanSheet.ts";
 import { checkFloorPlans } from "./src/floorPlanChecks.ts";
 import {
   classifyWalls,
@@ -5450,8 +5456,16 @@ test("the plan drawing carries the whole standard", () => {
     assert.ok(texts.some((t) => /m2$/.test(t)), `${plan.name}: no areas`);
     assert.ok(texts.includes(plan.name.toUpperCase()), `${plan.name}: no title`);
   }
-  // Stairs get their direction, which is the point of drawing them.
-  assert.ok(textsOf(buildFloorPlanView(PLANS[1]).rows).includes("UP"));
+  /*
+   * The same flight, labelled for the floor you are standing on.
+   * Both plans showing UP would mean a stair that goes up from
+   * the first floor too, which on a two-storey house is a drop.
+   */
+  assert.ok(textsOf(buildFloorPlanView(PLANS[0]).rows).includes("UP"));
+  assert.ok(textsOf(buildFloorPlanView(PLANS[1]).rows).includes("DN"));
+  assert.ok(!textsOf(buildFloorPlanView(PLANS[1]).rows).includes("UP"));
+  // And it rises the same way on both, because it is one stair.
+  assert.equal(PLANS[0].stairs[0].direction, PLANS[1].stairs[0].direction);
 });
 
 test("the plan's lineweight hierarchy means something", () => {
@@ -5704,4 +5718,174 @@ test("a sheet with two plans on it splits into two", () => {
   assert.equal(split[1].length, 4);
   // One plan stays one plan.
   assert.equal(splitStoreys(classifyWalls(plan(0))).length, 1);
+});
+
+test("the stair is set out to proportions anyone could build", () => {
+  for (const plan of [...PLANS, ...housePlans({ widthM: 6.0, depthM: 9.0, storeys: 2 })]) {
+    for (const st of plan.stairs) {
+      const going = st.lengthM / st.treads;
+      // Part K domestic: a going between 220 and 300.
+      assert.ok(
+        going >= 0.22 && going <= 0.3,
+        `${plan.name}: a going of ${(going * 1000).toFixed(0)}`,
+      );
+      assert.ok(st.treads >= 9 && st.treads <= 16, `${st.treads} treads`);
+      assert.ok(st.widthM >= 0.8, `a stair ${(st.widthM * 1000).toFixed(0)} wide`);
+    }
+  }
+  assert.equal(treadsFor(3.0), 12);
+  assert.equal(treadsFor(3.25), 13);
+  // Short flights get steeper rather than impossible.
+  assert.ok(treadsFor(1.5) >= 9);
+});
+
+test("extension leaders land on something", () => {
+  /*
+   * A leader has to start on the thing it names. The rooflight
+   * note pointed into mid-air and the downpipe note started in
+   * the middle of the new room.
+   */
+  const notes = PROPOSED.notes ?? [];
+  const lights = PROPOSED.rooflights ?? [];
+  assert.equal(lights.length, 2, "the rooflights should be drawn, not just named");
+
+  const rooflightNote = notes.find((n) => /rooflight/i.test(n.text))!;
+  assert.ok(
+    lights.some(
+      (l) =>
+        rooflightNote.at.x >= l.x0 - 0.01 &&
+        rooflightNote.at.x <= l.x1 + 0.01 &&
+        rooflightNote.at.z >= l.z0 - 0.01 &&
+        rooflightNote.at.z <= l.z1 + 0.01,
+    ),
+    "the rooflight note does not touch a rooflight",
+  );
+
+  // The downpipe note starts on an external wall line.
+  const rwp = notes.find((n) => /RWP/.test(n.text))!;
+  assert.ok(
+    PROPOSED.walls.some(
+      (w) =>
+        w.external &&
+        Math.abs(w.a.x - rwp.at.x) < 0.02 &&
+        Math.min(w.a.z, w.b.z) - 0.01 <= rwp.at.z &&
+        Math.max(w.a.z, w.b.z) + 0.01 >= rwp.at.z,
+    ),
+    "the downpipe note is not on a wall",
+  );
+
+  // The structural opening note sits on the wall it alters.
+  const steel = notes.find((n) => /structural opening/i.test(n.text))!;
+  assert.ok(Math.abs(steel.at.z) < 0.3, `the steel note is at z ${steel.at.z}`);
+
+  // Rooflights are drawn dashed, being above the cut.
+  const rows = buildFloorPlanView(PROPOSED).rows;
+  assert.ok(rows.filter((r) => r.includes("A-ANNO-HATC")).length > 20);
+});
+
+test("the depth chain sums to the overall depth", () => {
+  const cases: FloorPlan[] = [
+    PLANS[0],
+    PLANS[1],
+    PROPOSED,
+    housePlans({ widthM: 5.4, depthM: 7.8, storeys: 1 })[0],
+    proposedExtension(housePlans({ widthM: 9.0, depthM: 7.0, storeys: 2 })[0], {
+      depthM: 4.0,
+      widthM: 5.0,
+      offsetM: 2.0,
+    }),
+  ];
+  for (const plan of cases) {
+    const at = buildFloorPlanView(plan)
+      .rows.filter((r) => r.startsWith("0\nTEXT"))
+      .map((r) => {
+        const p = r.split("\n");
+        return {
+          x: Number(p[p.indexOf("10") + 1]),
+          y: Number(p[p.indexOf("20") + 1]),
+          s: p[p.indexOf("1") + 1],
+        };
+      });
+    const overalls = at.filter((t) => /^\d+ overall$/.test(t.s));
+    // The depth one is the right-hand of the two.
+    const depth = overalls.reduce((a, b) => (a.x > b.x ? a : b));
+    const chain = at
+      .filter((t) => /^\d+$/.test(t.s) && t.x > depth.x - 2200 && t.x < depth.x)
+      .map((t) => Number(t.s));
+    assert.ok(chain.length >= 2, `${plan.name}: a depth chain of ${chain.length}`);
+    assert.equal(
+      chain.reduce((a, b) => a + b, 0),
+      Number(depth.s.split(" ")[0]),
+      `${plan.name}: ${chain.join("+")} against ${depth.s}`,
+    );
+  }
+});
+
+test("the plans sheet is one scale, bordered and titled", () => {
+  const sheet = buildPlanSheet([...PLANS, PROPOSED], {
+    project: "14 Alma Terrace, Farnham GU9 7QR",
+    title: "PROPOSED FLOOR PLANS",
+    drawingNumber: "TM-224-FP-01",
+    revision: "P2",
+    date: "2026-12-05",
+    paper: "A1",
+  });
+  const parsed = parseDxf(sheet);
+  const joined = parsed.texts.map((t) => t.value).join(" | ");
+
+  // The title block, populated.
+  assert.match(joined, /14 Alma Terrace/);
+  assert.match(joined, /PROPOSED FLOOR PLANS/);
+  assert.match(joined, /1:100 @ A1/);
+  assert.match(joined, /TM-224-FP-01/);
+  assert.match(joined, /TM Architectural Designs Ltd/);
+  assert.match(joined, /inquiries@tmdesignsltd\.com/);
+  // Stated once, not once per plan.
+  assert.equal(parsed.texts.filter((t) => /^1:100 @/.test(t.value)).length, 1);
+  // All three plans on it.
+  for (const name of ["GROUND FLOOR PLAN", "FIRST FLOOR PLAN", "PROPOSED GROUND FLOOR PLAN"]) {
+    assert.ok(parsed.texts.some((t) => t.value === name), `${name} is missing`);
+  }
+
+  // Nothing outside the border, where a plot would cut it.
+  const frame = parsed.lines.filter((l) => l.layer === "A-ANNO-TTLB");
+  const x0 = Math.min(...frame.map((l) => Math.min(l.x1, l.x2)));
+  const x1 = Math.max(...frame.map((l) => Math.max(l.x1, l.x2)));
+  const y0 = Math.min(...frame.map((l) => Math.min(l.y1, l.y2)));
+  const y1 = Math.max(...frame.map((l) => Math.max(l.y1, l.y2)));
+  for (const t of parsed.texts) {
+    const right = t.x + t.value.length * 0.59 * t.h;
+    assert.ok(t.x >= x0 && right <= x1, `"${t.value}" runs outside the border`);
+    assert.ok(t.y >= y0 && t.y <= y1, `"${t.value}" is off the sheet`);
+  }
+  for (const l of parsed.lines) {
+    assert.ok(
+      Math.min(l.x1, l.x2) >= x0 && Math.max(l.x1, l.x2) <= x1,
+      `a line on ${l.layer} crosses the border`,
+    );
+  }
+
+  // And nothing is clipped once it is rendered.
+  const svg = dxfToSvg(sheet, { width: 1900, height: 1100, theme: "paper" });
+  const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+  for (const m of svg.matchAll(/<polyline points="([^"]+)"/g)) {
+    for (const p of m[1].split(" ")) {
+      const [x, y] = p.split(",").map(Number);
+      assert.ok(x >= vx && x <= vx + vw && y >= vy && y <= vy + vh, `clipped at ${x},${y}`);
+    }
+  }
+});
+
+test("plans shown together are at one scale", () => {
+  const dxfs = [...PLANS, PROPOSED].map((p) => floorPlanDxf(p));
+  const viewExtent = commonExtent(dxfs);
+  const widths = dxfs.map(
+    (d) => /viewBox="([^"]+)"/.exec(dxfToSvg(d, { width: 1000, height: 760, viewExtent }))![1].split(" ")[2],
+  );
+  assert.equal(new Set(widths).size, 1, `plans at ${widths.join(", ")}`);
+  // Unfitted they genuinely differ, which is what this prevents.
+  const loose = dxfs.map(
+    (d) => /viewBox="([^"]+)"/.exec(dxfToSvg(d, { width: 1000, height: 760 }))![1].split(" ")[2],
+  );
+  assert.ok(new Set(loose).size > 1);
 });

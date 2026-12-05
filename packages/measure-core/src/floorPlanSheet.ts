@@ -26,6 +26,7 @@
  * without reading a key, which is the test.
  */
 
+import { rowsBounds, shiftRows, titleBlockRows, type ElevSheetInfo } from "./elevationTitleBlock.ts";
 import {
   roomArea,
   type FloorPlan,
@@ -384,25 +385,40 @@ function drawStairs(s: FloorPlan["stairs"][number]): Row[] {
   const cx = (s.x0 + x1) / 2;
   const cz = (s.z0 + z1) / 2;
   const up = s.direction === "up-north" ? -1 : 1;
+  /*
+   * The arrow runs the length of the flight, and the label sits
+   * on the first tread rather than against the stringer.
+   *
+   * Written beside the stair it landed on the partition wall and
+   * on the room label beyond it. On the flight itself, at the end
+   * you start from, it is unambiguous and has the full width of
+   * the stair to sit in. DN on the upper floor, because it is the
+   * same flight seen from the top.
+   */
+  const label = s.label ?? "UP";
   if (vertical) {
-    const tail = { x: cx, z: cz - up * d * 0.3 };
-    const head = { x: cx, z: cz + up * d * 0.3 };
+    const tail = { x: cx, z: cz - up * d * 0.34 };
+    const head = { x: cx, z: cz + up * d * 0.34 };
     out.push(
       line("A-ANNO-HATC", tail, head),
-      line("A-ANNO-HATC", head, { x: head.x - 0.1, z: head.z - up * 0.18 }),
-      line("A-ANNO-HATC", head, { x: head.x + 0.1, z: head.z - up * 0.18 }),
-      // Beside the flight, not written across the treads.
-      text("A-ANNO-TEXT", { x: x1 + 0.12, z: tail.z }, MIN_TEXT, "UP"),
+      line("A-ANNO-HATC", head, { x: head.x - 0.11, z: head.z - up * 0.2 }),
+      line("A-ANNO-HATC", head, { x: head.x + 0.11, z: head.z - up * 0.2 }),
+      text(
+        "A-ANNO-TEXT",
+        { x: cx - CHAR_W, z: tail.z - up * 0.26 },
+        MIN_TEXT,
+        label,
+      ),
     );
   } else {
     const dir = s.direction === "up-east" ? 1 : -1;
-    const tail = { x: cx - dir * w * 0.3, z: cz };
-    const head = { x: cx + dir * w * 0.3, z: cz };
+    const tail = { x: cx - dir * w * 0.34, z: cz };
+    const head = { x: cx + dir * w * 0.34, z: cz };
     out.push(
       line("A-ANNO-HATC", tail, head),
-      line("A-ANNO-HATC", head, { x: head.x - dir * 0.18, z: head.z - 0.1 }),
-      line("A-ANNO-HATC", head, { x: head.x - dir * 0.18, z: head.z + 0.1 }),
-      text("A-ANNO-TEXT", { x: tail.x, z: z1 + 0.22 }, MIN_TEXT, "UP"),
+      line("A-ANNO-HATC", head, { x: head.x - dir * 0.2, z: head.z - 0.11 }),
+      line("A-ANNO-HATC", head, { x: head.x - dir * 0.2, z: head.z + 0.11 }),
+      text("A-ANNO-TEXT", { x: tail.x - dir * 0.34, z: cz - 0.1 }, MIN_TEXT, label),
     );
   }
   return out;
@@ -554,6 +570,25 @@ export function buildFloorPlanView(
     if (r.fittings) out.push(...drawFittings(r.name, r.x0, r.z0, r.x1, r.z1));
   }
 
+  /*
+   * Rooflights over, dashed because they are above the cut plane.
+   *
+   * Anything over the section — a rooflight, a beam, a canopy —
+   * is shown dashed, which is the convention that lets a reader
+   * tell what is being cut through from what is above them.
+   */
+  for (const r of plan.rooflights ?? []) {
+    const c = [
+      { x: r.x0, z: r.z0 },
+      { x: r.x1, z: r.z0 },
+      { x: r.x1, z: r.z1 },
+      { x: r.x0, z: r.z1 },
+    ];
+    for (let i = 0; i < 4; i += 1) {
+      out.push(...dashed("A-ANNO-HATC", c[i], c[(i + 1) % 4], 0.12));
+    }
+  }
+
   // Notes with a leader, for steels, rooflights and drainage.
   for (const n of plan.notes ?? []) {
     const to = { x: plan.widthM + 1.2, z: n.at.z };
@@ -629,9 +664,53 @@ export function buildFloorPlanView(
     ),
   );
 
-  // And the depth, down the right-hand side.
+  /*
+   * ── The depth, in turn and overall ──────────────────────────
+   *
+   * There was only an overall figure down the side, so the depth
+   * of an extension, or of the rooms behind the front wall, could
+   * only be scaled off. The chain runs through the lines that
+   * actually set the building out — the faces of the external
+   * walls and the partitions that cross the depth — and the same
+   * rule applies as everywhere else: a stop within 350 mm of the
+   * one before it leaves the chain rather than being ticked and
+   * left blank, so what is printed sums to the total.
+   */
   const depth = zFront - zBack;
-  const dimX = W + (plan.notes?.length ? 9.5 : 1.2);
+  const chainX = W + (plan.notes?.length ? 9.2 : 1.1);
+  const dimX = chainX + 1.5;
+
+  const crossings = plan.walls
+    .filter((w) => w.status !== "demolished" && Math.abs(w.a.z - w.b.z) < 0.01)
+    .flatMap((w) => [w.a.z - w.thicknessM / 2, w.a.z + w.thicknessM / 2]);
+  const zStops: number[] = [];
+  for (const z of [zBack, ...crossings, zFront].sort((a, b) => a - b)) {
+    if (z < zBack - 0.001 || z > zFront + 0.001) continue;
+    if (zStops.length && z - zStops[zStops.length - 1] < 0.35) {
+      if (Math.abs(z - zFront) < 0.001) zStops[zStops.length - 1] = zFront;
+      continue;
+    }
+    zStops.push(z);
+  }
+  if (Math.abs(zStops[0] - zBack) > 0.001) zStops.unshift(zBack);
+  if (Math.abs(zStops[zStops.length - 1] - zFront) > 0.001) zStops.push(zFront);
+
+  out.push(line("A-ANNO-DIMS", { x: chainX, z: zBack }, { x: chainX, z: zFront }));
+  for (const z of zStops) {
+    out.push(line("A-ANNO-DIMS", { x: chainX - 0.12, z }, { x: chainX + 0.12, z }));
+  }
+  for (let i = 0; i < zStops.length - 1; i += 1) {
+    const span = zStops[i + 1] - zStops[i];
+    out.push(
+      text(
+        "A-ANNO-DIMS",
+        { x: chainX + 0.18, z: (zStops[i] + zStops[i + 1]) / 2 },
+        T(MIN_TEXT),
+        (span * 1000).toFixed(0),
+      ),
+    );
+  }
+
   out.push(
     line("A-ANNO-DIMS", { x: dimX, z: zBack }, { x: dimX, z: zFront }),
     line("A-ANNO-DIMS", { x: dimX - 0.12, z: zBack }, { x: dimX + 0.12, z: zBack }),
@@ -646,7 +725,7 @@ export function buildFloorPlanView(
 
   /* ── North point ─────────────────────────────────────────────── */
 
-  const nx = W + 0.9;
+  const nx = dimX + 1.6;
   const nz = zBack - 1.0;
   out.push(
     line("A-ANNO-DIMS", { x: nx, z: nz + 0.75 }, { x: nx, z: nz - 0.75 }),
@@ -678,9 +757,108 @@ export function buildFloorPlanView(
 
   return {
     rows: out,
-    width: dimX + 12,
+    width: dimX + 14,
     height: barZ - zBack + 2.5,
   };
+}
+
+/**
+ * Several plans on one sheet, with a border and a title block.
+ *
+ * Laid out in a row and placed by their measured extents, which
+ * is the arrangement the elevation sheet uses. Plans are wider
+ * than they are tall once the notes are out to the right, so they
+ * go side by side rather than two by two, and the sheet grows to
+ * suit — the scale note says what it is true at and whoever plots
+ * it sets the paper.
+ *
+ * The views drop their own scale note, because the title block
+ * states it once, and letter up a quarter, because a plan reduced
+ * onto a sheet with two others is read from the same distance as
+ * one on its own.
+ */
+export function buildPlanSheet(plans: FloorPlan[], info: ElevSheetInfo): string {
+  const views = plans.map((p) =>
+    buildFloorPlanView(p, { scaleNote: false, textScale: 1.25 }),
+  );
+  const boxes = views.map((v) => rowsBounds(v.rows));
+  const gap = 3500;
+  const margin = 2500;
+
+  const body: string[] = [];
+  let cursor = margin;
+  let tallest = 0;
+  views.forEach((v, i) => {
+    const b = boxes[i];
+    body.push(...shiftRows(v.rows, cursor - b.x0, -margin - b.y1));
+    cursor += b.x1 - b.x0 + gap;
+    tallest = Math.max(tallest, b.y1 - b.y0);
+  });
+
+  const block = titleBlockRows(info, 0, 0);
+  const width = Math.max(cursor - gap + margin, block.width + margin * 2);
+  const height = margin * 2 + tallest + block.height + gap;
+
+  const border = [
+    line2("A-ANNO-TTLB", 0, 0, width, 0),
+    line2("A-ANNO-TTLB", width, 0, width, -height),
+    line2("A-ANNO-TTLB", width, -height, 0, -height),
+    line2("A-ANNO-TTLB", 0, -height, 0, 0),
+    line2("A-ANNO-TTLB", 600, -600, width - 600, -600),
+    line2("A-ANNO-TTLB", width - 600, -600, width - 600, -height + 600),
+    line2("A-ANNO-TTLB", width - 600, -height + 600, 600, -height + 600),
+    line2("A-ANNO-TTLB", 600, -height + 600, 600, -600),
+  ];
+
+  const layers = planLayerRows();
+  const titleLayer = [
+    pair(0, "LAYER"),
+    pair(2, "A-ANNO-TTLB"),
+    pair(70, 0),
+    pair(62, 7),
+    pair(6, "CONTINUOUS"),
+    pair(370, 35),
+  ];
+
+  return (
+    [
+      "0\nSECTION",
+      "2\nHEADER",
+      "9\n$INSUNITS",
+      "70\n4",
+      "0\nENDSEC",
+      "0\nSECTION",
+      "2\nTABLES",
+      "0\nTABLE",
+      "2\nLAYER",
+      `70\n${layers.filter((r) => r === "0\nLAYER").length + 1}`,
+      ...layers,
+      ...titleLayer,
+      "0\nENDTAB",
+      "0\nENDSEC",
+      "0\nSECTION",
+      "2\nENTITIES",
+      ...border,
+      ...body,
+      ...shiftRows(block.rows, width - 900, -height + 900),
+      "0\nENDSEC",
+      "0\nEOF",
+    ].join("\n") + "\n"
+  );
+}
+
+/** A line already in millimetres, for the sheet's own furniture. */
+function line2(layer: string, x0: number, y0: number, x1: number, y1: number): Row {
+  return [
+    pair(0, "LINE"),
+    pair(8, layer),
+    pair(10, x0.toFixed(1)),
+    pair(20, y0.toFixed(1)),
+    pair(30, "0.0"),
+    pair(11, x1.toFixed(1)),
+    pair(21, y1.toFixed(1)),
+    pair(31, "0.0"),
+  ].join("\n");
 }
 
 /** One plan as a complete DXF, layers and all. */

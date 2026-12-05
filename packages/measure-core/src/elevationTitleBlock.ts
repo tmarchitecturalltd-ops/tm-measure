@@ -75,7 +75,7 @@ function text(
 }
 
 /** Shift finished rows, in millimetres. */
-function shift(rows: string[], dx: number, dy: number): string[] {
+export function shiftRows(rows: string[], dx: number, dy: number): string[] {
   return rows.map((row) => {
     const parts = row.split("\n");
     for (let i = 0; i + 1 < parts.length; i += 2) {
@@ -99,7 +99,7 @@ const textWidth = (s: string, h: number) => s.length * 0.59 * h;
  * to the left of the building, so measuring their origins alone
  * understates the drawing by the length of the longest one.
  */
-function rowsBounds(rows: string[]): { x0: number; y0: number; x1: number; y1: number } {
+export function rowsBounds(rows: string[]): { x0: number; y0: number; x1: number; y1: number } {
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -307,7 +307,7 @@ export function buildElevationSheet(
     const left = margin + (c === 1 ? colW[0] + gap : 0);
     // Rows run down the sheet, so the first is the highest.
     const top = -(margin + (r === 1 ? rowH[0] + gap : 0));
-    body.push(...shift(v.rows, left - b.x0, top - b.y1));
+    body.push(...shiftRows(v.rows, left - b.x0, top - b.y1));
   });
 
   const sheetW = margin * 2 + colW[0] + gap + colW[1];
@@ -336,7 +336,7 @@ export function buildElevationSheet(
     line("A-ELEV-TITLE", [600, -height + 600], [600, -600]),
   ];
 
-  const placedBlock = shift(
+  const placedBlock = shiftRows(
     block.rows,
     width - 900,
     -height + 900,
