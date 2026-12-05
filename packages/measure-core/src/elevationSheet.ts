@@ -63,7 +63,23 @@ export type ElevSheetOpening = {
   /** Metres above finished ground level. */
   sillM: number;
   headM: number;
-  kind: "casement" | "fixed" | "sliding" | "door" | "bifold";
+  kind: "casement" | "fixed" | "sliding" | "door" | "bifold" | "sash";
+  /**
+   * A door's pattern, where it is not a plain flush leaf.
+   *
+   * "victorian" is the four-panel door with a fanlight over that
+   * most of the stock round here has, and the thing a client
+   * means when they say the door should match the house.
+   */
+  style?: "victorian";
+  /**
+   * Leaves in a sliding or folding set.
+   *
+   * A three-panel bifold and a four-panel one are different
+   * products at different prices, so the number is the client's
+   * to state rather than something derived from the width.
+   */
+  panels?: number;
   /** Which jamb the casement is hinged on, seen from outside. */
   hinge?: "left" | "right";
 };
@@ -373,10 +389,53 @@ function opening(o: ElevSheetOpening): Row[] {
     );
   }
 
+  /*
+   * ── A sash is divided across, not along ────────────────────
+   *
+   * A casement is a frame with vertical mullions in it. A sash
+   * is two leaves that slide past each other, so the line that
+   * matters is the meeting rail across the middle — draw it
+   * with mullions instead and you have drawn a casement and
+   * called it a sash, which is the sort of thing that gets
+   * built wrong.
+   */
+  if (o.kind === "sash") {
+    const mid = (o.sillM + o.headM) / 2;
+    out.push(
+      // The meeting rail, which is deeper than a glazing bar.
+      line("A-ELEV-GLAZ", [o.u0 + f, mid - mm(30)], [o.u1 - f, mid - mm(30)]),
+      line("A-ELEV-GLAZ", [o.u0 + f, mid + mm(30)], [o.u1 - f, mid + mm(30)]),
+    );
+    // Two over two: one bar in each sash, as the stock here has.
+    const bar = (o.u0 + o.u1) / 2;
+    out.push(
+      line("A-ELEV-GLAZ", [bar, o.sillM + f], [bar, mid - mm(30)]),
+      line("A-ELEV-GLAZ", [bar, mid + mm(30)], [bar, o.headM - f]),
+    );
+    // Horns on the upper sash, which is what dates it.
+    out.push(
+      line("A-ELEV-GLAZ", [o.u0 + f, mid - mm(90)], [o.u0 + f + mm(45), mid - mm(90)]),
+      line("A-ELEV-GLAZ", [o.u1 - f - mm(45), mid - mm(90)], [o.u1 - f, mid - mm(90)]),
+    );
+    return out;
+  }
+
+  /*
+   * Mullions, for the openings that have them.
+   *
+   * A sliding or folding set is divided by its own leaves and a
+   * door by its panels, and both were getting the generic
+   * mullions as well: a three-leaf bifold came out with three
+   * mullions and two leaf joints over the top of each other,
+   * reading as four panels. Only a casement or a fixed light is
+   * divided this way.
+   */
   const lights = Math.max(1, Math.round((o.u1 - o.u0) / 0.7));
-  for (let i = 1; i < lights; i += 1) {
-    const x = o.u0 + ((o.u1 - o.u0) * i) / lights;
-    out.push(line("A-ELEV-GLAZ", [x, o.sillM + f], [x, o.headM - f]));
+  if (o.kind === "casement" || o.kind === "fixed") {
+    for (let i = 1; i < lights; i += 1) {
+      const x = o.u0 + ((o.u1 - o.u0) * i) / lights;
+      out.push(line("A-ELEV-GLAZ", [x, o.sillM + f], [x, o.headM - f]));
+    }
   }
 
   /*
@@ -419,13 +478,37 @@ function opening(o: ElevSheetOpening): Row[] {
         ...dashed("A-ELEV-ANNO", [apexX, mid], [farX, o.headM - f], 0.1),
       );
     }
-  } else if ((o.kind === "sliding" || o.kind === "bifold") && !o.plain) {
-    const y = (o.sillM + o.headM) / 2;
-    out.push(
-      line("A-ELEV-ANNO", [o.u0 + 0.2, y], [o.u1 - 0.2, y]),
-      line("A-ELEV-ANNO", [o.u1 - 0.2, y], [o.u1 - 0.35, y + 0.08]),
-      line("A-ELEV-ANNO", [o.u1 - 0.2, y], [o.u1 - 0.35, y - 0.08]),
-    );
+  } else if (o.kind === "sliding" || o.kind === "bifold") {
+    /*
+     * ── The leaves, and separately the way it opens ────────────
+     *
+     * A folding set's leaf joints are the product: a three-panel
+     * bifold and a four-panel one are different things at
+     * different prices, and the drawing has to say which. They
+     * were never drawn — what looked like leaves was the generic
+     * mullion spacing landing near enough to pass, which is why
+     * a 2.7 m three-leaf set came out with four panels in it.
+     *
+     * The arrow is a different matter. That is notation about
+     * how the set works rather than part of it, so it goes in
+     * plain mode with the other indicators.
+     */
+    const leaves = o.panels ?? (o.kind === "bifold" ? 3 : 2);
+    for (let i = 1; i < leaves; i += 1) {
+      const x = o.u0 + ((o.u1 - o.u0) * i) / leaves;
+      out.push(
+        line("A-ELEV-GLAZ", [x - mm(25), o.sillM + f], [x - mm(25), o.headM - f]),
+        line("A-ELEV-GLAZ", [x + mm(25), o.sillM + f], [x + mm(25), o.headM - f]),
+      );
+    }
+    if (!o.plain) {
+      const y = (o.sillM + o.headM) / 2;
+      out.push(
+        line("A-ELEV-ANNO", [o.u0 + 0.2, y], [o.u1 - 0.2, y]),
+        line("A-ELEV-ANNO", [o.u1 - 0.2, y], [o.u1 - 0.35, y + 0.08]),
+        line("A-ELEV-ANNO", [o.u1 - 0.2, y], [o.u1 - 0.35, y - 0.08]),
+      );
+    }
   }
 
   /*
@@ -452,7 +535,48 @@ function opening(o: ElevSheetOpening): Row[] {
     }
   }
 
-  if (o.kind === "door" || o.kind === "bifold") {
+  if (o.kind === "door" && o.style === "victorian") {
+    /*
+     * ── Four panels and a fanlight ─────────────────────────
+     *
+     * The pattern on most of the stock round here: a transom
+     * near the head with a light over it, and four panels
+     * below in two pairs — a short pair at the top and a long
+     * pair beneath. Drawn as the door's own geometry rather
+     * than as decoration, so it survives into plain mode: it
+     * is what the door is, not a note about it.
+     */
+    const h = o.headM - o.sillM;
+    const transom = o.headM - Math.min(0.45, h * 0.2);
+    const inset = mm(110);
+    const midRail = o.sillM + h * 0.52;
+    const centre = (o.u0 + o.u1) / 2;
+
+    out.push(
+      // Transom, and the fanlight over it in three lights.
+      line("A-ELEV-GLAZ", [o.u0 + f, transom], [o.u1 - f, transom]),
+      line("A-ELEV-GLAZ", [o.u0 + f, transom - mm(50)], [o.u1 - f, transom - mm(50)]),
+      line("A-ELEV-GLAZ", [o.u0 + (o.u1 - o.u0) / 3, transom], [o.u0 + (o.u1 - o.u0) / 3, o.headM - f]),
+      line("A-ELEV-GLAZ", [o.u1 - (o.u1 - o.u0) / 3, transom], [o.u1 - (o.u1 - o.u0) / 3, o.headM - f]),
+    );
+
+    // The four panels, as inset rectangles.
+    const panel = (x0: number, y0: number, x1: number, y1: number) =>
+      out.push(
+        line("A-ELEV-GLAZ", [x0, y0], [x1, y0]),
+        line("A-ELEV-GLAZ", [x1, y0], [x1, y1]),
+        line("A-ELEV-GLAZ", [x1, y1], [x0, y1]),
+        line("A-ELEV-GLAZ", [x0, y1], [x0, y0]),
+      );
+    const top0 = midRail + inset;
+    const top1 = transom - mm(50) - inset;
+    const bot0 = o.sillM + inset;
+    const bot1 = midRail - inset;
+    panel(o.u0 + inset, top0, centre - inset / 2, top1);
+    panel(centre + inset / 2, top0, o.u1 - inset, top1);
+    panel(o.u0 + inset, bot0, centre - inset / 2, bot1);
+    panel(centre + inset / 2, bot0, o.u1 - inset, bot1);
+  } else if (o.kind === "door") {
     // A door reaches the ground; the panel below the rail is solid.
     const rail = o.sillM + (o.headM - o.sillM) * 0.38;
     out.push(line("A-ELEV-GLAZ", [o.u0 + f, rail], [o.u1 - f, rail]));
