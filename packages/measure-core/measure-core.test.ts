@@ -81,6 +81,7 @@ import {
 import { buildElevationSheet, titleBlockRows } from "./src/elevationTitleBlock.ts";
 import { commonExtent } from "./src/dxfPreview.ts";
 import { checkElevations, reportLines } from "./src/elevationChecks.ts";
+import { buildDrawingPack, headlineSvg, packSummary } from "./src/drawingPack.ts";
 import {
   housePlans,
   proposedExtension,
@@ -6510,4 +6511,219 @@ test("a garage exports the same drawing in every format", () => {
   }
   // Same geometry whichever way it is asked for.
   assert.equal(dxf, elevationDxf(garageFrontElevation()));
+});
+
+/* ── The pack both the button and the batch command build ───────── */
+
+const BRIEF_HOUSE = {
+  widthM: 8.4,
+  depthM: 6.2,
+  storeys: 2,
+  pitchDeg: 35,
+  roof: "gable" as const,
+  frontFaces: "S" as const,
+};
+const BRIEF_INFO = {
+  project: "14 Alma Terrace, Farnham",
+  drawingNumber: "TM-224-00",
+  revision: "P2",
+  date: "2026-12-05",
+  paper: "A1" as const,
+};
+
+test("a pack contains what its type asks for, and nothing else", () => {
+  const elevations = buildDrawingPack({
+    type: "elevations",
+    house: BRIEF_HOUSE,
+    info: BRIEF_INFO,
+  });
+  assert.ok(elevations.elevations, "no elevations in an elevations pack");
+  assert.equal(elevations.plans, undefined, "plans in an elevations pack");
+  assert.ok(elevations.files.some((f) => f.name === "front-elevation.dxf"));
+  assert.ok(elevations.files.some((f) => f.name === "elevations-sheet.dxf"));
+  assert.ok(!elevations.files.some((f) => /floor-plan/.test(f.name)));
+
+  const plans = buildDrawingPack({ type: "plans", house: BRIEF_HOUSE, info: BRIEF_INFO });
+  assert.ok(plans.plans, "no plans in a plans pack");
+  assert.equal(plans.elevations, undefined, "elevations in a plans pack");
+  assert.ok(plans.files.some((f) => f.name === "ground-floor-plan.dxf"));
+  assert.ok(plans.files.some((f) => f.name === "floor-plans-sheet.dxf"));
+  assert.ok(!plans.files.some((f) => /elevation/.test(f.name)));
+
+  const full = buildDrawingPack({ type: "full", house: BRIEF_HOUSE, info: BRIEF_INFO });
+  assert.ok(full.elevations && full.plans);
+  // Four views and a sheet, two floors and a sheet, in both formats,
+  // plus the report.
+  assert.equal(full.files.filter((f) => f.kind === "dxf").length, 5 + 3);
+  assert.equal(full.files.filter((f) => f.kind === "svg").length, 5 + 3);
+  assert.equal(full.files.filter((f) => f.kind === "txt").length, 1);
+
+  // An extension adds the proposed plan to the set.
+  const withExt = buildDrawingPack({
+    type: "plans",
+    house: BRIEF_HOUSE,
+    extension: { depthM: 3.5 },
+    info: BRIEF_INFO,
+  });
+  assert.ok(withExt.files.some((f) => f.name === "proposed-ground-floor-plan.dxf"));
+  assert.equal(withExt.plans!.items.length, 3);
+});
+
+test("file names are deterministic, so a re-run replaces", () => {
+  /*
+   * A job regenerated after a revision should overwrite the file
+   * it replaces rather than landing beside it under a slightly
+   * different name.
+   */
+  const brief = {
+    type: "full" as const,
+    house: BRIEF_HOUSE,
+    extension: { depthM: 3.5 },
+    info: BRIEF_INFO,
+  };
+  const a = buildDrawingPack(brief);
+  const b = buildDrawingPack(brief);
+  assert.deepEqual(
+    a.files.map((f) => f.name),
+    b.files.map((f) => f.name),
+  );
+  for (let i = 0; i < a.files.length; i += 1) {
+    assert.equal(a.files[i].body, b.files[i].body, `${a.files[i].name} is not deterministic`);
+  }
+  // No two files share a name.
+  const names = a.files.map((f) => f.name);
+  assert.equal(new Set(names).size, names.length, "a name is used twice");
+  // And every name is one a filesystem will take.
+  for (const n of names) assert.match(n, /^[a-z0-9-]+\.(dxf|svg|txt)$/);
+});
+
+test("a pack has one verdict over both sets of gates", () => {
+  const full = buildDrawingPack({
+    type: "full",
+    house: BRIEF_HOUSE,
+    extension: { depthM: 3.5 },
+    info: BRIEF_INFO,
+  });
+  assert.ok(full.report.passed, reportLines(full.report).join("\n"));
+  // Both families ran, and they are told apart in the report.
+  assert.ok(full.report.results.some((r) => r.id.startsWith("Elevations:")));
+  assert.ok(full.report.results.some((r) => r.id.startsWith("Plans:")));
+  for (const r of full.report.results) {
+    assert.match(r.title, /^(Elevations|Plans) — /, `${r.id} is not attributed`);
+  }
+  // Ids stay unique once prefixed, so the dashboard can key on them.
+  const ids = full.report.results.map((r) => r.id);
+  assert.equal(new Set(ids).size, ids.length);
+
+  // The report travels with the drawings.
+  const txt = full.files.find((f) => f.kind === "txt")!;
+  assert.match(txt.body, /All checks passed\./);
+  assert.match(txt.body, /14 Alma Terrace/);
+});
+
+test("the detail preset reaches the drawings in the pack", () => {
+  const plain = buildDrawingPack({
+    type: "elevations",
+    detailLevel: "plain",
+    house: BRIEF_HOUSE,
+    info: BRIEF_INFO,
+  });
+  const detailed = buildDrawingPack({
+    type: "elevations",
+    detailLevel: "detailed",
+    house: BRIEF_HOUSE,
+    info: BRIEF_INFO,
+  });
+  const texts = (p: typeof plain) =>
+    parseDxf(p.elevations!.sides.front.dxf).texts.map((t) => t.value).join(" | ");
+  assert.ok(!/RIDGE \+/.test(texts(plain)), "the plain pack is annotated");
+  assert.match(texts(detailed), /RIDGE \+/);
+  assert.match(texts(detailed), /overall/);
+  // And the gates follow the preset rather than the drawing.
+  assert.ok(plain.report.passed && detailed.report.passed);
+  assert.ok(
+    detailed.report.results.length > plain.report.results.length,
+    "the detailed pack should be held to more",
+  );
+});
+
+test("a pack that fails says which check and why", () => {
+  /*
+   * The dashboard shows the report before anyone downloads, so a
+   * failure has to name the gate and the problem rather than just
+   * going red.
+   */
+  const broken = buildDrawingPack({
+    type: "plans",
+    house: { ...BRIEF_HOUSE, widthM: 2.0, depthM: 2.0, storeys: 1 },
+    info: BRIEF_INFO,
+  });
+  assert.ok(!broken.report.passed, "a 2 x 2 m house should not pass");
+  assert.ok(broken.report.failures.length > 0);
+  for (const f of broken.report.failures) {
+    assert.ok(f.title.length > 10, "a failure with no title");
+    assert.ok(f.problems.length > 0, `${f.id} failed without saying why`);
+    for (const p of f.problems) assert.ok(p.length > 10, `"${p}" is not actionable`);
+  }
+  // The files are still written, with the report beside them.
+  assert.ok(broken.files.length > 2, "a failed pack should still be inspectable");
+  assert.match(broken.files.find((f) => f.kind === "txt")!.body, /checks failed/);
+  assert.match(packSummary(broken), /checks failed/);
+});
+
+test("every drawing in a pack renders and is exportable", () => {
+  const full = buildDrawingPack({
+    type: "full",
+    house: BRIEF_HOUSE,
+    extension: { depthM: 3.5 },
+    info: BRIEF_INFO,
+  });
+  for (const f of full.files) {
+    if (f.kind === "dxf") {
+      assert.ok(f.body.startsWith("0\nSECTION"), `${f.name}: no header`);
+      assert.ok(f.body.trimEnd().endsWith("EOF"), `${f.name}: no EOF`);
+      assert.match(f.body, /\$INSUNITS\n70\n4/, `${f.name}: not in millimetres`);
+      assert.ok(parseDxf(f.body).lines.length > 40, `${f.name}: nearly empty`);
+    }
+    if (f.kind === "svg") {
+      assert.ok(f.body.startsWith("<svg"), `${f.name}: not an SVG`);
+      assert.ok(f.body.includes("<polyline"), `${f.name}: nothing drawn`);
+      assert.ok(!f.body.includes("<text"), `${f.name}: labels should be strokes`);
+      // Nothing clipped by the fit.
+      const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(f.body)![1].split(" ").map(Number);
+      for (const m of f.body.matchAll(/<polyline points="([^"]+)"/g)) {
+        for (const p of m[1].split(" ")) {
+          const [x, y] = p.split(",").map(Number);
+          assert.ok(
+            x >= vx && x <= vx + vw && y >= vy && y <= vy + vh,
+            `${f.name}: clipped at ${x},${y}`,
+          );
+        }
+      }
+    }
+  }
+  // The headline is the sheet a reviewer looks at first.
+  assert.equal(headlineSvg(full), full.elevations!.sheet.svg);
+  assert.equal(
+    headlineSvg(buildDrawingPack({ type: "plans", house: BRIEF_HOUSE, info: BRIEF_INFO })),
+    buildDrawingPack({ type: "plans", house: BRIEF_HOUSE, info: BRIEF_INFO }).plans!.sheet.svg,
+  );
+});
+
+test("the title block is the same on views and on sheets", () => {
+  const full = buildDrawingPack({
+    type: "full",
+    house: BRIEF_HOUSE,
+    info: BRIEF_INFO,
+  });
+  for (const sheet of [full.elevations!.sheet.dxf, full.plans!.sheet.dxf]) {
+    const joined = parseDxf(sheet).texts.map((t) => t.value).join(" | ");
+    assert.match(joined, /14 Alma Terrace, Farnham/);
+    assert.match(joined, /TM-224-00/);
+    assert.match(joined, /\| P2 \|/);
+    assert.match(joined, /2026-12-05/);
+    assert.match(joined, /1:100 @ A1/);
+    assert.match(joined, /TM Architectural Designs Ltd/);
+    assert.match(joined, /inquiries@tmdesignsltd\.com/);
+  }
 });

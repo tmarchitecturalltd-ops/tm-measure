@@ -3,71 +3,74 @@
 /**
  * app/architect/elevations/page.tsx
  *
- * Four elevations of a house, from four numbers.
+ * A job's drawings, from the figures somebody quotes.
  *
- * ── Why this is its own page ──────────────────────────────────────
+ * ── Why this page does more than its path says ────────────────────
  *
- * Elevations were only ever produced as part of a sheet: either the
- * importer's, off a client's PDF, or the proposal tool's. Both are
- * the right place when there is a job to attach them to, and both
- * are the wrong place when somebody wants to see what a 8.4 by 6.2
- * two-storey would look like before anyone has sent anything. That
- * came up often enough to be worth a page.
+ * It started as elevations and now produces plans and full packs
+ * too. The URL stays what it is because it is in people's history
+ * and in at least one email; the heading says what it actually
+ * does. Renaming the route would cost more than the stale word in
+ * the path does.
  *
- * ── Everything happens here ───────────────────────────────────────
+ * ── One call, not three ───────────────────────────────────────────
  *
- * The geometry is built in the browser, so there is no endpoint to
- * configure, nothing to upload and nothing to wait for but the
- * drawing itself. Generating is still an explicit action with its
- * own states, because silently redrawing on every keystroke makes
- * it impossible to tell a slow draw from a broken one.
+ * Everything goes through buildDrawingPack, which is what the
+ * batch command calls. The page does not assemble views, sheets
+ * and gates itself — the moment it did, the drawing reviewed here
+ * and the one produced by an overnight run would start to differ,
+ * and nobody would know which was which.
  */
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ELEVATION_SIDES,
-  buildElevationPack,
+  buildDrawingPack,
+  packSummary,
   reportLines,
-  type CheckReport,
-  type ElevationStyle,
-  type ElevSetSide,
+  type DetailLevel,
+  type DrawingBrief,
+  type DrawingPack,
+  type DrawingType,
   type ElevSheetInfo,
   type HouseElevations,
 } from "@tm-designs/measure-core";
 
 const ENDPOINT_KEY = "tm.architect.endpoint";
 const SECRET_KEY = "tm.architect.secret";
+const RUNS_KEY = "tm.architect.runs";
 
 /** A job as the Apps Script endpoint returns it. */
-type Job = {
+type Job = { jobId: string; client: string; address: string; status: string };
+
+/** What a past run leaves behind, so it can be found again. */
+type RunRecord = {
+  at: string;
+  project: string;
   jobId: string;
-  client: string;
-  address: string;
-  status: string;
+  type: DrawingType;
+  detail: DetailLevel;
+  summary: string;
+  passed: boolean;
+  files: number;
+  savedToJob: boolean;
 };
 
-type Generated = Record<ElevSetSide, { dxf: string; svg: string }> & {
-  /** All four on one sheet, with the title block. */
-  sheet: { dxf: string; svg: string };
-  report: CheckReport;
-};
+const TYPES: { id: DrawingType; label: string; note: string }[] = [
+  { id: "elevations", label: "Elevations", note: "Four views and a sheet" },
+  { id: "plans", label: "Floor plans", note: "Each floor and a sheet" },
+  { id: "full", label: "Full pack", note: "Both, on one run" },
+];
 
-type ViewKey = ElevSetSide | "sheet";
+const DETAILS: { id: DetailLevel; label: string; note: string }[] = [
+  { id: "plain", label: "Plain", note: "House style: the building and a scale bar" },
+  { id: "modern", label: "Modern", note: "Plain, with the stock detail dropped too" },
+  { id: "detailed", label: "Detailed", note: "Levels, chains and callouts to build from" },
+];
 
-/* The sheet is last, because it is the thing you check once the
-   four views are right rather than the one you start from. */
-const VIEWS: ViewKey[] = [...ELEVATION_SIDES, "sheet"];
-
-const LABEL: Record<ViewKey, string> = {
-  front: "Front",
-  rear: "Rear",
-  left: "Left side",
-  right: "Right side",
-  sheet: "All four (sheet)",
-};
-
-export default function ElevationsPage() {
+export default function DrawingsPage() {
+  const [type, setType] = useState<DrawingType>("full");
+  const [detail, setDetail] = useState<DetailLevel>("plain");
   const [house, setHouse] = useState<HouseElevations>({
     widthM: 8.4,
     depthM: 6.2,
@@ -77,58 +80,37 @@ export default function ElevationsPage() {
     roof: "gable",
     frontFaces: "S",
   });
+  const [extensionDepth, setExtensionDepth] = useState(0);
   const [info, setInfo] = useState<ElevSheetInfo>({
     project: "",
     title: "PROPOSED ELEVATIONS",
-    drawingNumber: "TM-000-EL-01",
+    drawingNumber: "TM-000-00",
     revision: "P1",
     paper: "A3",
   });
+
   const [state, setState] = useState<"idle" | "working" | "done" | "error">("idle");
   const [error, setError] = useState("");
-  const [out, setOut] = useState<Generated | null>(null);
-  const [side, setSide] = useState<ViewKey>("front");
+  const [pack, setPack] = useState<DrawingPack | null>(null);
+  const [shown, setShown] = useState(0);
   const [zoom, setZoom] = useState(1);
 
-  /*
-   * Which views to produce.
-   *
-   * All four is the normal case and the default; a single side is
-   * for when one face has been redrawn and only that one needs
-   * reissuing. Either way the whole set is generated, because the
-   * four have to agree with each other and checking that is most
-   * of what the gates do — the choice decides what is offered to
-   * download, not what gets drawn.
-   */
-  const [wanted, setWanted] = useState<"all" | ElevSetSide>("all");
-
-  /*
-   * The drawing style, and plain is the default.
-   *
-   * Plain is what these drawings look like when they leave the
-   * office: the building, a scale bar and a title. The annotated
-   * version — levels, dimension chains, material callouts — is
-   * the one to ask for when somebody has to build from it.
-   */
-  const [style, setStyle] = useState<ElevationStyle>("plain");
-
-  /*
-   * The job this set belongs to, so the drawings can go back to it.
-   *
-   * Elevations generated against a project are worth keeping with
-   * the project; ones typed in to see what a size looks like are
-   * not. The picker is optional for that reason.
-   */
   const [endpoint, setEndpoint] = useState("");
   const [secret, setSecret] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobId, setJobId] = useState("");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveNote, setSaveNote] = useState("");
+  const [runs, setRuns] = useState<RunRecord[]>([]);
 
   useEffect(() => {
     setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
     setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
+    try {
+      setRuns(JSON.parse(window.localStorage.getItem(RUNS_KEY) ?? "[]"));
+    } catch {
+      setRuns([]);
+    }
   }, []);
 
   const post = useCallback(
@@ -176,15 +158,16 @@ export default function ElevationsPage() {
   /*
    * Generate, with the states a person can act on.
    *
-   * Drawing four elevations is a few hundred milliseconds of
-   * arithmetic, which is long enough to look broken and short
-   * enough that a spinner flashes. The yield before the work lets
-   * the "working" state paint, so the button always visibly
-   * responds to being pressed.
+   * A full pack is a second or so of arithmetic — long enough to
+   * look broken, short enough that a spinner flashes. The yield
+   * before the work lets the working state paint, so the button
+   * always visibly responds to being pressed.
    */
   const generate = useCallback(async () => {
     setState("working");
     setError("");
+    setSaveState("idle");
+    setSaveNote("");
     try {
       if (!(house.widthM > 1) || !(house.depthM > 1)) {
         throw new Error("Width and depth both need to be more than a metre.");
@@ -194,92 +177,96 @@ export default function ElevationsPage() {
       }
       await new Promise((r) => setTimeout(r, 0));
 
-      /*
-       * One call builds the views, the sheet and the report.
-       *
-       * The batch command calls the same thing, so a drawing
-       * downloaded here and one produced by a scheduled run are
-       * the same file, checked the same way.
-       */
-      const pack = buildElevationPack(
+      const brief: DrawingBrief = {
+        type,
+        detailLevel: detail,
         house,
-        { ...info, project: info.project.trim() || "Untitled site" },
-        { style },
-      );
-      const next = {} as Generated;
-      for (const s of ELEVATION_SIDES) {
-        next[s] = { dxf: pack.sides[s].dxf, svg: pack.sides[s].svg };
-      }
-      next.sheet = pack.sheet;
-      next.report = pack.report;
-      setOut(next);
+        extension: extensionDepth > 0 ? { depthM: extensionDepth } : undefined,
+        info: { ...info, project: info.project.trim() || "Untitled site" },
+      };
+      const built = buildDrawingPack(brief);
+      setPack(built);
+      setShown(0);
       setState("done");
+
+      const record: RunRecord = {
+        at: new Date().toISOString(),
+        project: brief.info.project,
+        jobId,
+        type,
+        detail,
+        summary: packSummary(built),
+        passed: built.report.passed,
+        files: built.files.length,
+        savedToJob: false,
+      };
+      setRuns((prev) => {
+        const next = [record, ...prev].slice(0, 20);
+        window.localStorage.setItem(RUNS_KEY, JSON.stringify(next));
+        return next;
+      });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not draw the elevations.");
+      setError(e instanceof Error ? e.message : "Could not produce the drawings.");
       setState("error");
     }
-  }, [house, info, style]);
+  }, [type, detail, house, extensionDepth, info, jobId]);
 
-  const download = useCallback(
-    (name: string, body: BlobPart, type: string) => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([body], { type }));
-      a.download = name;
-      a.click();
-      URL.revokeObjectURL(a.href);
-    },
-    [],
-  );
+  const download = useCallback((name: string, body: BlobPart, mime: string) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([body], { type: mime }));
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }, []);
+
+  const mimeFor = (kind: string) =>
+    kind === "dxf" ? "application/dxf" : kind === "svg" ? "image/svg+xml" : "text/plain";
 
   /*
-   * PNG is rendered from the SVG we already have.
-   *
-   * Drawing it a second time on a canvas would be a second
-   * implementation to keep in step; rasterising the SVG means the
-   * image is the drawing by construction.
+   * PNG is rasterised from the SVG already in hand rather than
+   * drawn again, so the image is the drawing by construction.
    */
-  const downloadPng = useCallback(async () => {
-    if (!out) return;
-    const svg = out[side].svg;
-    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-    try {
-      const img = new Image();
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve();
-        img.onerror = () => reject(new Error("Could not rasterise the drawing."));
-        img.src = url;
-      });
-      const canvas = document.createElement("canvas");
-      canvas.width = 2800;
-      canvas.height = 1800;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("No canvas available in this browser.");
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      canvas.toBlob((blob) => {
-        if (blob) download(`${side}-elevation.png`, blob, "image/png");
-      }, "image/png");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save a PNG.");
-      setState("error");
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }, [out, side, download]);
+  const downloadPng = useCallback(
+    async (name: string, svg: string) => {
+      const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+      try {
+        const img = new Image();
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error("Could not rasterise the drawing."));
+          img.src = url;
+        });
+        const canvas = document.createElement("canvas");
+        canvas.width = 3000;
+        canvas.height = 2000;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("No canvas available in this browser.");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          if (blob) download(name, blob, "image/png");
+        }, "image/png");
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Could not save a PNG.");
+        setState("error");
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    },
+    [download],
+  );
 
   /**
-   * Put the drawings back on the job, in Drive.
+   * Put the whole pack back on the job, in Drive.
    *
    * A set that lives only in a browser tab is one refresh from
    * gone, and the next person to open the job has no way of
-   * knowing it was ever made. What goes up is the sheet, the
-   * views the person asked for, and the check report, so the job
-   * carries the evidence the drawings passed as well as the
-   * drawings.
+   * knowing it was made. The report goes up with the drawings, so
+   * the job carries the evidence they passed as well.
    */
   const saveToJob = useCallback(async () => {
-    if (!out || !jobId) return;
+    if (!pack || !jobId) return;
     setSaveState("saving");
     setSaveNote("");
     const toBase64 = (text: string) => {
@@ -289,46 +276,62 @@ export default function ElevationsPage() {
       return btoa(binary);
     };
     try {
-      const files: { name: string; body: string; mime: string }[] = [
-        { name: "elevations-sheet.dxf", body: out.sheet.dxf, mime: "application/dxf" },
-        { name: "elevations-sheet.svg", body: out.sheet.svg, mime: "image/svg+xml" },
-      ];
-      for (const s of wanted === "all" ? ELEVATION_SIDES : [wanted]) {
-        files.push({ name: `${s}-elevation.dxf`, body: out[s].dxf, mime: "application/dxf" });
-      }
-      files.push({
-        name: "elevation-checks.txt",
-        body: reportLines(out.report).join("\n"),
-        mime: "text/plain",
-      });
-
-      for (const f of files) {
+      for (const f of pack.files) {
         await post({
           action: "job_save",
           id: jobId,
           name: f.name,
           base64: toBase64(f.body),
-          mimeType: f.mime,
+          mimeType: mimeFor(f.kind),
         });
       }
-      setSaveNote(`${files.length} files saved to the job`);
+      setSaveNote(`${pack.files.length} files saved to the job`);
       setSaveState("saved");
+      setRuns((prev) => {
+        const next = prev.map((r, i) => (i === 0 ? { ...r, savedToJob: true } : r));
+        window.localStorage.setItem(RUNS_KEY, JSON.stringify(next));
+        return next;
+      });
     } catch (e) {
       setSaveNote(e instanceof Error ? e.message : "Could not save to the job.");
       setSaveState("error");
     }
-  }, [out, jobId, wanted, post]);
+  }, [pack, jobId, post]);
 
-  const downloadAllDxf = useCallback(() => {
-    if (!out) return;
-    for (const s of ELEVATION_SIDES) {
-      download(`${s}-elevation.dxf`, out[s].dxf, "application/dxf");
+  /** Everything with a drawing in it, for the preview switcher. */
+  const views = useMemo(() => {
+    if (!pack) return [] as { label: string; svg: string; base: string }[];
+    const out: { label: string; svg: string; base: string }[] = [];
+    if (pack.elevations) {
+      for (const [side, v] of Object.entries(pack.elevations.sides)) {
+        out.push({ label: `${side} elevation`, svg: v.svg, base: `${side}-elevation` });
+      }
+      out.push({
+        label: "Elevations sheet",
+        svg: pack.elevations.sheet.svg,
+        base: "elevations-sheet",
+      });
     }
-  }, [out, download]);
+    if (pack.plans) {
+      for (const p of pack.plans.items) {
+        out.push({
+          label: p.name,
+          svg: p.svg,
+          base: p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+        });
+      }
+      out.push({
+        label: "Floor plans sheet",
+        svg: pack.plans.sheet.svg,
+        base: "floor-plans-sheet",
+      });
+    }
+    return out;
+  }, [pack]);
 
-  const preview = useMemo(() => (out ? out[side].svg : ""), [out, side]);
+  const current = views[Math.min(shown, Math.max(0, views.length - 1))];
 
-  const num = (
+  const field = (
     label: string,
     key: "widthM" | "depthM" | "storeys" | "storeyHeightM" | "pitchDeg",
     step: number,
@@ -351,28 +354,95 @@ export default function ElevationsPage() {
     </label>
   );
 
+  const text = (
+    label: string,
+    value: string,
+    onChange: (v: string) => void,
+    placeholder = "",
+    wide = false,
+  ) => (
+    <label className={`block ${wide ? "sm:col-span-2" : ""}`}>
+      <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+        {label}
+      </span>
+      <input
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+      />
+    </label>
+  );
+
   return (
     <div className="min-h-dvh bg-surface pb-16 text-on-surface">
       <header className="mx-auto max-w-5xl px-4 pt-10 md:px-6">
         <Link href="/architect" className="text-xs font-bold uppercase tracking-widest text-primary">
           ← Dashboard
         </Link>
-        <h1 className="font-display mt-3 text-3xl font-black">Elevations</h1>
+        <h1 className="font-display mt-3 text-3xl font-black">Drawings</h1>
         <p className="mt-2 max-w-2xl text-sm text-on-surface-variant">
-          Front, rear and both sides to the practice&apos;s standard — levels, dimension
-          chains, materials and rainwater goods — at 1:100 on A3. Download the DXF and
-          adjust it in CAD.
+          Elevations, floor plans or both, to the practice standard, with the title
+          block filled in. Every pack is checked as it is made and the result is shown
+          before you download anything.
         </p>
       </header>
 
       <main className="mx-auto mt-6 max-w-5xl space-y-6 px-4 md:px-6">
         <section className="rounded-xl border border-outline-variant/30 bg-surface-container-low p-5">
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {num("Width across the front", "widthM", 0.1, "m")}
-            {num("Depth front to back", "depthM", 0.1, "m")}
-            {num("Storeys", "storeys", 1, "")}
-            {num("Storey height", "storeyHeightM", 0.05, "m")}
-            {num("Roof pitch", "pitchDeg", 1, "°")}
+          {/* ── What to draw ─────────────────────────────────── */}
+          <p className="font-label mb-2 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+            Drawing
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {TYPES.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setType(t.id)}
+                title={t.note}
+                className={`rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-widest ${
+                  type === t.id
+                    ? "bg-primary text-on-primary"
+                    : "border border-outline-variant/40 text-on-surface-variant"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <p className="font-label mb-2 mt-5 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+            Detail
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {DETAILS.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => setDetail(d.id)}
+                title={d.note}
+                className={`rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-widest ${
+                  detail === d.id
+                    ? "bg-primary text-on-primary"
+                    : "border border-outline-variant/40 text-on-surface-variant"
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-on-surface-variant">
+            {DETAILS.find((d) => d.id === detail)?.note}
+          </p>
+
+          {/* ── The building ──────────────────────────────────── */}
+          <div className="mt-6 grid gap-4 border-t border-outline-variant/20 pt-5 sm:grid-cols-2 lg:grid-cols-3">
+            {field("Width across the front", "widthM", 0.1, "m")}
+            {field("Depth front to back", "depthM", 0.1, "m")}
+            {field("Storeys", "storeys", 1, "")}
+            {field("Storey height", "storeyHeightM", 0.05, "m")}
+            {field("Roof pitch", "pitchDeg", 1, "°")}
             <label className="block">
               <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
                 Roof
@@ -406,12 +476,30 @@ export default function ElevationsPage() {
                 ))}
               </select>
             </label>
+            {(type === "plans" || type === "full") && (
+              <label className="block">
+                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                  Rear extension
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    step={0.1}
+                    value={extensionDepth}
+                    onChange={(e) => setExtensionDepth(Number(e.target.value))}
+                    className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2"
+                  />
+                  <span className="text-xs text-on-surface-variant">m deep</span>
+                </div>
+                <span className="mt-1 block text-xs text-on-surface-variant">
+                  0 for existing only
+                </span>
+              </label>
+            )}
           </div>
 
-          {/* The job, and which views are wanted. Both optional:
-              a set typed in to see what a size looks like has no
-              project behind it and wants all four. */}
-          <div className="mt-6 grid gap-4 border-t border-outline-variant/20 pt-5 sm:grid-cols-2">
+          {/* ── The job, and the title block ──────────────────── */}
+          <div className="mt-6 grid gap-4 border-t border-outline-variant/20 pt-5 sm:grid-cols-2 lg:grid-cols-3">
             <label className="block">
               <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
                 Project
@@ -434,109 +522,50 @@ export default function ElevationsPage() {
                 </span>
               )}
             </label>
+            {text(
+              "Project or site address",
+              info.project,
+              (v) => setInfo((s) => ({ ...s, project: v })),
+              "14 Alma Terrace, Farnham GU9 7QR",
+              true,
+            )}
             <label className="block">
               <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                Drawing style
+                Sheet title
               </span>
               <select
-                value={style}
-                onChange={(e) => setStyle(e.target.value as ElevationStyle)}
+                value={info.title}
+                onChange={(e) => setInfo((v) => ({ ...v, title: e.target.value }))}
                 className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
               >
-                <option value="plain">Plain — house style</option>
-                <option value="annotated">Annotated — levels and dimensions</option>
+                <option>PROPOSED ELEVATIONS</option>
+                <option>EXISTING ELEVATIONS</option>
+                <option>PROPOSED FLOOR PLANS</option>
+                <option>EXISTING FLOOR PLANS</option>
               </select>
             </label>
+            {text("Drawing number", info.drawingNumber ?? "", (v) =>
+              setInfo((s) => ({ ...s, drawingNumber: v })),
+            )}
+            {text("Revision", info.revision ?? "", (v) =>
+              setInfo((s) => ({ ...s, revision: v })),
+            )}
             <label className="block">
               <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                Views to issue
+                Sheet size
               </span>
               <select
-                value={wanted}
-                onChange={(e) => setWanted(e.target.value as "all" | ElevSetSide)}
+                value={info.paper}
+                onChange={(e) =>
+                  setInfo((v) => ({ ...v, paper: e.target.value as ElevSheetInfo["paper"] }))
+                }
                 className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
               >
-                <option value="all">All four elevations</option>
-                {ELEVATION_SIDES.map((s) => (
-                  <option key={s} value={s}>
-                    {LABEL[s]} only
-                  </option>
-                ))}
+                <option value="A3">1:100 @ A3</option>
+                <option value="A2">1:100 @ A2</option>
+                <option value="A1">1:100 @ A1</option>
               </select>
             </label>
-          </div>
-
-          {/* What goes in the title block. Only on the combined
-              sheet, because a single view is for working on and
-              the sheet is the thing that gets issued. */}
-          <div className="mt-6 border-t border-outline-variant/20 pt-5">
-            <p className="font-label mb-3 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-              Title block
-            </p>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <label className="block sm:col-span-2">
-                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                  Project or site address
-                </span>
-                <input
-                  value={info.project}
-                  onChange={(e) => setInfo((v) => ({ ...v, project: e.target.value }))}
-                  placeholder="14 Alma Terrace, Farnham GU9 7QR"
-                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
-                />
-              </label>
-              <label className="block">
-                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                  Sheet title
-                </span>
-                <select
-                  value={info.title}
-                  onChange={(e) => setInfo((v) => ({ ...v, title: e.target.value }))}
-                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
-                >
-                  <option>PROPOSED ELEVATIONS</option>
-                  <option>EXISTING ELEVATIONS</option>
-                </select>
-              </label>
-              <label className="block">
-                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                  Drawing number
-                </span>
-                <input
-                  value={info.drawingNumber ?? ""}
-                  onChange={(e) =>
-                    setInfo((v) => ({ ...v, drawingNumber: e.target.value }))
-                  }
-                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
-                />
-              </label>
-              <label className="block">
-                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                  Revision
-                </span>
-                <input
-                  value={info.revision ?? ""}
-                  onChange={(e) => setInfo((v) => ({ ...v, revision: e.target.value }))}
-                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
-                />
-              </label>
-              <label className="block">
-                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
-                  Sheet size
-                </span>
-                <select
-                  value={info.paper}
-                  onChange={(e) =>
-                    setInfo((v) => ({ ...v, paper: e.target.value as ElevSheetInfo["paper"] }))
-                  }
-                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
-                >
-                  <option value="A3">1:100 @ A3</option>
-                  <option value="A2">1:100 @ A2</option>
-                  <option value="A1">1:100 @ A1</option>
-                </select>
-              </label>
-            </div>
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -546,11 +575,11 @@ export default function ElevationsPage() {
               disabled={state === "working"}
               className="rounded-full bg-primary px-6 py-2.5 text-xs font-bold uppercase tracking-widest text-on-primary disabled:opacity-60"
             >
-              {state === "working" ? "Drawing…" : "Generate all four elevations"}
+              {state === "working" ? "Drawing…" : "Generate"}
             </button>
-            {state === "done" && (
+            {state === "done" && pack && (
               <span className="text-xs font-bold uppercase tracking-widest text-primary">
-                Four elevations ready
+                {packSummary(pack)}
               </span>
             )}
             {state === "error" && (
@@ -561,15 +590,11 @@ export default function ElevationsPage() {
           </div>
         </section>
 
-        {/* ── What the checks found ──────────────────────────────
-            These drawings are issued without anyone reviewing
-            them first, so the gates run on every pack and what
-            they find is put in front of the person about to
-            download it, passing or not. */}
-        {out && (
+        {/* ── What the checks found ──────────────────────────── */}
+        {pack && (
           <section
             className={`rounded-xl border p-5 ${
-              out.report.passed
+              pack.report.passed
                 ? "border-outline-variant/30 bg-surface-container-low"
                 : "border-error/50 bg-error-container/20"
             }`}
@@ -578,12 +603,12 @@ export default function ElevationsPage() {
               Checks
             </p>
             <p className="mt-1 text-sm font-bold">
-              {out.report.passed
-                ? `All ${out.report.results.length} checks passed — ready to issue`
-                : `${out.report.failures.length} of ${out.report.results.length} checks failed — do not issue`}
+              {pack.report.passed
+                ? `All ${pack.report.results.length} checks passed — ready to issue`
+                : `${pack.report.failures.length} of ${pack.report.results.length} checks failed — do not issue`}
             </p>
             <ul className="mt-3 space-y-1 text-xs">
-              {out.report.results.map((r) => (
+              {pack.report.results.map((r) => (
                 <li key={r.id} className={r.passed ? "text-on-surface-variant" : "text-error"}>
                   <span className="font-bold">{r.passed ? "PASS" : "FAIL"}</span> {r.title}
                   {r.problems.map((p) => (
@@ -597,26 +622,25 @@ export default function ElevationsPage() {
           </section>
         )}
 
-        {out && (
+        {/* ── Preview and downloads ──────────────────────────── */}
+        {pack && current && (
           <section className="rounded-xl border border-outline-variant/30 bg-surface-container-low p-5">
-            {/* Side switcher. The four are always generated together,
-                so switching is instant and nothing reloads. */}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-2" role="tablist" aria-label="Elevation">
-                {VIEWS.map((s) => (
+              <div className="flex flex-wrap gap-2" role="tablist" aria-label="Drawing">
+                {views.map((v, i) => (
                   <button
-                    key={s}
+                    key={v.base}
                     type="button"
                     role="tab"
-                    aria-selected={side === s}
-                    onClick={() => setSide(s)}
+                    aria-selected={i === shown}
+                    onClick={() => setShown(i)}
                     className={`rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-widest ${
-                      side === s
+                      i === shown
                         ? "bg-primary text-on-primary"
                         : "border border-outline-variant/40 text-on-surface-variant"
                     }`}
                   >
-                    {LABEL[s]}
+                    {v.label}
                   </button>
                 ))}
               </div>
@@ -640,58 +664,56 @@ export default function ElevationsPage() {
             <div className="mt-4 overflow-auto rounded-lg border border-outline-variant/20 bg-white">
               <div
                 style={{ width: `${zoom * 100}%` }}
-                dangerouslySetInnerHTML={{ __html: preview }}
+                dangerouslySetInnerHTML={{ __html: current.svg }}
               />
             </div>
 
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => download(`${side}-elevation.svg`, out[side].svg, "image/svg+xml")}
+                onClick={() => {
+                  const f = pack.files.find((x) => x.name === `${current.base}.svg`);
+                  if (f) download(f.name, f.body, "image/svg+xml");
+                }}
                 className="rounded-full border border-outline-variant/40 px-5 py-2 text-xs font-bold uppercase tracking-widest"
               >
-                Download SVG
+                This view — SVG
               </button>
               <button
                 type="button"
-                onClick={() => download(`${side}-elevation.dxf`, out[side].dxf, "application/dxf")}
+                onClick={() => {
+                  const f = pack.files.find((x) => x.name === `${current.base}.dxf`);
+                  if (f) download(f.name, f.body, "application/dxf");
+                }}
                 className="rounded-full border border-outline-variant/40 px-5 py-2 text-xs font-bold uppercase tracking-widest"
               >
-                Download DXF
+                This view — DXF
               </button>
               <button
                 type="button"
-                onClick={downloadPng}
+                onClick={() => downloadPng(`${current.base}.png`, current.svg)}
                 className="rounded-full border border-outline-variant/40 px-5 py-2 text-xs font-bold uppercase tracking-widest"
               >
-                Download PNG
+                This view — PNG
               </button>
               <button
                 type="button"
-                onClick={downloadAllDxf}
-                className="rounded-full border border-outline-variant/40 px-5 py-2 text-xs font-bold uppercase tracking-widest"
-              >
-                Four separate DXFs
-              </button>
-              {/* The issue drawing: four views, a border and the
-                  title block, as one file. */}
-              <button
-                type="button"
-                onClick={() =>
-                  download("elevations-sheet.dxf", out.sheet.dxf, "application/dxf")
-                }
+                onClick={() => {
+                  for (const f of pack.files) download(f.name, f.body, mimeFor(f.kind));
+                }}
                 className="rounded-full bg-primary px-5 py-2 text-xs font-bold uppercase tracking-widest text-on-primary"
               >
-                Sheet as DXF
+                Everything ({pack.files.length} files)
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  download("elevations-sheet.svg", out.sheet.svg, "image/svg+xml")
-                }
-                className="rounded-full bg-primary px-5 py-2 text-xs font-bold uppercase tracking-widest text-on-primary"
+                onClick={() => {
+                  const f = pack.files.find((x) => x.kind === "txt");
+                  if (f) download(f.name, f.body, "text/plain");
+                }}
+                className="rounded-full border border-outline-variant/40 px-5 py-2 text-xs font-bold uppercase tracking-widest"
               >
-                Sheet as SVG
+                Check report
               </button>
               {jobId && (
                 <button
@@ -714,8 +736,36 @@ export default function ElevationsPage() {
                 {saveNote}
               </p>
             )}
-            <div className="hidden">
-            </div>
+          </section>
+        )}
+
+        {/* ── What has been run before ───────────────────────── */}
+        {runs.length > 0 && (
+          <section className="rounded-xl border border-outline-variant/30 bg-surface-container-low p-5">
+            <p className="font-label text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+              Recent runs on this device
+            </p>
+            <ul className="mt-3 space-y-2 text-xs">
+              {runs.map((r) => (
+                <li key={r.at} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="tabular-nums text-on-surface-variant">
+                    {new Date(r.at).toLocaleString()}
+                  </span>
+                  <span className="font-bold">{r.project}</span>
+                  <span className="text-on-surface-variant">
+                    {r.type} · {r.detail}
+                  </span>
+                  <span className={r.passed ? "text-primary" : "text-error"}>{r.summary}</span>
+                  {r.savedToJob && (
+                    <span className="text-primary">saved to the job</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-xs text-on-surface-variant">
+              A run saved to a job keeps its files in Drive; this list is a record of
+              what was produced, not the drawings themselves.
+            </p>
           </section>
         )}
       </main>

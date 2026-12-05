@@ -201,7 +201,7 @@ export default function ArchitectListPage() {
           href="/architect/elevations"
           className="mt-4 ml-2 inline-block rounded-full border border-outline-variant/60 px-4 py-2 text-sm font-bold text-on-surface-variant"
         >
-          Elevations — all four sides
+          Drawings — elevations and plans
         </Link>
       </header>
 
