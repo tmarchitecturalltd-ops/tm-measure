@@ -21,14 +21,15 @@
 
 import type { Pt } from "./splitRooms.ts";
 import {
-  quoins,
-  plinth,
-  eavesDetail,
-  windowDetail,
-  chimneyWithPots,
   ASSUMED_ROOF,
+  DPC_ABOVE_GROUND_MM,
   NB_NOTE,
 } from "./elevationDetail.ts";
+import {
+  buildElevationView,
+  elevationLayerRows,
+  type ElevSheetOpening,
+} from "./elevationSheet.ts";
 import { dimensionChain, northPoint, scheduleLines, type ScheduleRow } from "./sheetExtras.ts";
 import { buildSection } from "./sectionPlan.ts";
 import { fittingsForRoom, scaleBar, drainageSchematic } from "./fittings.ts";
@@ -257,6 +258,28 @@ export function wallHull(walls: ImportedWall[]): Pt[] {
   return [...lower, ...upper];
 }
 
+/**
+ * Move finished entity rows, in millimetres.
+ *
+ * The elevation generator draws in its own frame so that it does not
+ * have to know where on the sheet it will end up; this is how the
+ * sheet puts it there. Only the coordinate codes are touched, so
+ * text heights and layer names come through untouched.
+ */
+function shiftRows(rows: string[], dxMm: number, dyMm: number): string[] {
+  return rows.map((row) => {
+    const parts = row.split("\n");
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const code = Number(parts[i]);
+      const value = Number(parts[i + 1]);
+      if (!Number.isFinite(value)) continue;
+      if (code === 10 || code === 11) parts[i + 1] = (value + dxMm).toFixed(2);
+      else if (code === 20 || code === 21) parts[i + 1] = (value + dyMm).toFixed(2);
+    }
+    return parts.join("\n");
+  });
+}
+
 const LAYER = {
   walls: "TM-WALLS",
   outline: "TM-OUTLINE",
@@ -288,7 +311,20 @@ export function buildImportedDxf(
     [LAYER.title, 7],
   ];
   out.push(pair(0, "SECTION"), pair(2, "TABLES"));
-  out.push(pair(0, "TABLE"), pair(2, "LAYER"), pair(70, layers.length));
+  /*
+   * The elevation layers come with their lineweights.
+   *
+   * Lineweight is how an elevation reads: the silhouette at 0.50,
+   * built elements at 0.25, and everything drawn about the building
+   * -- hatching, datums, dimensions -- at 0.13. One weight for the
+   * whole drawing is what made the old output look like a diagram.
+   */
+  const elevRows = elevationLayerRows();
+  out.push(
+    pair(0, "TABLE"),
+    pair(2, "LAYER"),
+    pair(70, layers.length + elevRows.filter((r) => r === "0\nLAYER").length),
+  );
   for (const [name, colour] of layers) {
     out.push(
       pair(0, "LAYER"),
@@ -298,6 +334,7 @@ export function buildImportedDxf(
       pair(6, "CONTINUOUS"),
     );
   }
+  out.push(...elevRows);
   out.push(pair(0, "ENDTAB"), pair(0, "ENDSEC"));
   out.push(pair(0, "SECTION"), pair(2, "ENTITIES"));
 
@@ -501,142 +538,126 @@ export function buildImportedDxf(
   // Below the plan and its dimension chain, not through it.
   let elevY = maxZ + 6;
 
-  const faces: [string, number][] = [
-    ["FRONT ELEVATION", widthX],
-    ["REAR ELEVATION", widthX],
-    ["LEFT SIDE ELEVATION", widthZ],
-    ["RIGHT SIDE ELEVATION", widthZ],
+  /*
+   * The faces, each with the orientation a planning officer expects
+   * after the drawing name. North is taken as up the sheet, which is
+   * what the north point on the plan above already says.
+   */
+  const faces: {
+    name: string;
+    orientation: string;
+    width: number;
+    front: boolean;
+  }[] = [
+    { name: "FRONT ELEVATION", orientation: "SOUTH", width: widthX, front: true },
+    { name: "REAR ELEVATION", orientation: "NORTH", width: widthX, front: false },
+    { name: "LEFT SIDE ELEVATION", orientation: "WEST", width: widthZ, front: false },
+    { name: "RIGHT SIDE ELEVATION", orientation: "EAST", width: widthZ, front: false },
   ];
 
+  /* Levels, all parametric rather than described as assumptions. */
+  const dpcM = DPC_ABOVE_GROUND_MM / 1000;
+  const groundFflM = dpcM + 0.15;
+
   let cursorX = minX;
-  for (const [name, width] of faces) {
-    const base = elevY;
-    const at = (u: number, y: number): Pt => ({ x: cursorX + u, z: base - y });
+  let rowHeight = 0;
 
-    // Wall, quoins, plinth, eaves.
-    out.push(
-      line(LAYER.elev, at(0, 0), at(width, 0)),
-      line(LAYER.elev, at(0, 0), at(0, wallTop)),
-      line(LAYER.elev, at(width, 0), at(width, wallTop)),
-      line(LAYER.elev, at(0, wallTop), at(width, wallTop)),
-    );
-    for (const q of [
-      ...quoins(0, 0, wallTop, { side: "left" }),
-      ...quoins(width, 0, wallTop, { side: "right" }),
-      ...plinth(0, width, 0),
-      ...eavesDetail(0, width, wallTop),
-    ]) {
-      out.push(line(LAYER.elev, at(q.a.x, q.a.y), at(q.b.x, q.b.y)));
-    }
+  for (const face of faces) {
+    const width = face.width;
+    const horizontal = face.name.startsWith("FRONT") || face.name.startsWith("REAR");
 
-    // Roof: gabled, at the assumed pitch.
-    const rise = (width / 2) * Math.tan((ASSUMED_ROOF.pitchDeg * Math.PI) / 180);
-    out.push(
-      line(LAYER.elev, at(-0.3, wallTop), at(width / 2, wallTop + rise)),
-      line(LAYER.elev, at(width / 2, wallTop + rise), at(width + 0.3, wallTop)),
-    );
     /*
-     * The chimney on the ridge, not jammed against the right-hand
-     * corner.
+     * Openings projected onto the face being drawn.
      *
-     * Where the stack really is cannot be read off a floor plan.
-     * Hard against one end was a guess that looked like a fact; on
-     * the ridge it reads as the indicative mark it is, and the note
-     * under every elevation says so.
+     * Where the plan found none, the face gets one every three
+     * metres so that a side elevation is not a blank rectangle.
+     * The front elevation's middle opening becomes the entrance
+     * door with its canopy, which is the thing that distinguishes a
+     * front elevation from a rear one on a planning submission.
      */
-    for (const c of chimneyWithPots(
-      width / 2 - 0.45,
-      wallTop + rise * 0.55,
-      0.9,
-      rise * 0.45 + ASSUMED_ROOF.chimneyAboveRidgeM,
-      2,
-    )) {
-      out.push(line(LAYER.elev, at(c.a.x, c.a.y), at(c.b.x, c.b.y)));
-    }
-
-    // Indicative openings.
-    /*
-     * Windows where the plan says, not evenly spaced.
-     *
-     * Openings on the face being drawn are projected onto it; only
-     * where none were found does it fall back to one every three
-     * metres, and the note under the elevation still says the
-     * heights are assumed.
-     */
-    const horizontal = name.startsWith("FRONT") || name.startsWith("REAR");
-    const onFace = openings.filter((o) => {
-      const along = horizontal
+    const onFace = openings.filter((o) =>
+      horizontal
         ? Math.abs(Math.sin((o.angleDeg * Math.PI) / 180)) < 0.3
-        : Math.abs(Math.cos((o.angleDeg * Math.PI) / 180)) < 0.3;
-      return along;
-    });
-    const positions = onFace.length
-      ? onFace.map((o) => ({
-          centre: horizontal ? o.at.x - minX : o.at.z - minZ,
-          w: o.widthM,
-        }))
-      : [];
-
+        : Math.abs(Math.cos((o.angleDeg * Math.PI) / 180)) < 0.3,
+    );
+    const found = onFace.map((o) => ({
+      centre: horizontal ? o.at.x - minX : o.at.z - minZ,
+      w: Math.min(o.widthM, 2.4),
+    }));
     const count = Math.max(1, Math.round(width / 3));
-    for (let f = 0; f < storeyCount; f += 1) {
-      const floorY = f * storey;
-      if (f > 0) {
-        out.push(line(LAYER.elev, at(0, floorY), at(width, floorY)));
-      }
-      /*
-       * Real openings first, then fill the gaps.
-       *
-       * Using only the detected openings left whole stretches of
-       * wall blank -- a side elevation with two windows bunched at
-       * one end and nothing along the rest of it, which looks like
-       * a mistake rather than a survey. The found ones are kept
-       * where they are and the empty runs get an indicative window
-       * every three metres, which is what the note already says.
-       */
-      const places = [...positions];
-      for (let i = 0; i < count; i += 1) {
-        const centre = (width * (i + 0.5)) / count;
-        const clash = places.some((q) => Math.abs(q.centre - centre) < 1.6);
-        if (!clash) places.push({ centre, w: 1.2 });
-      }
-      for (const place of places) {
-        const half = Math.min(place.w, 2.4) / 2;
-        if (place.centre - half < 0 || place.centre + half > width) continue;
-        for (const d of windowDetail(
-          place.centre - half,
-          floorY + 0.9,
-          place.centre + half,
-          floorY + 2.1,
-        )) {
-          out.push(line(LAYER.elev, at(d.a.x, d.a.y), at(d.b.x, d.b.y)));
-        }
+    for (let i = 0; i < count; i += 1) {
+      const centre = (width * (i + 0.5)) / count;
+      if (!found.some((q) => Math.abs(q.centre - centre) < 1.6)) {
+        found.push({ centre, w: 1.2 });
       }
     }
 
-    out.push(
-      text(LAYER.elev, at(0, -1.1), 220, name),
-      text(
-        LAYER.dims,
-        at(width + 0.4, wallTop / 2),
-        120,
-        `${storeyCount} storey, ${(wallTop * 1000).toFixed(0)} to eaves (assumed)`,
-      ),
-      text(
-        LAYER.notes,
-        at(0, -1.6),
-        110,
-        "Openings, storey height, roof pitch and chimney indicative — not surveyed.",
-      ),
-      line(LAYER.dims, at(0, -0.5), at(width, -0.5)),
-      text(LAYER.dims, at(width / 2 - 0.5, -0.75), 130, (width * 1000).toFixed(0)),
-    );
+    const specOpenings: ElevSheetOpening[] = [];
+    // The door goes nearest the middle of the front face.
+    const doorIndex = face.front
+      ? found.reduce(
+          (best, p, i) =>
+            Math.abs(p.centre - width / 2) <
+            Math.abs(found[best].centre - width / 2)
+              ? i
+              : best,
+          0,
+        )
+      : -1;
 
-    cursorX += width + 4;
-    if (cursorX > minX + (widthX + widthZ) * 1.2) {
+    for (let f = 0; f < storeyCount; f += 1) {
+      const floor = f * storey;
+      found.forEach((p, i) => {
+        const isDoor = f === 0 && i === doorIndex;
+        const half = (isDoor ? Math.max(p.w, 0.9) : p.w) / 2;
+        if (p.centre - half < 0 || p.centre + half > width) return;
+        specOpenings.push({
+          u0: p.centre - half,
+          u1: p.centre + half,
+          sillM: isDoor ? floor + groundFflM : floor + groundFflM + 0.9,
+          headM: floor + groundFflM + 2.1,
+          kind: isDoor ? "door" : "casement",
+          hinge: i % 2 === 0 ? "left" : "right",
+        });
+      });
+    }
+
+    const view = buildElevationView({
+      name: face.name,
+      orientation: face.orientation,
+      widthM: width,
+      dpcM,
+      groundFflM,
+      firstFflM: storeyCount > 1 ? storey + groundFflM : undefined,
+      eavesM: wallTop,
+      pitchDeg: ASSUMED_ROOF.pitchDeg,
+      roof: "gable",
+      openings: specOpenings,
+      rwpAt: [0.3, width - 0.3],
+      svpAt: horizontal ? undefined : width * 0.75,
+      canopy: face.front,
+    });
+
+    /*
+     * Placed by its own measured extent.
+     *
+     * The views used to be positioned by arithmetic done where they
+     * were drawn, which is how elevations ended up overlapping the
+     * section. Each one now reports its width and height and the
+     * sheet moves it into a clear band.
+     */
+    out.push(
+      ...shiftRows(view.rows, cursorX * 1000, -(elevY + view.height) * 1000),
+    );
+    rowHeight = Math.max(rowHeight, view.height);
+    cursorX += view.width + 2;
+    if (cursorX > minX + (widthX + widthZ) * 1.4) {
       cursorX = minX;
-      elevY += wallTop + rise + 6;
+      elevY += rowHeight + 6;
+      rowHeight = 0;
     }
   }
+  if (rowHeight) elevY += rowHeight + 6;
 
   /*
    * A section, on the same assumptions the rest of the sheet uses.

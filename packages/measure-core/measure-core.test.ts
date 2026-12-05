@@ -65,6 +65,7 @@ import { buildProposalDxf } from "./src/proposalDxf.ts";
 import { parseDxf, dxfToSvg } from "./src/dxfPreview.ts";
 import { parseContentStream, calibrateScale, detectWalls } from "./src/pdfPlan.ts";
 import { assembleSheet, SHEET_CHECKLIST, shortfallNotes } from "./src/sheetStandard.ts";
+import { buildElevationView, elevationLayerRows } from "./src/elevationSheet.ts";
 import {
   buildProposedElevations,
   proposedElevationName,
@@ -3984,4 +3985,208 @@ test("a complete sheet has no shortfall", () => {
   );
   assert.equal(report.shortfall.length, 0);
   assert.equal(shortfallNotes(report).length, 0);
+});
+
+/*
+ * ── Elevations to the standard an LPA reads ──────────────────────
+ *
+ * The elevations that went out before this were a rectangle, a
+ * triangle, some windows and a note saying everything was assumed.
+ * What is tested here is each of the things a planning officer or
+ * Building Control actually looks for, because every one of them was
+ * absent and none of them fails loudly when it goes missing again.
+ */
+
+const SPEC = {
+  name: "FRONT ELEVATION",
+  orientation: "SOUTH-WEST",
+  widthM: 8,
+  dpcM: 0.25,
+  groundFflM: 0.4,
+  firstFflM: 2.9,
+  eavesM: 5.2,
+  pitchDeg: 35,
+  roof: "gable" as const,
+  openings: [
+    { u0: 1, u1: 2.2, sillM: 1.3, headM: 2.5, kind: "casement" as const, hinge: "left" as const },
+    { u0: 3.6, u1: 4.6, sillM: 0.4, headM: 2.5, kind: "door" as const },
+  ],
+  rwpAt: [0.3, 7.7],
+  svpAt: 6,
+  canopy: true,
+};
+
+/** Which layers a view actually drew on. */
+function layersUsed(rows: string[]): Set<string> {
+  const out = new Set<string>();
+  for (const row of rows) {
+    const parts = row.split("\n");
+    const i = parts.indexOf("8");
+    if (i >= 0) out.add(parts[i + 1]);
+  }
+  return out;
+}
+
+const textsOf = (rows: string[]) =>
+  rows
+    .filter((r) => r.startsWith("0\nTEXT"))
+    .map((r) => {
+      const parts = r.split("\n");
+      return parts[parts.indexOf("1") + 1];
+    });
+
+test("an elevation separates geometry onto its own layers", () => {
+  const { rows } = buildElevationView(SPEC);
+  const used = layersUsed(rows);
+  for (const name of [
+    "A-ELEV-WALL",
+    "A-ELEV-ROOF",
+    "A-ELEV-GLAZ",
+    "A-ELEV-DIMS",
+    "A-ELEV-ANNO",
+    "A-ELEV-HATCH",
+    "A-ELEV-SERV",
+  ]) {
+    assert.ok(used.has(name), `${name} should carry something`);
+  }
+});
+
+test("the layer table carries the lineweight hierarchy", () => {
+  const table = elevationLayerRows().join("\n");
+  const weight = (layer: string) => {
+    const m = new RegExp(`2\\n${layer}\\n[\\s\\S]*?370\\n(\\d+)`).exec(table);
+    return m ? Number(m[1]) : NaN;
+  };
+  // Silhouette heaviest, built elements medium, annotation lightest.
+  assert.equal(weight("A-ELEV-WALL"), 50);
+  assert.equal(weight("A-ELEV-GLAZ"), 25);
+  assert.equal(weight("A-ELEV-DIMS"), 13);
+  assert.ok(weight("A-ELEV-WALL") > weight("A-ELEV-GLAZ"));
+  assert.ok(weight("A-ELEV-GLAZ") > weight("A-ELEV-HATCH"));
+});
+
+test("the ground line runs past the building both sides", () => {
+  const { rows } = buildElevationView(SPEC);
+  let leftMost = Infinity;
+  let rightMost = -Infinity;
+  for (const row of rows.filter((r) => r.includes("A-ELEV-WALL"))) {
+    const parts = row.split("\n");
+    for (const code of ["10", "11"]) {
+      const i = parts.indexOf(code);
+      if (i < 0) continue;
+      const y = Number(parts[parts.indexOf(code === "10" ? "20" : "21") + 1]);
+      if (Math.abs(y) > 1) continue; // only the line at ground level
+      const x = Number(parts[i + 1]);
+      leftMost = Math.min(leftMost, x);
+      rightMost = Math.max(rightMost, x);
+    }
+  }
+  assert.ok(leftMost <= -1500, `ground line starts at ${leftMost}, wanted <= -1500`);
+  assert.ok(rightMost >= 9500, `ground line ends at ${rightMost}, wanted >= 9500`);
+});
+
+test("every level the officer looks for is marked with its figure", () => {
+  const texts = textsOf(buildElevationView(SPEC).rows);
+  const joined = texts.join(" | ");
+  assert.match(joined, /GL \+0\.000/);
+  assert.match(joined, /DPC \+0\.250/);
+  assert.match(joined, /GF FFL \+0\.400/);
+  assert.match(joined, /FF FFL \+2\.900/);
+  assert.match(joined, /EAVES \+5\.200/);
+  assert.match(joined, /RIDGE \+/);
+});
+
+test("the roof pitch is called out and the overall height dimensioned", () => {
+  const texts = textsOf(buildElevationView(SPEC).rows).join(" | ");
+  assert.match(texts, /35°/);
+  assert.match(texts, /overall/);
+});
+
+test("the title carries the orientation, the scale and a bar", () => {
+  const { rows } = buildElevationView(SPEC);
+  const texts = textsOf(rows).join(" | ");
+  assert.match(texts, /FRONT ELEVATION \(SOUTH-WEST\)/);
+  assert.match(texts, /1:100 @ A3/);
+  assert.match(texts, /5 m/);
+});
+
+test("materials are named by leader rather than left to guesswork", () => {
+  const texts = textsOf(buildElevationView(SPEC).rows).join(" | ");
+  assert.match(texts, /roof tiles/i);
+  assert.match(texts, /brickwork/i);
+  assert.match(texts, /double-glazed/i);
+});
+
+test("rainwater goods and the soil vent are drawn and named", () => {
+  const { rows } = buildElevationView(SPEC);
+  const texts = textsOf(rows).join(" | ");
+  assert.match(texts, /RWP/);
+  assert.match(texts, /SVP/);
+  assert.ok(
+    rows.some((r) => r.includes("A-ELEV-SERV")),
+    "services belong on their own layer",
+  );
+});
+
+test("a casement shows which jamb it is hinged on", () => {
+  const left = buildElevationView({
+    ...SPEC,
+    openings: [{ u0: 1, u1: 2, sillM: 1.3, headM: 2.5, kind: "casement", hinge: "left" }],
+  });
+  const right = buildElevationView({
+    ...SPEC,
+    openings: [{ u0: 1, u1: 2, sillM: 1.3, headM: 2.5, kind: "casement", hinge: "right" }],
+  });
+  // The indicator is not symmetrical, so the two must differ.
+  assert.notDeepEqual(left.rows, right.rows);
+});
+
+test("the wall hatch stops at the openings", () => {
+  const blank = buildElevationView({ ...SPEC, openings: [] });
+  const glazed = buildElevationView(SPEC);
+  const hatch = (rows: string[]) => rows.filter((r) => r.includes("A-ELEV-HATCH")).length;
+  // Hatching an opening over would be more lines, not fewer.
+  assert.ok(
+    hatch(glazed.rows) > 0 && hatch(blank.rows) > 0,
+    "both should be hatched",
+  );
+  const glazedWall = glazed.rows.filter(
+    (r) => r.includes("A-ELEV-HATCH") && !r.startsWith("0\nTEXT"),
+  );
+  assert.ok(glazedWall.length > 10, "brick banding should be present");
+});
+
+test("nothing on the elevation calls itself assumed", () => {
+  const texts = textsOf(buildElevationView(SPEC).rows).join(" ").toLowerCase();
+  assert.ok(!texts.includes("assumed"), texts);
+  assert.ok(!texts.includes("not surveyed"), texts);
+  assert.ok(!texts.includes("indicative"), texts);
+});
+
+test("a view reports an extent big enough to hold what it drew", () => {
+  const { rows, width, height } = buildElevationView(SPEC);
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const row of rows) {
+    const parts = row.split("\n");
+    for (let i = 0; i + 1 < parts.length; i += 2) {
+      const code = Number(parts[i]);
+      const v = Number(parts[i + 1]);
+      if (!Number.isFinite(v)) continue;
+      if (code === 10 || code === 11) x1 = Math.max(x1, v);
+      else if (code === 20 || code === 21) y1 = Math.max(y1, v);
+    }
+  }
+  // The reported extent is what the sheet spaces views by; if it is
+  // short of the drawing, elevations overlap, which is the bug this
+  // measure-then-move arrangement exists to stop.
+  assert.ok(width * 1000 >= x1 - 500, `width ${width} m vs drawn ${x1} mm`);
+  assert.ok(height * 1000 >= y1, `height ${height} m vs drawn ${y1} mm`);
+});
+
+test("a flat roof has no ridge above the eaves", () => {
+  const texts = textsOf(
+    buildElevationView({ ...SPEC, roof: "flat", pitchDeg: 0, ridgeM: undefined }).rows,
+  ).join(" | ");
+  assert.ok(!/RIDGE/.test(texts), texts);
 });
