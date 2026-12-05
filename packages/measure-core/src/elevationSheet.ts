@@ -179,18 +179,33 @@ function brickHatch(
 ): Row[] {
   const out: Row[] = [];
   const course = mm(300);
-  const clear = (x: number, y: number) =>
-    !holes.some((h) => x > h.x0 - 0.05 && x < h.x1 + 0.05 && y > h.y0 && y < h.y1);
 
+  /*
+   * Each course is the wall minus the openings it crosses, worked
+   * out as intervals rather than by walking the course in steps.
+   *
+   * Stepping along and stopping at the first blocked sample left a
+   * stub of coursing poking into the reveal, because the step and
+   * the edge of the opening do not line up. Subtracting the
+   * intervals lands the line exactly on the reveal every time.
+   */
   for (let y = y0 + course; y < y1; y += course) {
-    let run: number | null = null;
-    for (let x = x0; x <= x1 + 1e-9; x += 0.1) {
-      const ok = clear(x, y);
-      if (ok && run === null) run = x;
-      if ((!ok || x + 0.1 > x1) && run !== null) {
-        if (x - run > 0.15) out.push(line("A-ELEV-HATCH", [run, y], [x, y]));
-        run = null;
+    let runs: [number, number][] = [[x0, x1]];
+    for (const h of holes) {
+      if (y <= h.y0 || y >= h.y1) continue;
+      const next: [number, number][] = [];
+      for (const [a, b] of runs) {
+        if (h.x1 <= a || h.x0 >= b) {
+          next.push([a, b]);
+          continue;
+        }
+        if (h.x0 > a) next.push([a, h.x0]);
+        if (h.x1 < b) next.push([h.x1, b]);
       }
+      runs = next;
+    }
+    for (const [a, b] of runs) {
+      if (b - a > 0.15) out.push(line("A-ELEV-HATCH", [a, y], [b, y]));
     }
   }
   return out;
@@ -267,16 +282,27 @@ function opening(o: ElevSheetOpening): Row[] {
    * say whether a habitable room has an escape window, which is a
    * Part B question.
    */
+  const lightW = (o.u1 - o.u0) / lights;
+
   if (o.kind === "casement") {
-    const w = (o.u1 - o.u0) / lights;
-    for (let i = 0; i < lights; i += 1) {
-      const a = o.u0 + w * i + f;
-      const b = a + w - 2 * f;
+    /*
+     * One indicator, on the opening light, not on every pane.
+     *
+     * A V in each of four lights turns a window into a lattice at
+     * 1:100 and says something untrue as well: a casement has fixed
+     * lights beside the opener. The outer light on the hinge side
+     * carries it, and only where there is room for it to read.
+     */
+    if (lightW >= 0.45) {
+      const i = o.hinge === "right" ? lights - 1 : 0;
+      const a = o.u0 + lightW * i + f;
+      const b = a + lightW - 2 * f;
       const apexX = o.hinge === "right" ? b : a;
       const farX = o.hinge === "right" ? a : b;
+      const mid = (o.sillM + o.headM) / 2;
       out.push(
-        ...dashed("A-ELEV-GLAZ", [farX, o.sillM + f], [apexX, (o.sillM + o.headM) / 2], 0.08),
-        ...dashed("A-ELEV-GLAZ", [apexX, (o.sillM + o.headM) / 2], [farX, o.headM - f], 0.08),
+        ...dashed("A-ELEV-GLAZ", [farX, o.sillM + f], [apexX, mid], 0.1),
+        ...dashed("A-ELEV-GLAZ", [apexX, mid], [farX, o.headM - f], 0.1),
       );
     }
   } else if (o.kind === "sliding" || o.kind === "bifold") {
@@ -288,21 +314,57 @@ function opening(o: ElevSheetOpening): Row[] {
     );
   }
 
-  // Glazing reflection, two light diagonals.
-  for (const t of [0.25, 0.55]) {
-    out.push(
-      line(
-        "A-ELEV-HATCH",
-        [o.u0 + (o.u1 - o.u0) * t, o.sillM + f],
-        [o.u0 + (o.u1 - o.u0) * Math.min(t + 0.3, 0.95), o.headM - f],
-      ),
-    );
+  /*
+   * Reflection: one diagonal per light, inside that light.
+   *
+   * Two diagonals struck across the whole opening crossed the
+   * mullions and the hinge indicator, which at small pane sizes
+   * read as broken glass. Kept within the pane and dropped
+   * entirely where the pane is too narrow to show it.
+   */
+  if (lightW >= 0.4) {
+    for (let i = 0; i < lights; i += 1) {
+      const a = o.u0 + lightW * i + f * 2;
+      const b = a + lightW - f * 4;
+      if (b <= a) continue;
+      // A door's lower panel is solid, so nothing reflects in it.
+      const lo =
+        o.kind === "door" || o.kind === "bifold"
+          ? o.sillM + (o.headM - o.sillM) * 0.38 + f * 2
+          : o.sillM + f * 2;
+      const hi = o.headM - f * 2;
+      const span = Math.min(b - a, (hi - lo) * 0.55);
+      out.push(line("A-ELEV-HATCH", [a, hi - span], [a + span, hi]));
+    }
   }
 
   if (o.kind === "door" || o.kind === "bifold") {
     // A door reaches the ground; the panel below the rail is solid.
     const rail = o.sillM + (o.headM - o.sillM) * 0.38;
     out.push(line("A-ELEV-GLAZ", [o.u0 + f, rail], [o.u1 - f, rail]));
+  }
+
+  if (o.kind === "door") {
+    /*
+     * The threshold and the handle.
+     *
+     * A door drawn as a rectangle to the ground has no level
+     * threshold on it, and Part M is one of the things the front
+     * elevation is read for. The step is drawn 150 mm proud of the
+     * reveal and the handle on the leaf side away from the hinge.
+     */
+    const step = mm(150);
+    out.push(
+      line("A-ELEV-GLAZ", [o.u0 - step, o.sillM], [o.u1 + step, o.sillM]),
+      line("A-ELEV-GLAZ", [o.u0 - step, o.sillM - mm(60)], [o.u1 + step, o.sillM - mm(60)]),
+      line("A-ELEV-GLAZ", [o.u0 - step, o.sillM], [o.u0 - step, o.sillM - mm(60)]),
+      line("A-ELEV-GLAZ", [o.u1 + step, o.sillM], [o.u1 + step, o.sillM - mm(60)]),
+    );
+    const handleX = o.hinge === "right" ? o.u0 + mm(150) : o.u1 - mm(150);
+    const handleY = o.sillM + 1.0;
+    out.push(
+      line("A-ELEV-GLAZ", [handleX, handleY - mm(60)], [handleX, handleY + mm(60)]),
+    );
   }
 
   return out;
@@ -367,12 +429,36 @@ export function buildElevationView(spec: ElevationSpec): {
     out.push(line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]));
   }
 
-  // Fascia and gutter, medium.
+  /*
+   * Fascia, gutter and ridge, to the practice's own figures.
+   *
+   * Fascia 200 deep under the roof edge, gutter 65 deep by 100
+   * wide hung off it, ridge 100. Drawn as the separate lines they
+   * are rather than one eaves line, because that is what makes the
+   * eaves read as a detail and not as the edge of a shape.
+   */
   out.push(
     line("A-ELEV-ROOF", [-o, spec.eavesM], [W + o, spec.eavesM]),
     line("A-ELEV-ROOF", [-o, spec.eavesM - mm(200)], [W + o, spec.eavesM - mm(200)]),
     line("A-ELEV-ROOF", [-o, spec.eavesM - mm(265)], [W + o, spec.eavesM - mm(265)]),
+    line("A-ELEV-ROOF", [-o, spec.eavesM], [-o, spec.eavesM - mm(200)]),
+    line("A-ELEV-ROOF", [W + o, spec.eavesM], [W + o, spec.eavesM - mm(200)]),
   );
+  if (ridge > spec.eavesM) {
+    // The ridge itself, 100 mm, and a verge board down each slope.
+    const half = spec.roof === "hipped" ? W * 0.25 : W / 2;
+    out.push(
+      line("A-ELEV-ROOF", [-o, spec.eavesM + mm(100)], [half, ridge + mm(100)]),
+      line(
+        "A-ELEV-ROOF",
+        [spec.roof === "hipped" ? W - half : half, ridge + mm(100)],
+        [W + o, spec.eavesM + mm(100)],
+      ),
+    );
+    if (spec.roof === "gable") {
+      out.push(line("A-ELEV-ROOF", [half - 0.3, ridge], [half + 0.3, ridge]));
+    }
+  }
 
   // ── Ground line, heavy, past the building both sides ───────────
   out.push(line("A-ELEV-WALL", [-1.5, 0], [W + 1.5, 0]));
@@ -380,36 +466,46 @@ export function buildElevationView(spec: ElevationSpec): {
     out.push(line("A-ELEV-HATCH", [x, 0], [x - 0.18, -0.18]));
   }
 
-  // ── Openings, and the wall hatch clipped around them ───────────
+  // ── Openings ───────────────────────────────────────────────────
   for (const op of spec.openings) out.push(...opening(op));
-  out.push(
-    ...brickHatch(
-      0,
-      0,
-      W,
-      spec.eavesM,
-      spec.openings.map((op) => ({
-        x0: op.u0,
-        y0: op.sillM,
-        x1: op.u1,
-        y1: op.headM,
-      })),
-    ),
-  );
 
   // Canopy over the entrance, where this face has one.
-  if (spec.canopy) {
-    const door = spec.openings.find((op) => op.kind === "door");
-    if (door) {
-      const cx = (door.u0 + door.u1) / 2;
-      out.push(
-        line("A-ELEV-ROOF", [cx - 1.0, door.headM + 0.35], [cx + 1.0, door.headM + 0.35]),
-        line("A-ELEV-ROOF", [cx - 1.0, door.headM + 0.35], [cx - 0.75, door.headM + 0.75]),
-        line("A-ELEV-ROOF", [cx + 1.0, door.headM + 0.35], [cx + 0.75, door.headM + 0.75]),
-        line("A-ELEV-ROOF", [cx - 0.75, door.headM + 0.75], [cx + 0.75, door.headM + 0.75]),
-      );
-    }
+  const door = spec.canopy
+    ? spec.openings.find((op) => op.kind === "door")
+    : undefined;
+  let canopyHole: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  if (door) {
+    const cx = (door.u0 + door.u1) / 2;
+    const y0 = door.headM + 0.35;
+    const y1 = door.headM + 0.75;
+    out.push(
+      line("A-ELEV-ROOF", [cx - 1.0, y0], [cx + 1.0, y0]),
+      line("A-ELEV-ROOF", [cx - 1.0, y0], [cx - 0.75, y1]),
+      line("A-ELEV-ROOF", [cx + 1.0, y0], [cx + 0.75, y1]),
+      line("A-ELEV-ROOF", [cx - 0.75, y1], [cx + 0.75, y1]),
+    );
+    canopyHole = { x0: cx - 1.0, y0: y0 - 0.06, x1: cx + 1.0, y1 };
   }
+
+  /*
+   * ── Wall coursing, kept off everything built into the wall ──────
+   *
+   * Clipping to the glass alone left the banding running straight
+   * through the cills, the lintels and the canopy, so an opening
+   * read as a rectangle somebody had drawn on top of the brickwork
+   * rather than a hole in it. The hole each opening punches in the
+   * hatch is the opening plus its surround: the reveal either side,
+   * the cill below and the lintel above, and a door's threshold.
+   */
+  const reveal = mm(110);
+  const holes = spec.openings.map((op) => ({
+    x0: op.u0 - reveal,
+    y0: op.sillM - (op.kind === "door" ? mm(90) : mm(110)),
+    x1: op.u1 + reveal,
+    y1: op.headM + mm(110),
+  }));
+  if (canopyHole) holes.push(canopyHole);
+  out.push(...brickHatch(0, 0, W, spec.eavesM, holes));
 
   // ── Rainwater goods and services ───────────────────────────────
   for (const x of spec.rwpAt ?? []) {
@@ -445,19 +541,38 @@ export function buildElevationView(spec: ElevationSpec): {
   levels.push([spec.eavesM, `EAVES +${spec.eavesM.toFixed(3)}`]);
   if (ridge > spec.eavesM) levels.push([ridge, `RIDGE +${ridge.toFixed(3)}`]);
 
-  for (const [y, label] of levels) {
+  /*
+   * Labels stepped out where the levels are close together.
+   *
+   * Ground, DPC and ground floor level sit inside 400 mm of each
+   * other, so at 1:100 their labels landed on top of one another
+   * and the three most-checked figures on the drawing were the
+   * three that could not be read. Each label within 350 mm of the
+   * one below it is moved a label's width further out.
+   */
+  const sorted = [...levels].sort((a, b) => a[0] - b[0]);
+  let lastY = -Infinity;
+  let step = 0;
+  let maxStep = 0;
+  for (const [y, label] of sorted) {
+    step = y - lastY < 0.35 ? step + 1 : 0;
+    maxStep = Math.max(maxStep, step);
+    lastY = y;
+    const lx = datumX + step * 1.7;
     out.push(...dashed("A-ELEV-DIMS", [-0.6, y], [datumX, y]));
     // The marker itself: a small triangle on the datum.
     out.push(
       line("A-ELEV-DIMS", [datumX, y], [datumX + 0.18, y + 0.1]),
       line("A-ELEV-DIMS", [datumX + 0.18, y + 0.1], [datumX + 0.18, y - 0.1]),
       line("A-ELEV-DIMS", [datumX + 0.18, y - 0.1], [datumX, y]),
-      text("A-ELEV-DIMS", [datumX + 0.28, y - 0.05], 120, label),
+      text("A-ELEV-DIMS", [lx + 0.28, y - 0.05], 120, label),
     );
+    if (step) out.push(line("A-ELEV-DIMS", [datumX + 0.18, y], [lx + 0.22, y]));
   }
 
   // ── Vertical dimension chain ───────────────────────────────────
-  const chainX = W + 3.6;
+  // Clear of the level labels, however far they had to step out.
+  const chainX = datumX + maxStep * 1.7 + 2.6;
   const stops = [0, spec.groundFflM, spec.firstFflM, spec.eavesM, ridge]
     .filter((v): v is number => v != null)
     .filter((v, i, a) => a.indexOf(v) === i)
@@ -497,35 +612,112 @@ export function buildElevationView(spec: ElevationSpec): {
 
   // ── Material leaders ───────────────────────────────────────────
   const m = spec.materials ?? {};
+  const CHAR = 0.115 * 0.62; // text height 115 mm, average glyph width
+
+  /**
+   * A leader with its text beside the shoulder, not through it.
+   *
+   * DXF TEXT is placed from its left-hand end, so a leader pointing
+   * left needs the insertion moved back by the width of the label —
+   * otherwise the words run back across the building, which is what
+   * put "Facing brickwork to match existing" over the front wall.
+   */
   const leader = (
     from: [number, number],
     to: [number, number],
     label: string,
+    side: "left" | "right",
   ) => {
+    const shoulder = side === "right" ? 0.45 : -0.45;
+    const end: [number, number] = [to[0] + shoulder, to[1]];
+    const textX =
+      side === "right" ? end[0] + 0.1 : end[0] - 0.1 - label.length * CHAR;
     out.push(
       line("A-ELEV-ANNO", from, to),
-      line("A-ELEV-ANNO", to, [to[0] + 0.4, to[1]]),
-      text("A-ELEV-ANNO", [to[0] + 0.48, to[1] - 0.05], 115, label),
+      line("A-ELEV-ANNO", to, end),
+      text("A-ELEV-ANNO", [textX, to[1] + 0.06], 115, label),
     );
   };
-  if (ridge > spec.eavesM) {
+
+  /*
+   * Annotation left, levels and dimensions right.
+   *
+   * Keeping all three callouts on the same side as the datum
+   * markers meant leaders crossing the dimension chain. The
+   * finishes now read down the left of the sheet and the figures
+   * down the right, which is the convention and also the only
+   * arrangement where neither has to cross the building.
+   */
+  leader(
+    [W * 0.3, (spec.eavesM + ridge) / 2],
+    [-1.4, ridge + 0.3],
+    m.roof ?? "Interlocking concrete roof tiles",
+    "left",
+  );
+  leader(
+    [W * 0.06, spec.eavesM * 0.62],
+    [-1.4, spec.eavesM * 0.78],
+    m.walls ?? "Facing brickwork to match existing",
+    "left",
+  );
+  // The window callout points at a real opening, low on the face.
+  const lowest = [...spec.openings]
+    .filter((op) => op.kind !== "door")
+    .sort((a, b) => a.sillM - b.sillM)[0];
+  if (lowest) {
     leader(
-      [W * 0.62, (spec.eavesM + ridge) / 2],
-      [W + 0.4, ridge + 0.5],
-      m.roof ?? "Interlocking concrete roof tiles",
+      [lowest.u0 + 0.1, (lowest.sillM + lowest.headM) / 2],
+      [-1.4, lowest.sillM - 0.25],
+      m.windows ?? "White uPVC double-glazed casement windows",
+      "left",
     );
   }
-  leader(
-    [W * 0.08, spec.eavesM * 0.55],
-    [-1.8, spec.eavesM * 0.8],
-    m.walls ?? "Facing brickwork to match existing",
-  );
-  if (spec.openings.length) {
-    const op = spec.openings[0];
-    leader(
-      [(op.u0 + op.u1) / 2, (op.sillM + op.headM) / 2],
-      [-1.8, (op.sillM + op.headM) / 2 - 0.5],
-      m.windows ?? "White uPVC double-glazed casement windows",
+
+  /*
+   * ── Horizontal dimensions, under the building ──────────────────
+   *
+   * The sheet had heights down the right and nothing across the
+   * bottom, so the width of the face and the setting-out of the
+   * openings in it could only be scaled off. Openings in turn on
+   * the first line, the overall width under it.
+   */
+  {
+    const dimY = -0.45;
+    const stops = [0, W];
+    for (const op of spec.openings.filter((p) => p.sillM < spec.eavesM / 2)) {
+      stops.push(Number(op.u0.toFixed(3)), Number(op.u1.toFixed(3)));
+    }
+    const across = [...new Set(stops)]
+      .filter((x) => x >= 0 && x <= W)
+      .sort((a, b) => a - b);
+
+    out.push(line("A-ELEV-DIMS", [0, dimY], [W, dimY]));
+    for (const x of across) {
+      out.push(line("A-ELEV-DIMS", [x, dimY - 0.12], [x, dimY + 0.12]));
+    }
+    for (let i = 0; i < across.length - 1; i += 1) {
+      const span = across[i + 1] - across[i];
+      if (span < 0.35) continue;
+      out.push(
+        text(
+          "A-ELEV-DIMS",
+          [(across[i] + across[i + 1]) / 2 - span * 0.22, dimY + 0.08],
+          105,
+          (span * 1000).toFixed(0),
+        ),
+      );
+    }
+    // Overall, on its own line below the chain.
+    out.push(
+      line("A-ELEV-DIMS", [0, dimY - 0.55], [W, dimY - 0.55]),
+      line("A-ELEV-DIMS", [0, dimY - 0.67], [0, dimY - 0.43]),
+      line("A-ELEV-DIMS", [W, dimY - 0.67], [W, dimY - 0.43]),
+      text(
+        "A-ELEV-DIMS",
+        [W / 2 - 0.6, dimY - 0.47],
+        130,
+        `${(W * 1000).toFixed(0)} overall`,
+      ),
     );
   }
 
@@ -534,11 +726,11 @@ export function buildElevationView(spec: ElevationSpec): {
     ? `${spec.name} (${spec.orientation})`
     : spec.name;
   out.push(
-    text("A-ELEV-ANNO", [0, -1.1], 200, title.toUpperCase()),
-    text("A-ELEV-DIMS", [0, -1.5], 120, "1:100 @ A3"),
+    text("A-ELEV-ANNO", [0, -1.75], 200, title.toUpperCase()),
+    text("A-ELEV-DIMS", [0, -2.2], 120, "1:100 @ A3"),
   );
   // Graphic scale bar under the title: 5 m in metre divisions.
-  const by = -2.0;
+  const by = -2.7;
   out.push(line("A-ELEV-DIMS", [0, by], [5, by]));
   for (let i = 0; i <= 5; i += 1) {
     out.push(line("A-ELEV-DIMS", [i, by - (i % 5 === 0 ? 0.18 : 0.1)], [i, by + (i % 5 === 0 ? 0.18 : 0.1)]));
@@ -547,8 +739,8 @@ export function buildElevationView(spec: ElevationSpec): {
 
   return {
     rows: out,
-    width: W + 7.5,
-    height: ridge + 3.0,
+    width: chainX + 3.6,
+    height: ridge + 3.8,
   };
 }
 

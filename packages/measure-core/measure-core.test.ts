@@ -4190,3 +4190,57 @@ test("a flat roof has no ridge above the eaves", () => {
   ).join(" | ");
   assert.ok(!/RIDGE/.test(texts), texts);
 });
+
+test("the face is dimensioned across as well as up", () => {
+  const texts = textsOf(buildElevationView(SPEC).rows);
+  // The overall width of the face, not only its height.
+  assert.ok(
+    texts.includes("8000 overall"),
+    `wanted the 8 m width dimensioned, got ${texts.join(" | ")}`,
+  );
+  // And the openings set out in turn along it.
+  assert.ok(texts.includes("1200"), "opening widths should be dimensioned");
+});
+
+test("no two labels are written on top of each other", () => {
+  const rows = buildElevationView(SPEC).rows.filter((r) => r.startsWith("0\nTEXT"));
+  const at = rows.map((r) => {
+    const p = r.split("\n");
+    return {
+      x: Number(p[p.indexOf("10") + 1]),
+      y: Number(p[p.indexOf("20") + 1]),
+      s: p[p.indexOf("1") + 1],
+    };
+  });
+  for (let i = 0; i < at.length; i += 1) {
+    for (let j = i + 1; j < at.length; j += 1) {
+      const dx = Math.abs(at[i].x - at[j].x);
+      const dy = Math.abs(at[i].y - at[j].y);
+      // GL, DPC and FFL sit within 400 mm of each other, so their
+      // labels have to be stepped apart horizontally.
+      assert.ok(
+        dy > 150 || dx > 400,
+        `"${at[i].s}" and "${at[j].s}" overlap at ${at[i].x},${at[i].y}`,
+      );
+    }
+  }
+});
+
+test("wall coursing stops clear of the openings and their surrounds", () => {
+  const { rows } = buildElevationView(SPEC);
+  const door = SPEC.openings[1];
+  const through = rows.filter((r) => {
+    if (!r.includes("A-ELEV-HATCH")) return false;
+    const p = r.split("\n");
+    const y = Number(p[p.indexOf("20") + 1]) / 1000;
+    const y1 = Number(p[p.indexOf("21") + 1]) / 1000;
+    const x0 = Number(p[p.indexOf("10") + 1]) / 1000;
+    const x1 = Number(p[p.indexOf("11") + 1]) / 1000;
+    if (Math.abs(y - y1) > 1e-6) return false; // coursing is horizontal
+    // A coursing line crossing the door, cill to lintel inclusive.
+    return (
+      y > door.sillM && y < door.headM + 0.1 && x0 < door.u1 && x1 > door.u0
+    );
+  });
+  assert.equal(through.length, 0, `${through.length} courses run through the door`);
+});
