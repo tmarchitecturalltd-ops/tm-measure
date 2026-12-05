@@ -53,6 +53,8 @@ export const ELEVATION_LAYERS: {
 ];
 
 export type ElevSheetOpening = {
+  /** Set by the view: drop the graphic flourishes on this one. */
+  plain?: boolean;
   /** Metres from the left of the face. */
   u0: number;
   u1: number;
@@ -105,6 +107,37 @@ export type ElevationSpec = {
    * The scale printed under the title; false where a sheet says it.
    */
   scaleNote?: string | false;
+  /**
+   * Strip the drawing back to the building itself.
+   *
+   * ── What plain mode is for ─────────────────────────────────
+   *
+   * A working elevation carries the levels, the chains, the
+   * material callouts and the pitch, because somebody has to
+   * build from it. There are places that want none of that: a
+   * design-and-access statement, a client's first look, a street
+   * scene where four houses sit side by side, a drawing being
+   * traced over in a render. On those, the annotation is noise
+   * and the massing is the whole point.
+   *
+   * So this is a view of the same model with everything that
+   * describes the building removed and everything that is the
+   * building kept: walls, openings, roof. It is not a different
+   * elevation, which is the reason it is a flag rather than a
+   * second generator — the moment it became a second generator
+   * the two would start to disagree about the house.
+   */
+  plain?: boolean;
+  /**
+   * Draw the roof as a plane rather than as a roof.
+   *
+   * No ridge cap, no fascia or gutter, no tile courses: just the
+   * outline of the roof closed against the top of the wall.
+   * Follows `plain` unless set on its own, because a plain
+   * elevation with a fully detailed eaves looks like an
+   * unfinished drawing rather than a deliberate one.
+   */
+  simpleRoof?: boolean;
   /**
    * Multiplier on every label on this view.
    *
@@ -391,7 +424,7 @@ function opening(o: ElevSheetOpening): Row[] {
    * read as broken glass. Kept within the pane and dropped
    * entirely where the pane is too narrow to show it.
    */
-  if (lightW >= 0.4) {
+  if (lightW >= 0.4 && !o.plain) {
     for (let i = 0; i < lights; i += 1) {
       const a = o.u0 + lightW * i + f * 2;
       const b = a + lightW - f * 4;
@@ -495,6 +528,8 @@ export function buildElevationView(spec: ElevationSpec): {
 
   const o = mm(200); // eaves overhang
   const view = spec.roofView ?? "gable-end";
+  const plain = spec.plain === true;
+  const simpleRoof = spec.simpleRoof ?? plain;
 
   if (spec.roof !== "flat" && spec.roof !== "mono" && view === "eaves-side") {
     /*
@@ -512,12 +547,14 @@ export function buildElevationView(spec: ElevationSpec): {
       // Verge at each end, raking back to the ridge.
       line("A-ELEV-WALL", [-o, spec.eavesM], [-o, ridge]),
       line("A-ELEV-WALL", [W + o, spec.eavesM], [W + o, ridge]),
-      ...tileHatch(
-        [-o, spec.eavesM],
-        [W + o, spec.eavesM],
-        [-o, ridge],
-        [W + o, ridge],
-      ),
+      ...(simpleRoof
+        ? []
+        : tileHatch(
+            [-o, spec.eavesM],
+            [W + o, spec.eavesM],
+            [-o, ridge],
+            [W + o, ridge],
+          )),
     );
     if (spec.roof === "hipped") {
       // The hips come forward at each end of the ridge.
@@ -531,7 +568,9 @@ export function buildElevationView(spec: ElevationSpec): {
     out.push(
       line("A-ELEV-WALL", [-o, spec.eavesM], [W / 2, ridge]),
       line("A-ELEV-WALL", [W / 2, ridge], [W + o, spec.eavesM]),
-      ...tileHatch([-o, spec.eavesM], [W + o, spec.eavesM], [W / 2, ridge], [W / 2, ridge]),
+      ...(simpleRoof
+        ? []
+        : tileHatch([-o, spec.eavesM], [W + o, spec.eavesM], [W / 2, ridge], [W / 2, ridge])),
     );
   } else if (spec.roof === "hipped") {
     const inset = W * 0.25;
@@ -539,12 +578,16 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-WALL", [-o, spec.eavesM], [inset, ridge]),
       line("A-ELEV-ROOF", [inset, ridge], [W - inset, ridge]),
       line("A-ELEV-WALL", [W - inset, ridge], [W + o, spec.eavesM]),
-      ...tileHatch([-o, spec.eavesM], [W + o, spec.eavesM], [inset, ridge], [W - inset, ridge]),
+      ...(simpleRoof
+        ? []
+        : tileHatch([-o, spec.eavesM], [W + o, spec.eavesM], [inset, ridge], [W - inset, ridge])),
     );
   } else if (spec.roof === "mono") {
     out.push(
       line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, ridge]),
-      ...tileHatch([-o, spec.eavesM], [W + o, spec.eavesM], [-o, ridge], [W + o, ridge]),
+      ...(simpleRoof
+        ? []
+        : tileHatch([-o, spec.eavesM], [W + o, spec.eavesM], [-o, ridge], [W + o, ridge])),
     );
   } else {
     out.push(line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]));
@@ -558,14 +601,36 @@ export function buildElevationView(spec: ElevationSpec): {
    * are rather than one eaves line, because that is what makes the
    * eaves read as a detail and not as the edge of a shape.
    */
-  out.push(
-    line("A-ELEV-ROOF", [-o, spec.eavesM], [W + o, spec.eavesM]),
-    line("A-ELEV-ROOF", [-o, spec.eavesM - mm(200)], [W + o, spec.eavesM - mm(200)]),
-    line("A-ELEV-ROOF", [-o, spec.eavesM - mm(265)], [W + o, spec.eavesM - mm(265)]),
-    line("A-ELEV-ROOF", [-o, spec.eavesM], [-o, spec.eavesM - mm(200)]),
-    line("A-ELEV-ROOF", [W + o, spec.eavesM], [W + o, spec.eavesM - mm(200)]),
-  );
-  if (ridge > spec.eavesM && view === "eaves-side") {
+  if (simpleRoof) {
+    /*
+     * The roof base, closed across the full width.
+     *
+     * With the fascia and gutter gone the eaves line went with
+     * them, and the roof slopes then ran down to a corner with
+     * nothing joining them: an open shape with the wall top
+     * stopping short of it at each end. One line from overhang
+     * to overhang closes the roof against the wall, which is
+     * what the plain drawing needs and the only line of the
+     * eaves detail that is massing rather than detail.
+     */
+    out.push(line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]));
+    // And the wall tops out to meet it, rather than stopping short.
+    out.push(
+      line("A-ELEV-WALL", [-o, spec.eavesM], [0, spec.eavesM]),
+      line("A-ELEV-WALL", [W, spec.eavesM], [W + o, spec.eavesM]),
+    );
+  } else {
+    out.push(
+      line("A-ELEV-ROOF", [-o, spec.eavesM], [W + o, spec.eavesM]),
+      line("A-ELEV-ROOF", [-o, spec.eavesM - mm(200)], [W + o, spec.eavesM - mm(200)]),
+      line("A-ELEV-ROOF", [-o, spec.eavesM - mm(265)], [W + o, spec.eavesM - mm(265)]),
+      line("A-ELEV-ROOF", [-o, spec.eavesM], [-o, spec.eavesM - mm(200)]),
+      line("A-ELEV-ROOF", [W + o, spec.eavesM], [W + o, spec.eavesM - mm(200)]),
+    );
+  }
+  if (simpleRoof) {
+    // No ridge cap, no verge board: the plane and nothing on it.
+  } else if (ridge > spec.eavesM && view === "eaves-side") {
     // Seen from the side, the ridge tile is a line along the top.
     out.push(line("A-ELEV-ROOF", [-o, ridge - mm(100)], [W + o, ridge - mm(100)]));
   } else if (ridge > spec.eavesM) {
@@ -584,14 +649,22 @@ export function buildElevationView(spec: ElevationSpec): {
     }
   }
 
-  // ── Ground line, heavy, past the building both sides ───────────
+  /*
+   * ── Ground ─────────────────────────────────────────────────
+   *
+   * The line stays in plain mode because the building has to
+   * stand on something; the earth hatching goes, because it is
+   * notation about the ground rather than the ground itself.
+   */
   out.push(line("A-ELEV-WALL", [-1.5, 0], [W + 1.5, 0]));
-  for (let x = -1.4; x < W + 1.5; x += 0.35) {
-    out.push(line("A-ELEV-HATCH", [x, 0], [x - 0.18, -0.18]));
+  if (!plain) {
+    for (let x = -1.4; x < W + 1.5; x += 0.35) {
+      out.push(line("A-ELEV-HATCH", [x, 0], [x - 0.18, -0.18]));
+    }
   }
 
   // ── Openings ───────────────────────────────────────────────────
-  for (const op of spec.openings) out.push(...opening(op));
+  for (const op of spec.openings) out.push(...opening({ ...op, plain }));
 
   // Canopy over the entrance, where this face has one.
   const door = spec.canopy
@@ -646,8 +719,14 @@ export function buildElevationView(spec: ElevationSpec): {
     });
   };
 
-  // ── Rainwater goods and services ───────────────────────────────
-  for (const x of spec.rwpAt ?? []) {
+  /*
+   * ── Rainwater goods and services ───────────────────────────
+   *
+   * Off in plain mode with the gutters they hang from: a
+   * downpipe with no gutter at the top of it is a pipe to
+   * nowhere, and the point of the plain drawing is the massing.
+   */
+  for (const x of plain ? [] : (spec.rwpAt ?? [])) {
     /*
      * ── A downpipe that cannot be read as a wall line ───────────
      *
@@ -701,7 +780,7 @@ export function buildElevationView(spec: ElevationSpec): {
     out.push(text("A-ELEV-ANNO", [lx, 0.6], MIN_TEXT, "RWP"));
     labelHole(lx, 0.6, 3);
   }
-  if (spec.svpAt != null) {
+  if (spec.svpAt != null && !plain) {
     /*
      * The stack, labelled on the wall rather than in the sky.
      *
@@ -723,7 +802,7 @@ export function buildElevationView(spec: ElevationSpec): {
     out.push(text("A-ELEV-ANNO", [slx, 1.25], MIN_TEXT, sLabel));
     labelHole(slx, 1.25, sLabel.length);
   }
-  if (spec.flueAt != null) {
+  if (spec.flueAt != null && !plain) {
     /*
      * The flue terminal, with its label clear of it.
      *
@@ -764,284 +843,315 @@ export function buildElevationView(spec: ElevationSpec): {
     labelHole(lx, 1.78, label.length);
   }
 
-  // The coursing, now that everything sitting on it is known.
-  out.push(...brickHatch(0, 0, W, spec.eavesM, holes));
+  /*
+   * The coursing, now that everything sitting on it is known.
+   *
+   * Off in plain mode with the roof tiles. It is not on the list
+   * of things to strip, but leaving it made the walls the
+   * loudest thing on a drawing whose whole purpose is the
+   * massing: four façades of horizontal banding with the
+   * openings competing against it. Hatching is a statement
+   * about the material, which is the kind of statement this
+   * mode exists to leave out.
+   */
+  if (!plain) out.push(...brickHatch(0, 0, W, spec.eavesM, holes));
 
   /*
-   * ── Datum lines and level markers, right-hand side ─────────────
+   * ── Everything that describes the building ─────────────────
    *
-   * The markers stand clear of the ground line, which runs 1.5 m
-   * past the building: at W + 1.2 the ground datum's triangle and
-   * its "GL +0.000" sat inside the ground hatching, with the hatch
-   * ticks running through the figure that every other level on the
-   * drawing is measured from.
+   * Datums, both dimension chains, the pitch callout and the
+   * material leaders are one decision, not five: either this is
+   * a drawing somebody builds from or it is a picture of the
+   * house. Gating them together is also what keeps the two
+   * modes honest — there is no way to end up with half the
+   * annotation, which is what a per-item flag would allow.
    */
-  const datumX = W + 2.0;
-  const levels: [number, string][] = [
-    [0, "GL +0.000"],
-    [spec.dpcM, `DPC +${spec.dpcM.toFixed(3)}`],
-    [spec.groundFflM, `GF FFL +${spec.groundFflM.toFixed(3)}`],
-  ];
-  if (spec.firstFflM != null) levels.push([spec.firstFflM, `FF FFL +${spec.firstFflM.toFixed(3)}`]);
-  levels.push([spec.eavesM, `EAVES +${spec.eavesM.toFixed(3)}`]);
-  if (ridge > spec.eavesM) levels.push([ridge, `RIDGE +${ridge.toFixed(3)}`]);
-
   /*
-   * Labels stepped out where the levels are close together.
+   * How far right the drawing reaches.
    *
-   * Ground, DPC and ground floor level sit inside 400 mm of each
-   * other, so at 1:100 their labels landed on top of one another
-   * and the three most-checked figures on the drawing were the
-   * three that could not be read. Each label within 350 mm of the
-   * one below it is moved a label's width further out.
+   * With the annotation on, the dimension chain is the
+   * right-hand edge and sets it. With it off there is nothing
+   * out there, so the extent is the building plus its overhang
+   * and the view is not mostly empty paper.
    */
-  const sorted = [...levels].sort((a, b) => a[0] - b[0]);
-  let lastY = -Infinity;
-  let step = 0;
-  let maxStep = 0;
-  for (const [y, label] of sorted) {
-    step = y - lastY < 0.35 ? step + 1 : 0;
-    maxStep = Math.max(maxStep, step);
-    lastY = y;
-    const lx = datumX + step * 1.7;
-    out.push(...dashed("A-ELEV-DIMS", [-0.6, y], [datumX, y]));
-    // The marker itself: a small triangle on the datum.
-    out.push(
-      line("A-ELEV-DIMS", [datumX, y], [datumX + 0.18, y + 0.1]),
-      line("A-ELEV-DIMS", [datumX + 0.18, y + 0.1], [datumX + 0.18, y - 0.1]),
-      line("A-ELEV-DIMS", [datumX + 0.18, y - 0.1], [datumX, y]),
-      // Ground level reads above its own line, not into the hatch.
-      text("A-ELEV-DIMS", [lx + 0.28, y === 0 ? -0.33 : y - 0.05], MIN_TEXT + 10, label),
-    );
-    if (step) out.push(line("A-ELEV-DIMS", [datumX + 0.18, y], [lx + 0.22, y]));
-  }
-
-  // ── Vertical dimension chain ───────────────────────────────────
-  // Clear of the level labels, however far they had to step out.
-  const chainX = datumX + maxStep * 1.7 + 2.6;
-  /*
-   * The heights, dropping stops rather than leaving them blank.
-   *
-   * Same rule as the chain across the bottom and for the same
-   * reason: a rise too small to carry a figure used to be ticked
-   * and left unlabelled, so on a house with, say, a 200 mm step
-   * between ground floor level and the DPC the printed figures
-   * would not have added up to the overall. A stop within 300 mm
-   * of the one below it leaves the chain, so the figures always
-   * reconcile with GL to ridge.
-   */
-  const raw = [0, spec.groundFflM, spec.firstFflM, spec.eavesM, ridge]
-    .filter((v): v is number => v != null)
-    .filter((v, i, a) => a.indexOf(v) === i)
-    .sort((a, b) => a - b);
-  const stops: number[] = [];
-  for (const y of raw) {
-    if (stops.length && y - stops[stops.length - 1] < 0.3) {
-      if (y === ridge) stops[stops.length - 1] = ridge;
-      continue;
-    }
-    stops.push(y);
-  }
-  if (stops[0] !== 0) stops.unshift(0);
-  if (stops[stops.length - 1] !== ridge) stops.push(ridge);
-
-  out.push(line("A-ELEV-DIMS", [chainX, stops[0]], [chainX, stops[stops.length - 1]]));
-  for (const y of stops) {
-    out.push(line("A-ELEV-DIMS", [chainX - 0.12, y], [chainX + 0.12, y]));
-  }
-  for (let i = 0; i < stops.length - 1; i += 1) {
-    const span = stops[i + 1] - stops[i];
-    out.push(
-      text("A-ELEV-DIMS", [chainX + 0.18, (stops[i] + stops[i + 1]) / 2], MIN_TEXT, (span * 1000).toFixed(0)),
-    );
-  }
-  // Overall, on its own line outboard of the chain.
-  out.push(
-    line("A-ELEV-DIMS", [chainX + 1.2, 0], [chainX + 1.2, ridge]),
-    line("A-ELEV-DIMS", [chainX + 1.08, 0], [chainX + 1.32, 0]),
-    line("A-ELEV-DIMS", [chainX + 1.08, ridge], [chainX + 1.32, ridge]),
-    text("A-ELEV-DIMS", [chainX + 1.38, ridge / 2], MIN_TEXT + 20, `${(ridge * 1000).toFixed(0)} overall`),
-  );
-
-  // ── Roof pitch callout ─────────────────────────────────────────
-  if (pitch > 0.5 && view === "gable-end") {
-    const px = W * 0.18;
-    const py = spec.eavesM + 0.15;
-    const run = 1.0;
-    const rise = run * Math.tan((pitch * Math.PI) / 180);
-    out.push(
-      line("A-ELEV-DIMS", [px, py], [px + run, py]),
-      line("A-ELEV-DIMS", [px + run, py], [px + run, py + rise]),
-      line("A-ELEV-DIMS", [px, py], [px + run, py + rise]),
-      text("A-ELEV-DIMS", [px + run + 0.2, py + rise / 2], MIN_TEXT + 40, `${pitch.toFixed(0)}°`),
-    );
-  }
-
-  // ── Material leaders ───────────────────────────────────────────
-  const m = spec.materials ?? {};
-  const CHAR = charW;
-
-  /**
-   * A leader with its text beside the shoulder, not through it.
-   *
-   * DXF TEXT is placed from its left-hand end, so a leader pointing
-   * left needs the insertion moved back by the width of the label —
-   * otherwise the words run back across the building, which is what
-   * put "Facing brickwork to match existing" over the front wall.
-   */
-  const leader = (
-    from: [number, number],
-    to: [number, number],
-    label: string,
-    side: "left" | "right",
-  ) => {
-    const shoulder = side === "right" ? 0.45 : -0.45;
-    const end: [number, number] = [to[0] + shoulder, to[1]];
-    const textX =
-      side === "right" ? end[0] + 0.1 : end[0] - 0.1 - label.length * CHAR;
-    out.push(
-      line("A-ELEV-ANNO", from, to),
-      line("A-ELEV-ANNO", to, end),
-      text("A-ELEV-ANNO", [textX, to[1] + 0.06], MIN_TEXT, label),
-    );
-  };
-
-  /*
-   * Annotation left, levels and dimensions right.
-   *
-   * Keeping all three callouts on the same side as the datum
-   * markers meant leaders crossing the dimension chain. The
-   * finishes now read down the left of the sheet and the figures
-   * down the right, which is the convention and also the only
-   * arrangement where neither has to cross the building.
-   */
-  leader(
-    [W * 0.3, (spec.eavesM + ridge) / 2],
-    [-1.4, ridge + 0.3],
-    m.roof ?? "Interlocking concrete roof tiles",
-    "left",
-  );
-  leader(
-    [W * 0.06, spec.eavesM * 0.62],
-    [-1.4, spec.eavesM * 0.78],
-    m.walls ?? "Facing brickwork to match existing",
-    "left",
-  );
-  /*
-   * The pitch, on the faces where it cannot be drawn.
-   *
-   * A triangle on the eaves side would claim an angle that is not
-   * in that view — the slope runs away from the viewer. The figure
-   * still has to appear, because it is one of the numbers checked
-   * against the gable end, so it comes out on a leader with the
-   * other callouts instead of floating over the tile coursing
-   * where it had nothing but luck keeping it legible.
-   */
-  if (pitch > 0.5 && view === "eaves-side") {
-    leader(
-      [W * 0.3, (spec.eavesM + ridge) / 2],
-      [-1.4, ridge + 0.75],
-      `Roof pitch ${pitch.toFixed(0)}° — see gable end`,
-      "left",
-    );
-  }
-
-  /*
-   * The rainwater goods, pointing at where they actually are.
-   *
-   * On an eaves side the gutter runs the length of the face, so
-   * anywhere along it will do. On a gable end it exists only as
-   * the stub you see end-on at each eaves corner, and a leader
-   * landing mid-wall there reads as though it were labelling the
-   * verge. It goes to the corner.
-   */
-  leader(
-    view === "eaves-side"
-      ? [W * 0.14, spec.eavesM - mm(230)]
-      : [-o + 0.04, spec.eavesM - mm(130)],
-    [-1.4, spec.eavesM + 0.45],
-    "Gutter 100 wide × 65 deep on 200 fascia, 68 dia. RWP",
-    "left",
-  );
-  // The window callout points at a real opening, low on the face.
-  const lowest = [...spec.openings]
-    .filter((op) => op.kind !== "door")
-    .sort((a, b) => a.sillM - b.sillM)[0];
-  if (lowest) {
-    leader(
-      [lowest.u0 + 0.1, (lowest.sillM + lowest.headM) / 2],
-      [-1.4, lowest.sillM - 0.25],
-      m.windows ?? "White uPVC double-glazed casement windows",
-      "left",
-    );
-  }
-
-  /*
-   * ── Horizontal dimensions, under the building ──────────────────
-   *
-   * The sheet had heights down the right and nothing across the
-   * bottom, so the width of the face and the setting-out of the
-   * openings in it could only be scaled off. Openings in turn on
-   * the first line, the overall width under it.
-   */
-  {
-    const dimY = -0.45;
-    const stops = [0, W];
-    for (const op of spec.openings.filter((p) => p.sillM < spec.eavesM / 2)) {
-      stops.push(Number(op.u0.toFixed(3)), Number(op.u1.toFixed(3)));
-    }
+  let chainX = W + 0.6;
+  if (!plain) {
     /*
-     * Every stop that survives gets a figure, and they add up.
+     * ── Datum lines and level markers, right-hand side ─────────────
      *
-     * Segments too narrow to carry a figure at 1:100 used to be
-     * drawn and left blank, so the chain read 900, 1400, 1300 …
-     * and came out short of the overall by whatever had been
-     * skipped — the one arithmetic error nobody forgives on a
-     * drawing. A stop closer than 350 mm to the one before it is
-     * now dropped from the chain rather than kept and left
-     * unlabelled, so what is printed always sums to the total.
+     * The markers stand clear of the ground line, which runs 1.5 m
+     * past the building: at W + 1.2 the ground datum's triangle and
+     * its "GL +0.000" sat inside the ground hatching, with the hatch
+     * ticks running through the figure that every other level on the
+     * drawing is measured from.
      */
-    const across: number[] = [];
-    for (const x of [...new Set(stops)]
-      .filter((v) => v >= 0 && v <= W)
-      .sort((a, b) => a - b)) {
-      if (across.length && x - across[across.length - 1] < 0.35) {
-        // Keep the run's end, never the overall extremes.
-        if (x === W) across[across.length - 1] = W;
+    const datumX = W + 2.0;
+    const levels: [number, string][] = [
+      [0, "GL +0.000"],
+      [spec.dpcM, `DPC +${spec.dpcM.toFixed(3)}`],
+      [spec.groundFflM, `GF FFL +${spec.groundFflM.toFixed(3)}`],
+    ];
+    if (spec.firstFflM != null) levels.push([spec.firstFflM, `FF FFL +${spec.firstFflM.toFixed(3)}`]);
+    levels.push([spec.eavesM, `EAVES +${spec.eavesM.toFixed(3)}`]);
+    if (ridge > spec.eavesM) levels.push([ridge, `RIDGE +${ridge.toFixed(3)}`]);
+
+    /*
+     * Labels stepped out where the levels are close together.
+     *
+     * Ground, DPC and ground floor level sit inside 400 mm of each
+     * other, so at 1:100 their labels landed on top of one another
+     * and the three most-checked figures on the drawing were the
+     * three that could not be read. Each label within 350 mm of the
+     * one below it is moved a label's width further out.
+     */
+    const sorted = [...levels].sort((a, b) => a[0] - b[0]);
+    let lastY = -Infinity;
+    let step = 0;
+    let maxStep = 0;
+    for (const [y, label] of sorted) {
+      step = y - lastY < 0.35 ? step + 1 : 0;
+      maxStep = Math.max(maxStep, step);
+      lastY = y;
+      const lx = datumX + step * 1.7;
+      out.push(...dashed("A-ELEV-DIMS", [-0.6, y], [datumX, y]));
+      // The marker itself: a small triangle on the datum.
+      out.push(
+        line("A-ELEV-DIMS", [datumX, y], [datumX + 0.18, y + 0.1]),
+        line("A-ELEV-DIMS", [datumX + 0.18, y + 0.1], [datumX + 0.18, y - 0.1]),
+        line("A-ELEV-DIMS", [datumX + 0.18, y - 0.1], [datumX, y]),
+        // Ground level reads above its own line, not into the hatch.
+        text("A-ELEV-DIMS", [lx + 0.28, y === 0 ? -0.33 : y - 0.05], MIN_TEXT + 10, label),
+      );
+      if (step) out.push(line("A-ELEV-DIMS", [datumX + 0.18, y], [lx + 0.22, y]));
+    }
+
+    // ── Vertical dimension chain ───────────────────────────────────
+    // Clear of the level labels, however far they had to step out.
+    chainX = datumX + maxStep * 1.7 + 2.6;
+    /*
+     * The heights, dropping stops rather than leaving them blank.
+     *
+     * Same rule as the chain across the bottom and for the same
+     * reason: a rise too small to carry a figure used to be ticked
+     * and left unlabelled, so on a house with, say, a 200 mm step
+     * between ground floor level and the DPC the printed figures
+     * would not have added up to the overall. A stop within 300 mm
+     * of the one below it leaves the chain, so the figures always
+     * reconcile with GL to ridge.
+     */
+    const raw = [0, spec.groundFflM, spec.firstFflM, spec.eavesM, ridge]
+      .filter((v): v is number => v != null)
+      .filter((v, i, a) => a.indexOf(v) === i)
+      .sort((a, b) => a - b);
+    const stops: number[] = [];
+    for (const y of raw) {
+      if (stops.length && y - stops[stops.length - 1] < 0.3) {
+        if (y === ridge) stops[stops.length - 1] = ridge;
         continue;
       }
-      across.push(x);
+      stops.push(y);
     }
-    if (across[0] !== 0) across.unshift(0);
-    if (across[across.length - 1] !== W) across.push(W);
+    if (stops[0] !== 0) stops.unshift(0);
+    if (stops[stops.length - 1] !== ridge) stops.push(ridge);
 
-    out.push(line("A-ELEV-DIMS", [0, dimY], [W, dimY]));
-    for (const x of across) {
-      out.push(line("A-ELEV-DIMS", [x, dimY - 0.12], [x, dimY + 0.12]));
+    out.push(line("A-ELEV-DIMS", [chainX, stops[0]], [chainX, stops[stops.length - 1]]));
+    for (const y of stops) {
+      out.push(line("A-ELEV-DIMS", [chainX - 0.12, y], [chainX + 0.12, y]));
     }
-    for (let i = 0; i < across.length - 1; i += 1) {
-      const span = across[i + 1] - across[i];
+    for (let i = 0; i < stops.length - 1; i += 1) {
+      const span = stops[i + 1] - stops[i];
       out.push(
+        text("A-ELEV-DIMS", [chainX + 0.18, (stops[i] + stops[i + 1]) / 2], MIN_TEXT, (span * 1000).toFixed(0)),
+      );
+    }
+    // Overall, on its own line outboard of the chain.
+    out.push(
+      line("A-ELEV-DIMS", [chainX + 1.2, 0], [chainX + 1.2, ridge]),
+      line("A-ELEV-DIMS", [chainX + 1.08, 0], [chainX + 1.32, 0]),
+      line("A-ELEV-DIMS", [chainX + 1.08, ridge], [chainX + 1.32, ridge]),
+      text("A-ELEV-DIMS", [chainX + 1.38, ridge / 2], MIN_TEXT + 20, `${(ridge * 1000).toFixed(0)} overall`),
+    );
+
+    // ── Roof pitch callout ─────────────────────────────────────────
+    if (pitch > 0.5 && view === "gable-end") {
+      const px = W * 0.18;
+      const py = spec.eavesM + 0.15;
+      const run = 1.0;
+      const rise = run * Math.tan((pitch * Math.PI) / 180);
+      out.push(
+        line("A-ELEV-DIMS", [px, py], [px + run, py]),
+        line("A-ELEV-DIMS", [px + run, py], [px + run, py + rise]),
+        line("A-ELEV-DIMS", [px, py], [px + run, py + rise]),
+        text("A-ELEV-DIMS", [px + run + 0.2, py + rise / 2], MIN_TEXT + 40, `${pitch.toFixed(0)}°`),
+      );
+    }
+
+    // ── Material leaders ───────────────────────────────────────────
+    const m = spec.materials ?? {};
+    const CHAR = charW;
+
+    /**
+     * A leader with its text beside the shoulder, not through it.
+     *
+     * DXF TEXT is placed from its left-hand end, so a leader pointing
+     * left needs the insertion moved back by the width of the label —
+     * otherwise the words run back across the building, which is what
+     * put "Facing brickwork to match existing" over the front wall.
+     */
+    const leader = (
+      from: [number, number],
+      to: [number, number],
+      label: string,
+      side: "left" | "right",
+    ) => {
+      const shoulder = side === "right" ? 0.45 : -0.45;
+      const end: [number, number] = [to[0] + shoulder, to[1]];
+      const textX =
+        side === "right" ? end[0] + 0.1 : end[0] - 0.1 - label.length * CHAR;
+      out.push(
+        line("A-ELEV-ANNO", from, to),
+        line("A-ELEV-ANNO", to, end),
+        text("A-ELEV-ANNO", [textX, to[1] + 0.06], MIN_TEXT, label),
+      );
+    };
+
+    /*
+     * Annotation left, levels and dimensions right.
+     *
+     * Keeping all three callouts on the same side as the datum
+     * markers meant leaders crossing the dimension chain. The
+     * finishes now read down the left of the sheet and the figures
+     * down the right, which is the convention and also the only
+     * arrangement where neither has to cross the building.
+     */
+    leader(
+      [W * 0.3, (spec.eavesM + ridge) / 2],
+      [-1.4, ridge + 0.3],
+      m.roof ?? "Interlocking concrete roof tiles",
+      "left",
+    );
+    leader(
+      [W * 0.06, spec.eavesM * 0.62],
+      [-1.4, spec.eavesM * 0.78],
+      m.walls ?? "Facing brickwork to match existing",
+      "left",
+    );
+    /*
+     * The pitch, on the faces where it cannot be drawn.
+     *
+     * A triangle on the eaves side would claim an angle that is not
+     * in that view — the slope runs away from the viewer. The figure
+     * still has to appear, because it is one of the numbers checked
+     * against the gable end, so it comes out on a leader with the
+     * other callouts instead of floating over the tile coursing
+     * where it had nothing but luck keeping it legible.
+     */
+    if (pitch > 0.5 && view === "eaves-side") {
+      leader(
+        [W * 0.3, (spec.eavesM + ridge) / 2],
+        [-1.4, ridge + 0.75],
+        `Roof pitch ${pitch.toFixed(0)}° — see gable end`,
+        "left",
+      );
+    }
+
+    /*
+     * The rainwater goods, pointing at where they actually are.
+     *
+     * On an eaves side the gutter runs the length of the face, so
+     * anywhere along it will do. On a gable end it exists only as
+     * the stub you see end-on at each eaves corner, and a leader
+     * landing mid-wall there reads as though it were labelling the
+     * verge. It goes to the corner.
+     */
+    leader(
+      view === "eaves-side"
+        ? [W * 0.14, spec.eavesM - mm(230)]
+        : [-o + 0.04, spec.eavesM - mm(130)],
+      [-1.4, spec.eavesM + 0.45],
+      "Gutter 100 wide × 65 deep on 200 fascia, 68 dia. RWP",
+      "left",
+    );
+    // The window callout points at a real opening, low on the face.
+    const lowest = [...spec.openings]
+      .filter((op) => op.kind !== "door")
+      .sort((a, b) => a.sillM - b.sillM)[0];
+    if (lowest) {
+      leader(
+        [lowest.u0 + 0.1, (lowest.sillM + lowest.headM) / 2],
+        [-1.4, lowest.sillM - 0.25],
+        m.windows ?? "White uPVC double-glazed casement windows",
+        "left",
+      );
+    }
+
+    /*
+     * ── Horizontal dimensions, under the building ──────────────────
+     *
+     * The sheet had heights down the right and nothing across the
+     * bottom, so the width of the face and the setting-out of the
+     * openings in it could only be scaled off. Openings in turn on
+     * the first line, the overall width under it.
+     */
+    {
+      const dimY = -0.45;
+      const stops = [0, W];
+      for (const op of spec.openings.filter((p) => p.sillM < spec.eavesM / 2)) {
+        stops.push(Number(op.u0.toFixed(3)), Number(op.u1.toFixed(3)));
+      }
+      /*
+       * Every stop that survives gets a figure, and they add up.
+       *
+       * Segments too narrow to carry a figure at 1:100 used to be
+       * drawn and left blank, so the chain read 900, 1400, 1300 …
+       * and came out short of the overall by whatever had been
+       * skipped — the one arithmetic error nobody forgives on a
+       * drawing. A stop closer than 350 mm to the one before it is
+       * now dropped from the chain rather than kept and left
+       * unlabelled, so what is printed always sums to the total.
+       */
+      const across: number[] = [];
+      for (const x of [...new Set(stops)]
+        .filter((v) => v >= 0 && v <= W)
+        .sort((a, b) => a - b)) {
+        if (across.length && x - across[across.length - 1] < 0.35) {
+          // Keep the run's end, never the overall extremes.
+          if (x === W) across[across.length - 1] = W;
+          continue;
+        }
+        across.push(x);
+      }
+      if (across[0] !== 0) across.unshift(0);
+      if (across[across.length - 1] !== W) across.push(W);
+
+      out.push(line("A-ELEV-DIMS", [0, dimY], [W, dimY]));
+      for (const x of across) {
+        out.push(line("A-ELEV-DIMS", [x, dimY - 0.12], [x, dimY + 0.12]));
+      }
+      for (let i = 0; i < across.length - 1; i += 1) {
+        const span = across[i + 1] - across[i];
+        out.push(
+          text(
+            "A-ELEV-DIMS",
+            [(across[i] + across[i + 1]) / 2 - span * 0.22, dimY + 0.08],
+            MIN_TEXT,
+            (span * 1000).toFixed(0),
+          ),
+        );
+      }
+      // Overall, on its own line below the chain.
+      out.push(
+        line("A-ELEV-DIMS", [0, dimY - 0.55], [W, dimY - 0.55]),
+        line("A-ELEV-DIMS", [0, dimY - 0.67], [0, dimY - 0.43]),
+        line("A-ELEV-DIMS", [W, dimY - 0.67], [W, dimY - 0.43]),
         text(
           "A-ELEV-DIMS",
-          [(across[i] + across[i + 1]) / 2 - span * 0.22, dimY + 0.08],
-          MIN_TEXT,
-          (span * 1000).toFixed(0),
+          [W / 2 - 0.6, dimY - 0.47],
+          MIN_TEXT + 20,
+          `${(W * 1000).toFixed(0)} overall`,
         ),
       );
     }
-    // Overall, on its own line below the chain.
-    out.push(
-      line("A-ELEV-DIMS", [0, dimY - 0.55], [W, dimY - 0.55]),
-      line("A-ELEV-DIMS", [0, dimY - 0.67], [0, dimY - 0.43]),
-      line("A-ELEV-DIMS", [W, dimY - 0.67], [W, dimY - 0.43]),
-      text(
-        "A-ELEV-DIMS",
-        [W / 2 - 0.6, dimY - 0.47],
-        MIN_TEXT + 20,
-        `${(W * 1000).toFixed(0)} overall`,
-      ),
-    );
   }
 
   // ── Title, orientation and scale ───────────────────────────────
@@ -1058,26 +1168,36 @@ export function buildElevationView(spec: ElevationSpec): {
    * contradiction on the face of the drawing — the sort a checker
    * has to stop and resolve.
    */
-  if (spec.scaleNote !== false) {
+  if (spec.scaleNote !== false && !plain) {
     out.push(text("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, spec.scaleNote ?? "1:100 @ A3"));
   }
-  // Graphic scale bar under the title: 5 m in metre divisions.
+  /*
+   * Graphic scale bar under the title: 5 m in metre divisions.
+   *
+   * Off in plain mode. A bar is a measuring instrument, and a
+   * drawing stripped of its dimensions is not one somebody
+   * should be scaling off — offering the bar would invite
+   * exactly the use the mode is unsuited to.
+   */
   const by = -2.7;
-  out.push(line("A-ELEV-DIMS", [0, by], [5, by]));
-  for (let i = 0; i <= 5; i += 1) {
-    const tall = i % 5 === 0;
-    out.push(
-      line("A-ELEV-DIMS", [i, by - (tall ? 0.18 : 0.1)], [i, by + (tall ? 0.18 : 0.1)]),
-    );
-    // Every metre numbered, so the bar can be read and not just seen.
-    out.push(text("A-ELEV-DIMS", [i - 0.08, by + 0.3], MIN_TEXT, `${i}`));
+  if (!plain) {
+    out.push(line("A-ELEV-DIMS", [0, by], [5, by]));
+    for (let i = 0; i <= 5; i += 1) {
+      const tall = i % 5 === 0;
+      out.push(
+        line("A-ELEV-DIMS", [i, by - (tall ? 0.18 : 0.1)], [i, by + (tall ? 0.18 : 0.1)]),
+      );
+      // Every metre numbered, so the bar can be read, not just seen.
+      out.push(text("A-ELEV-DIMS", [i - 0.08, by + 0.3], MIN_TEXT, `${i}`));
+    }
   }
-  out.push(text("A-ELEV-DIMS", [5.3, by - 0.05], MIN_TEXT, "metres"));
+  if (!plain) out.push(text("A-ELEV-DIMS", [5.3, by - 0.05], MIN_TEXT, "metres"));
 
   return {
     rows: out,
     width: chainX + 3.6,
-    height: ridge + 3.8,
+    // Nothing below the title in plain mode, so less room needed.
+    height: ridge + (plain ? 2.4 : 3.8),
   };
 }
 

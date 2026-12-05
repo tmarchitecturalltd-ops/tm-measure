@@ -73,6 +73,7 @@ import {
   elevationDxf,
   elevationSet,
   elevationSpecs,
+  type ElevSetSide,
   type HouseElevations,
 } from "./src/elevationSet.ts";
 import { buildElevationSheet, titleBlockRows } from "./src/elevationTitleBlock.ts";
@@ -5888,4 +5889,259 @@ test("plans shown together are at one scale", () => {
     (d) => /viewBox="([^"]+)"/.exec(dxfToSvg(d, { width: 1000, height: 760 }))![1].split(" ")[2],
   );
   assert.ok(new Set(loose).size > 1);
+});
+
+/* ── Plain elevations ───────────────────────────────────────────── */
+
+/** The same spec, drawn both ways, for every side. */
+function bothWays(side: ElevSetSide) {
+  const spec = elevationSpecs(HOUSE)[side];
+  return {
+    full: buildElevationView(spec),
+    plain: buildElevationView({ ...spec, plain: true }),
+  };
+}
+
+test("plain mode drops everything that describes the building", () => {
+  for (const side of ELEVATION_SIDES) {
+    const { plain } = bothWays(side);
+    const texts = textsOf(plain.rows).join(" | ");
+
+    // Datums and their lines.
+    for (const datum of ["GL +", "DPC +", "GF FFL", "FF FFL", "EAVES +", "RIDGE +"]) {
+      assert.ok(!texts.includes(datum), `${side}: ${datum} survived`);
+    }
+    // Dimensions, overall and chained.
+    assert.ok(!/overall/.test(texts), `${side}: a dimension survived`);
+    assert.ok(
+      !textsOf(plain.rows).some((t) => /^\d{3,5}$/.test(t)),
+      `${side}: a dimension figure survived`,
+    );
+    // Leaders, the pitch, the scale.
+    assert.ok(!/roof tiles|brickwork|double-glazed|Gutter/i.test(texts), `${side}: a leader survived`);
+    assert.ok(!/°/.test(texts), `${side}: the pitch survived`);
+    assert.ok(!/1:100|metres/.test(texts), `${side}: the scale survived`);
+    assert.ok(!textsOf(plain.rows).some((t) => /^[0-5]$/.test(t)), `${side}: a bar numeral survived`);
+    // Services.
+    assert.ok(!/RWP|SVP|Boiler/.test(texts), `${side}: a service label survived`);
+    assert.ok(
+      !plain.rows.some((r) => r.includes("A-ELEV-SERV")),
+      `${side}: service geometry survived`,
+    );
+    // Nothing on the dimension layer at all.
+    assert.ok(
+      !plain.rows.some((r) => r.includes("A-ELEV-DIMS")),
+      `${side}: something is still on the dimension layer`,
+    );
+    // The view keeps its name, so the file can be identified.
+    assert.ok(/ELEVATION/.test(texts), `${side}: lost its title`);
+  }
+});
+
+test("plain mode keeps the building", () => {
+  for (const side of ELEVATION_SIDES) {
+    const { full, plain } = bothWays(side);
+    const spec = elevationSpecs(HOUSE)[side];
+
+    // Walls, roof and openings are all still drawn.
+    assert.ok(plain.rows.some((r) => r.includes("A-ELEV-WALL")), `${side}: no walls`);
+    assert.ok(plain.rows.some((r) => r.includes("A-ELEV-GLAZ")), `${side}: no openings`);
+
+    // Every opening's frame is present, at the same place.
+    const frames = (rows: string[], o: (typeof spec.openings)[number]) =>
+      rows.filter((r) => {
+        if (!r.startsWith("0\nLINE") || !r.includes("A-ELEV-GLAZ")) return false;
+        const p = r.split("\n");
+        const x = Number(p[p.indexOf("10") + 1]) / 1000;
+        const y = Number(p[p.indexOf("20") + 1]) / 1000;
+        return x > o.u0 - 0.2 && x < o.u1 + 0.2 && y > o.sillM - 0.2 && y < o.headM + 0.2;
+      }).length;
+    for (const o of spec.openings) {
+      assert.ok(frames(plain.rows, o) >= 4, `${side}: an opening lost its frame`);
+    }
+
+    // And it really is lighter than the full drawing.
+    assert.ok(
+      plain.rows.length < full.rows.length * 0.5,
+      `${side}: plain is ${plain.rows.length} of ${full.rows.length} rows`,
+    );
+  }
+});
+
+test("the plain roof is a closed plane with nothing on it", () => {
+  for (const side of ELEVATION_SIDES) {
+    const spec = elevationSpecs(HOUSE)[side];
+    const { rows } = buildElevationView({ ...spec, plain: true });
+    const o = 0.2;
+    const eaves = spec.eavesM;
+
+    const horizontals = rows.filter((r) => {
+      if (!r.startsWith("0\nLINE")) return false;
+      const p = r.split("\n");
+      return (
+        Math.abs(Number(p[p.indexOf("20") + 1]) - Number(p[p.indexOf("21") + 1])) < 1
+      );
+    });
+
+    // The roof base runs the full width including both overhangs.
+    const base = horizontals.filter((r) => {
+      const p = r.split("\n");
+      const y = Number(p[p.indexOf("20") + 1]) / 1000;
+      return Math.abs(y - eaves) < 0.001;
+    });
+    const spans = base.map((r) => {
+      const p = r.split("\n");
+      return [
+        Number(p[p.indexOf("10") + 1]) / 1000,
+        Number(p[p.indexOf("11") + 1]) / 1000,
+      ].sort((a, b) => a - b) as [number, number];
+    });
+    const left = Math.min(...spans.map((s) => s[0]));
+    const right = Math.max(...spans.map((s) => s[1]));
+    assert.ok(left <= -o + 0.001, `${side}: the roof base starts at ${left}`);
+    assert.ok(right >= spec.widthM + o - 0.001, `${side}: it ends at ${right}`);
+
+    /*
+     * And it is continuous: walking the spans from the left-hand
+     * overhang, each must start at or before the furthest point
+     * reached so far, or there is a gap in the eaves.
+     */
+    spans.sort((a, b) => a[0] - b[0]);
+    let reach = spans[0][0];
+    for (const [a, b] of spans) {
+      assert.ok(a <= reach + 0.001, `${side}: a gap in the roof base at ${reach}`);
+      reach = Math.max(reach, b);
+    }
+    assert.ok(reach >= spec.widthM + o - 0.001, `${side}: the base stops at ${reach}`);
+
+    // No gutter or fascia lines sitting under the eaves.
+    const under = horizontals.filter((r) => {
+      const p = r.split("\n");
+      const y = Number(p[p.indexOf("20") + 1]) / 1000;
+      return y < eaves - 0.001 && y > eaves - 0.35;
+    });
+    assert.equal(under.length, 0, `${side}: ${under.length} lines in the eaves zone`);
+
+    // No ridge cap just below the ridge, and no tile courses.
+    const ridge = Number(
+      /RIDGE \+([\d.]+)/.exec(textsOf(buildElevationView(spec).rows).join(" "))![1],
+    );
+    const caps = horizontals.filter((r) => {
+      const p = r.split("\n");
+      const y = Number(p[p.indexOf("20") + 1]) / 1000;
+      return y > ridge - 0.2 && y < ridge - 0.001;
+    });
+    assert.equal(caps.length, 0, `${side}: a ridge cap survived`);
+    const inRoof = horizontals.filter((r) => {
+      const p = r.split("\n");
+      const y = Number(p[p.indexOf("20") + 1]) / 1000;
+      return y > eaves + 0.2 && y < ridge - 0.2;
+    });
+    assert.equal(inRoof.length, 0, `${side}: ${inRoof.length} tile courses survived`);
+  }
+});
+
+test("plain mode leaves the ground line but not the earth hatch", () => {
+  const spec = elevationSpecs(HOUSE).front;
+  const { rows } = buildElevationView({ ...spec, plain: true });
+  const ground = rows.filter((r) => {
+    if (!r.startsWith("0\nLINE") || !r.includes("A-ELEV-WALL")) return false;
+    const p = r.split("\n");
+    return (
+      Math.abs(Number(p[p.indexOf("20") + 1])) < 1 &&
+      Math.abs(Number(p[p.indexOf("21") + 1])) < 1
+    );
+  });
+  assert.ok(ground.length >= 1, "the building has to stand on something");
+  // The hatch ticks run below the line; none should remain.
+  const below = rows.filter((r) => {
+    const p = r.split("\n");
+    return (
+      r.startsWith("0\nLINE") &&
+      Number(p[p.indexOf("21") + 1]) < -1 &&
+      Number(p[p.indexOf("20") + 1]) <= 1
+    );
+  });
+  assert.equal(below.length, 0, `${below.length} hatch ticks survived`);
+});
+
+test("the roof geometry option works without stripping the drawing", () => {
+  /*
+   * simpleRoof on its own: a plain plane on a fully annotated
+   * elevation, for a house whose roof covering is not decided.
+   */
+  const spec = elevationSpecs(HOUSE).left;
+  const { rows } = buildElevationView({ ...spec, simpleRoof: true });
+  const texts = textsOf(rows).join(" | ");
+  assert.match(texts, /RIDGE \+/, "the datums should stay");
+  assert.match(texts, /overall/, "the dimensions should stay");
+  assert.match(texts, /35°/, "the pitch should stay");
+  // But the roof is bare.
+  const ridge = Number(/RIDGE \+([\d.]+)/.exec(texts)![1]);
+  const courses = rows.filter((r) => {
+    if (!r.startsWith("0\nLINE") || !r.includes("A-ELEV-HATCH")) return false;
+    const p = r.split("\n");
+    const y = Number(p[p.indexOf("20") + 1]) / 1000;
+    return y > spec.eavesM + 0.2 && y < ridge - 0.2;
+  });
+  assert.equal(courses.length, 0, "the tiles should be gone");
+});
+
+test("plain elevations render and export like any other", () => {
+  const specs = elevationSpecs(HOUSE);
+  const dxfs = ELEVATION_SIDES.map((s) =>
+    elevationDxf({ ...specs[s], plain: true }),
+  );
+  const viewExtent = commonExtent(dxfs);
+  for (const dxf of dxfs) {
+    // A real DXF, with the layer table and lineweights intact.
+    assert.ok(dxf.startsWith("0\nSECTION") && dxf.trimEnd().endsWith("EOF"));
+    assert.match(dxf, /\$INSUNITS\n70\n4/);
+    assert.ok(dxf.includes("2\nA-ELEV-WALL"));
+    assert.match(dxf, /370\n50/);
+    const parsed = parseDxf(dxf);
+    assert.ok(parsed.lines.length > 60, `only ${parsed.lines.length} lines`);
+    assert.ok(parsed.texts.every((t) => t.value.trim() && t.h >= 150));
+
+    // Renders as strokes, inside the view, at the shared scale.
+    const svg = dxfToSvg(dxf, { width: 1000, height: 760, theme: "paper", viewExtent });
+    const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+    assert.ok(!svg.includes("<text"));
+    for (const m of svg.matchAll(/<polyline points="([^"]+)"/g)) {
+      for (const p of m[1].split(" ")) {
+        const [x, y] = p.split(",").map(Number);
+        assert.ok(x >= vx && x <= vx + vw && y >= vy && y <= vy + vh, `clipped at ${x},${y}`);
+      }
+    }
+  }
+  const widths = dxfs.map(
+    (d) =>
+      /viewBox="([^"]+)"/.exec(dxfToSvg(d, { width: 1000, height: 760, viewExtent }))![1].split(" ")[2],
+  );
+  assert.equal(new Set(widths).size, 1, `plain views at ${widths.join(", ")}`);
+});
+
+test("plain and full are the same house", () => {
+  /*
+   * The point of a flag rather than a second generator: the two
+   * cannot drift. Whatever is drawn in both has to be in the
+   * same place.
+   */
+  for (const side of ELEVATION_SIDES) {
+    const { full, plain } = bothWays(side);
+    const walls = (rows: string[]) =>
+      rows.filter((r) => r.startsWith("0\nLINE") && r.includes("A-ELEV-WALL"));
+    const key = (r: string) => {
+      const p = r.split("\n");
+      return [10, 20, 11, 21].map((c) => p[p.indexOf(String(c)) + 1]).join(",");
+    };
+    const inFull = new Set(walls(full.rows).map(key));
+    const extra = walls(plain.rows).filter((r) => !inFull.has(key(r)));
+    /*
+     * The only wall-layer line plain adds is the roof base that
+     * replaces the eaves detail, plus the two short returns that
+     * close it against the wall tops.
+     */
+    assert.ok(extra.length <= 3, `${side}: plain invented ${extra.length} wall lines`);
+  }
 });
