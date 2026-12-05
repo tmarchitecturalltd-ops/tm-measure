@@ -26,7 +26,11 @@
  * the building, the gable.
  */
 
-import { checkElevations, type CheckReport } from "./elevationChecks.ts";
+import {
+  checkElevations,
+  type CheckReport,
+  type ElevationStyle,
+} from "./elevationChecks.ts";
 import { commonExtent, dxfToSvg } from "./dxfPreview.ts";
 import { buildElevationSheet, type ElevSheetInfo } from "./elevationTitleBlock.ts";
 import {
@@ -329,12 +333,31 @@ export function elevationDxf(spec: ElevationSpec): string {
 export function buildElevationPack(
   house: HouseElevations,
   info: ElevSheetInfo,
+  opts: { style?: ElevationStyle } = {},
 ): {
   sides: Record<ElevSetSide, { spec: ElevationSpec; dxf: string; svg: string }>;
   sheet: { dxf: string; svg: string };
   report: CheckReport;
+  style: ElevationStyle;
 } {
-  const specs = elevationSpecs(house);
+  /*
+   * ── The style is a property of the pack ────────────────────
+   *
+   * Plain is the default because it is the house style: it is
+   * what these drawings look like when they leave the office,
+   * and the annotated version is the one you ask for when you
+   * need the levels and the chains on it. Setting it here and
+   * passing it to every view, the sheet and the checks means
+   * one choice reaches all of them — the alternative is four
+   * places that can disagree about what was asked for.
+   */
+  const style = opts.style ?? "plain";
+  const plain = style === "plain";
+
+  const base = elevationSpecs(house);
+  const specs = {} as Record<ElevSetSide, ElevationSpec>;
+  for (const side of ELEVATION_SIDES) specs[side] = { ...base[side], plain };
+
   const dxfs = {} as Record<ElevSetSide, string>;
   for (const side of ELEVATION_SIDES) dxfs[side] = elevationDxf(specs[side]);
 
@@ -367,9 +390,10 @@ export function buildElevationPack(
   const report = checkElevations(
     ELEVATION_SIDES.map((s) => ({ name: s, dxf: dxfs[s] })),
     { name: "sheet", dxf: sheetDxf },
+    { style },
   );
 
-  return { sides, sheet, report };
+  return { sides, sheet, report, style };
 }
 
 /** Every side, ready to preview or download. */

@@ -53,7 +53,10 @@ import {
   buildElevationPack,
   type HouseElevations,
 } from "../packages/measure-core/src/elevationSet.ts";
-import { reportLines } from "../packages/measure-core/src/elevationChecks.ts";
+import {
+  reportLines,
+  type ElevationStyle,
+} from "../packages/measure-core/src/elevationChecks.ts";
 import type { ElevSheetInfo } from "../packages/measure-core/src/elevationTitleBlock.ts";
 
 type Job = {
@@ -70,6 +73,8 @@ type Job = {
   drawingNumber?: string;
   revision?: string;
   paper?: ElevSheetInfo["paper"];
+  /** "plain" by default, as on the dashboard. */
+  style?: ElevationStyle;
 };
 
 function parseArgs(argv: string[]): Record<string, string> {
@@ -113,11 +118,11 @@ function runJob(job: Job, outRoot: string): boolean {
   };
 
   const label = job.project || job.slug || "untitled";
-  process.stdout.write(`\n── ${label} ──\n`);
+  process.stdout.write(`\n── ${label} — ${job.style ?? "plain"} ──\n`);
 
   let pack;
   try {
-    pack = buildElevationPack(house, info);
+    pack = buildElevationPack(house, info, { style: job.style ?? "plain" });
   } catch (e) {
     process.stdout.write(
       `FAIL  Generation threw: ${e instanceof Error ? e.message : String(e)}\n`,
@@ -188,6 +193,7 @@ function main() {
           drawingNumber: args.number,
           revision: args.rev,
           paper: args.paper as ElevSheetInfo["paper"],
+          style: args.style as ElevationStyle,
         },
       ];
 

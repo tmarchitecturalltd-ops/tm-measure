@@ -5293,7 +5293,9 @@ test("the dashboard exports and the files on disk are one code path", () => {
 /* ── The gates that run on drawings nobody reviewed ─────────────── */
 
 test("a sound pack passes every gate", () => {
-  const pack = buildElevationPack(HOUSE, SHEET_INFO);
+  // The full set of gates applies to the annotated drawing; the
+  // plain one is checked in its own test, against its own.
+  const pack = buildElevationPack(HOUSE, SHEET_INFO, { style: "annotated" });
   assert.ok(
     pack.report.passed,
     reportLines(pack.report).join("\n"),
@@ -5384,8 +5386,9 @@ test("a pack is the same drawing however it was asked for", () => {
    * buildElevationPack. If they ever produced different bytes,
    * the drawing reviewed on screen would not be the one filed.
    */
-  const a = buildElevationPack(HOUSE, { ...SHEET_INFO, date: "2026-12-05" });
-  const b = buildElevationPack(HOUSE, { ...SHEET_INFO, date: "2026-12-05" });
+  const style = "annotated" as const;
+  const a = buildElevationPack(HOUSE, { ...SHEET_INFO, date: "2026-12-05" }, { style });
+  const b = buildElevationPack(HOUSE, { ...SHEET_INFO, date: "2026-12-05" }, { style });
   assert.equal(a.sheet.dxf, b.sheet.dxf);
   assert.equal(a.sheet.svg, b.sheet.svg);
   for (const side of ELEVATION_SIDES) {
@@ -6150,4 +6153,80 @@ test("plain and full are the same house", () => {
      */
     assert.ok(extra.length <= 3, `${side}: plain invented ${extra.length} wall lines`);
   }
+});
+
+/* ── The house style, as the dashboard issues it ────────────────── */
+
+test("a pack is plain unless annotation is asked for", () => {
+  const plain = buildElevationPack(HOUSE, SHEET_INFO);
+  assert.equal(plain.style, "plain");
+  for (const side of ELEVATION_SIDES) {
+    const texts = parseDxf(plain.sides[side].dxf).texts.map((t) => t.value);
+    assert.ok(!texts.some((t) => /RIDGE \+|overall|°/.test(t)), `${side}: annotated`);
+    assert.ok(texts.includes("SCALE"), `${side}: no scale bar`);
+  }
+  // The sheet is drawn in the same style as the views beside it.
+  const sheetTexts = parseDxf(plain.sheet.dxf).texts.map((t) => t.value);
+  assert.ok(!sheetTexts.some((t) => /^EAVES \+/.test(t)), "the sheet is still annotated");
+  assert.ok(sheetTexts.some((t) => /TM Architectural Designs Ltd/.test(t)));
+
+  // And the annotated version is still there when asked for.
+  const full = buildElevationPack(HOUSE, SHEET_INFO, { style: "annotated" });
+  assert.equal(full.style, "annotated");
+  for (const side of ELEVATION_SIDES) {
+    const texts = parseDxf(full.sides[side].dxf).texts.map((t) => t.value);
+    assert.ok(texts.some((t) => /^RIDGE \+/.test(t)), `${side}: lost its datums`);
+    assert.ok(texts.some((t) => /overall$/.test(t)), `${side}: lost its dimensions`);
+  }
+});
+
+test("both styles pass their own gates", () => {
+  /*
+   * Three gates measure things a plain drawing deliberately has
+   * none of. Running them against one reports sound work as
+   * broken, and a gate that cries wolf is one people learn to
+   * wave through.
+   */
+  for (const style of ["plain", "annotated"] as const) {
+    for (const house of [
+      HOUSE,
+      { ...HOUSE, storeys: 1, widthM: 5.4, depthM: 4.6 },
+      { ...HOUSE, roof: "hipped" as const },
+      { ...HOUSE, roof: "flat" as const, pitchDeg: 0 },
+    ]) {
+      const pack = buildElevationPack(house, SHEET_INFO, { style });
+      assert.ok(
+        pack.report.passed,
+        `${style} ${house.widthM}×${house.depthM}:\n${reportLines(pack.report).join("\n")}`,
+      );
+    }
+  }
+  // The plain report skips the gates that do not apply, and keeps
+  // the ones about the drawing being usable at all.
+  const plain = buildElevationPack(HOUSE, SHEET_INFO).report;
+  const full = buildElevationPack(HOUSE, SHEET_INFO, { style: "annotated" }).report;
+  assert.ok(plain.results.length < full.results.length);
+  for (const id of ["labels", "scale", "dxf", "border", "title-block"]) {
+    assert.ok(plain.results.some((r) => r.id === id), `plain dropped the ${id} gate`);
+  }
+  for (const id of ["dimensions", "one-scale"]) {
+    assert.ok(!plain.results.some((r) => r.id === id), `plain kept the ${id} gate`);
+  }
+});
+
+test("the scale-bar gate accepts either bar and still fails on none", () => {
+  const specs = elevationSpecs(HOUSE);
+  // The plain ten-metre rule.
+  const plainDxf = elevationDxf({ ...specs.front, plain: true });
+  assert.ok(checkElevations([{ name: "front", dxf: plainDxf }], null, { style: "plain" }).passed);
+  // The annotated five-metre one.
+  const fullDxf = elevationDxf(specs.front);
+  assert.ok(
+    checkElevations([{ name: "front", dxf: fullDxf }]).results.find((r) => r.id === "scale")!
+      .passed,
+  );
+  // A drawing with its bar taken out is caught either way.
+  const noBar = plainDxf.replace(/\n1\nSCALE\n/, "\n1\n\n");
+  const r = checkElevations([{ name: "front", dxf: noBar }], null, { style: "plain" });
+  assert.ok(!r.passed, "a missing scale bar should fail");
 });

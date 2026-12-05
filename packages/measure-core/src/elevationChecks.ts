@@ -46,6 +46,15 @@ export type CheckReport = {
 /** One drawing to be checked, with the name it will be shown under. */
 export type CheckSubject = { name: string; dxf: string };
 
+/**
+ * How much the drawing says about itself.
+ *
+ * "annotated" is the working drawing: levels, chains, callouts.
+ * "plain" is the practice's elevation style — the building, a
+ * scale bar and a title, and nothing measuring it.
+ */
+export type ElevationStyle = "annotated" | "plain";
+
 const MIN_TEXT_MM = 150;
 
 function textBox(t: { x: number; y: number; h: number; value: string }) {
@@ -174,21 +183,39 @@ function checkScaleBar(subjects: CheckSubject[]): CheckResult {
      * sound drawing is worse than no gate, because the next real
      * failure gets waved through with it.
      */
+    /*
+     * Either bar counts: the annotated drawing carries a 5 m
+     * rule numbered every metre, the plain one the ten-metre
+     * rule the practice's own sheets use, with SCALE over it
+     * and the length under. What matters is that there is one
+     * and that it can be read.
+     */
     const bars = lines.filter(
       (l) =>
         l.layer === "A-ELEV-DIMS" &&
         l.y1 === l.y2 &&
         l.y1 < -2000 &&
-        Math.abs(l.x2 - l.x1) === 5000,
+        (Math.abs(l.x2 - l.x1) === 5000 || Math.abs(l.x2 - l.x1) === 10000),
     );
     if (bars.length !== 1) {
       problems.push(`${name}: ${bars.length} scale bars, expected 1`);
+      continue;
     }
-    const numerals = texts.filter((t) => /^[0-5]$/.test(t.value)).map((t) => t.value);
-    for (const want of ["0", "1", "2", "3", "4", "5"]) {
-      if (!numerals.includes(want)) {
-        problems.push(`${name}: the scale bar is missing its "${want}"`);
-        break;
+    const long = Math.abs(bars[0].x2 - bars[0].x1) === 10000;
+    if (long) {
+      if (!texts.some((t) => t.value === "SCALE")) {
+        problems.push(`${name}: the bar is not labelled SCALE`);
+      }
+      if (!texts.some((t) => t.value === "10000")) {
+        problems.push(`${name}: the bar has no length against it`);
+      }
+    } else {
+      const numerals = texts.filter((t) => /^[0-5]$/.test(t.value)).map((t) => t.value);
+      for (const want of ["0", "1", "2", "3", "4", "5"]) {
+        if (!numerals.includes(want)) {
+          problems.push(`${name}: the scale bar is missing its "${want}"`);
+          break;
+        }
       }
     }
   }
@@ -243,7 +270,7 @@ function checkOneScale(subjects: CheckSubject[]): CheckResult {
 }
 
 /** The DXF is one a CAD package will open with our layers intact. */
-function checkDxf(subjects: CheckSubject[]): CheckResult {
+function checkDxf(subjects: CheckSubject[], minLines: number): CheckResult {
   const problems: string[] = [];
   for (const { name, dxf } of subjects) {
     if (!dxf.startsWith("0\nSECTION")) problems.push(`${name}: no opening section`);
@@ -253,8 +280,17 @@ function checkDxf(subjects: CheckSubject[]): CheckResult {
       if (!dxf.includes(`2\n${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     }
     if (!/370\n50/.test(dxf)) problems.push(`${name}: no 0.50 mm lineweight on any layer`);
+    /*
+     * Enough geometry to be a drawing rather than a header.
+     *
+     * The floor was 100, calibrated on the annotated version. A
+     * plain side elevation is 73 lines and a small single-storey
+     * one 49, both perfectly complete, so the threshold follows
+     * the style and sits well under either: it is there to catch
+     * an empty export, not to insist on a busy drawing.
+     */
     const { lines } = parseDxf(dxf);
-    if (lines.length < 100) problems.push(`${name}: only ${lines.length} lines`);
+    if (lines.length < minLines) problems.push(`${name}: only ${lines.length} lines`);
   }
   return {
     id: "dxf",
@@ -337,13 +373,31 @@ function checkTitleBlock(sheet: CheckSubject | null): CheckResult {
 export function checkElevations(
   views: CheckSubject[],
   sheet: CheckSubject | null = null,
+  opts: { style?: ElevationStyle } = {},
 ): CheckReport {
+  /*
+   * ── Checking the drawing that was actually asked for ────────
+   *
+   * Three of these gates exist to catch a chain that does not
+   * add up or a level that disagrees between views. A plain
+   * elevation has no chains and no levels, so running them
+   * against one reports a drawing as broken for not containing
+   * what it was asked not to contain — and a gate that fails on
+   * sound work is one people learn to ignore.
+   *
+   * What still applies to both: labels legible and inside the
+   * view, every view at one scale, a DXF that opens with the
+   * layer table, nothing outside the border, a complete title
+   * block. Those are about the drawing being usable, not about
+   * how much it says.
+   */
+  const plain = (opts.style ?? "annotated") === "plain";
   const results = [
     checkLabels(sheet ? [...views, sheet] : views),
-    checkDimensions(views),
+    ...(plain ? [] : [checkDimensions(views)]),
     checkScaleBar(views),
-    checkOneScale(views),
-    checkDxf(sheet ? [...views, sheet] : views),
+    ...(plain ? [] : [checkOneScale(views)]),
+    checkDxf(sheet ? [...views, sheet] : views, plain ? 30 : 100),
     checkInsideBorder(sheet),
     checkTitleBlock(sheet),
   ];

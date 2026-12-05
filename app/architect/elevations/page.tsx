@@ -30,6 +30,7 @@ import {
   buildElevationPack,
   reportLines,
   type CheckReport,
+  type ElevationStyle,
   type ElevSetSide,
   type ElevSheetInfo,
   type HouseElevations,
@@ -100,6 +101,16 @@ export default function ElevationsPage() {
    * download, not what gets drawn.
    */
   const [wanted, setWanted] = useState<"all" | ElevSetSide>("all");
+
+  /*
+   * The drawing style, and plain is the default.
+   *
+   * Plain is what these drawings look like when they leave the
+   * office: the building, a scale bar and a title. The annotated
+   * version — levels, dimension chains, material callouts — is
+   * the one to ask for when somebody has to build from it.
+   */
+  const [style, setStyle] = useState<ElevationStyle>("plain");
 
   /*
    * The job this set belongs to, so the drawings can go back to it.
@@ -190,10 +201,11 @@ export default function ElevationsPage() {
        * downloaded here and one produced by a scheduled run are
        * the same file, checked the same way.
        */
-      const pack = buildElevationPack(house, {
-        ...info,
-        project: info.project.trim() || "Untitled site",
-      });
+      const pack = buildElevationPack(
+        house,
+        { ...info, project: info.project.trim() || "Untitled site" },
+        { style },
+      );
       const next = {} as Generated;
       for (const s of ELEVATION_SIDES) {
         next[s] = { dxf: pack.sides[s].dxf, svg: pack.sides[s].svg };
@@ -206,7 +218,7 @@ export default function ElevationsPage() {
       setError(e instanceof Error ? e.message : "Could not draw the elevations.");
       setState("error");
     }
-  }, [house, info]);
+  }, [house, info, style]);
 
   const download = useCallback(
     (name: string, body: BlobPart, type: string) => {
@@ -421,6 +433,19 @@ export default function ElevationsPage() {
                   Set the Apps Script endpoint on the dashboard to list jobs.
                 </span>
               )}
+            </label>
+            <label className="block">
+              <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                Drawing style
+              </span>
+              <select
+                value={style}
+                onChange={(e) => setStyle(e.target.value as ElevationStyle)}
+                className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+              >
+                <option value="plain">Plain — house style</option>
+                <option value="annotated">Annotated — levels and dimensions</option>
+              </select>
             </label>
             <label className="block">
               <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
