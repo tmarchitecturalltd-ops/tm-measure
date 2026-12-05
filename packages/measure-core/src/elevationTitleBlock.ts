@@ -219,8 +219,19 @@ export function buildElevationSheet(
   specs: ElevationSpec[],
   info: ElevSheetInfo,
 ): string {
-  // The title block states the scale, so the views do not.
-  const views = specs.map((s) => buildElevationView({ ...s, scaleNote: false }));
+  /*
+   * The title block states the scale, so the views do not — and
+   * the views carry larger lettering than they would alone.
+   *
+   * Four elevations reduced onto one sheet are still read from
+   * arm's length, so their annotation has to hold up at whatever
+   * the sheet is plotted at. A quarter again is the difference
+   * between a dimension figure you can read and one you lean in
+   * for.
+   */
+  const views = specs.map((s) =>
+    buildElevationView({ ...s, scaleNote: false, textScale: 1.25 }),
+  );
   const gap = 3000;
   const margin = 2500;
 

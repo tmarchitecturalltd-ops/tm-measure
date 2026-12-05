@@ -5066,3 +5066,87 @@ test("fine annotation is set no smaller than the floor", () => {
   const gable = parseDxf(elevationDxf(specs.left)).texts.find((t) => /°$/.test(t.value));
   assert.ok(gable && gable.h >= 180, `the pitch label is ${gable?.h}`);
 });
+
+test("a label's pen weight follows the letter, not the sheet", () => {
+  /*
+   * Line weight is derived from the extent of the drawing so that
+   * linework stays a hairline at any fit. Applying that to text
+   * meant a four-view sheet — about twice the extent of one
+   * elevation — drew every label with a pen twice as fat at the
+   * same letter size, and dense strings closed up into a bar.
+   */
+  const set = elevationSet(HOUSE);
+  const specs = elevationSpecs(HOUSE);
+  const one = dxfToSvg(set.front.dxf, { width: 1200, height: 800, theme: "paper" });
+  const sheet = dxfToSvg(
+    buildElevationSheet([specs.front, specs.rear, specs.left, specs.right], SHEET_INFO),
+    { width: 1700, height: 1200, theme: "paper" },
+  );
+
+  const pens = (svg: string) =>
+    [...svg.matchAll(/<polyline[^>]*stroke-width="([\d.]+)"/g)].map((m) => Number(m[1]));
+  const thinnest = (svg: string) => Math.min(...pens(svg));
+
+  // The smallest text is the same size on both, so its pen must be.
+  // The sheet's labels are a quarter larger, hence the tolerance.
+  const a = thinnest(one);
+  const b = thinnest(sheet);
+  assert.ok(b / a < 1.4, `the sheet draws text at ${(b / a).toFixed(2)}× the pen`);
+
+  // And the pen stays a sensible fraction of the letter it draws.
+  for (const svg of [one, sheet]) {
+    for (const p of pens(svg)) {
+      assert.ok(p > 1 && p < 60, `a text pen of ${p}`);
+    }
+  }
+});
+
+test("a view can be lettered up without anything colliding", () => {
+  const specs = elevationSpecs(HOUSE);
+  for (const side of ELEVATION_SIDES) {
+    const rows = buildElevationView({ ...specs[side], textScale: 1.25 }).rows;
+    const at = rows
+      .filter((r) => r.startsWith("0\nTEXT"))
+      .map((r) => {
+        const p = r.split("\n");
+        return {
+          x: Number(p[p.indexOf("10") + 1]),
+          y: Number(p[p.indexOf("20") + 1]),
+          h: Number(p[p.indexOf("40") + 1]),
+          s: p[p.indexOf("1") + 1],
+        };
+      });
+    // Scaled up, and still nothing written over anything else.
+    for (const t of at) assert.ok(t.h >= 150 * 1.25 - 1, `${side}: "${t.s}" at ${t.h}`);
+    for (let i = 0; i < at.length; i += 1) {
+      for (let j = i + 1; j < at.length; j += 1) {
+        const dx = Math.abs(at[i].x - at[j].x);
+        const dy = Math.abs(at[i].y - at[j].y);
+        assert.ok(
+          dy > 190 || dx > 500,
+          `${side}: "${at[i].s}" and "${at[j].s}" collide once lettered up`,
+        );
+      }
+    }
+  }
+});
+
+test("the lettered-up sheet is still fully inside its view", () => {
+  const specs = elevationSpecs(HOUSE);
+  const dxf = buildElevationSheet(
+    [specs.front, specs.rear, specs.left, specs.right],
+    SHEET_INFO,
+  );
+  const svg = dxfToSvg(dxf, { width: 1700, height: 1200, theme: "paper" });
+  const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+  for (const m of svg.matchAll(/<polyline points="([^"]+)"/g)) {
+    for (const p of m[1].split(" ")) {
+      const [x, y] = p.split(",").map(Number);
+      assert.ok(x >= vx && x <= vx + vw && y >= vy && y <= vy + vh, `clipped at ${x},${y}`);
+    }
+  }
+  // The pitch label inside the gable triangle is the smallest
+  // thing anyone has to read on the sheet.
+  const pitch = parseDxf(dxf).texts.find((t) => /^\d+°$/.test(t.value));
+  assert.ok(pitch && pitch.h >= 230, `the pitch label is ${pitch?.h} on the sheet`);
+});

@@ -312,7 +312,24 @@ export function dxfToSvg(dxf: string, opts: DxfSvgOptions = {}): string {
      * entity. The pen is a touch lighter than the linework so the
      * writing does not compete with the building.
      */
-    const pen = Math.max(stroke * 0.85, t.h * 0.055);
+    /*
+     * ── The pen follows the letter, not the sheet ───────────────
+     *
+     * This used to be max(stroke * 0.85, …), and `stroke` is
+     * derived from the size of the whole drawing so that linework
+     * stays a hairline at any fit. That is right for lines and
+     * quietly wrong for text: a four-view sheet is about twice the
+     * extent of a single elevation, so every label on it was drawn
+     * with a pen twice as fat, at the same letter size. The gap
+     * between one character and the next filled in, and a dense
+     * string set small — the email address in the title block —
+     * closed up into a bar. It only ever looked wrong on the
+     * combined sheet, which is exactly where it was reported.
+     *
+     * Stroke weight for text is a property of the text: six per
+     * cent of its height, whatever it is being drawn on.
+     */
+    const pen = t.h * 0.06;
     for (const seg of strokeText(t.value, t.x, t.y, t.h)) {
       const pts = seg.points
         .map(([px, py]) => `${px.toFixed(1)},${(-py).toFixed(1)}`)

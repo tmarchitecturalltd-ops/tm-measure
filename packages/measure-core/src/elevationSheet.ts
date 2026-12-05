@@ -105,6 +105,15 @@ export type ElevationSpec = {
    * The scale printed under the title; false where a sheet says it.
    */
   scaleNote?: string | false;
+  /**
+   * Multiplier on every label on this view.
+   *
+   * A view reduced onto a sheet with three others is read at the
+   * same arm's length as one on its own, from lettering a
+   * fraction of the size. The sheet asks for larger text rather
+   * than the view guessing where it will end up.
+   */
+  textScale?: number;
   openings: ElevSheetOpening[];
   /** Rainwater and services shown on this face. */
   rwpAt?: number[];
@@ -162,7 +171,7 @@ function line(layer: string, a: [number, number], b: [number, number]): Row {
   ].join("\n");
 }
 
-function text(
+function rawText(
   layer: string,
   at: [number, number],
   heightMm: number,
@@ -447,6 +456,22 @@ export function buildElevationView(spec: ElevationSpec): {
   height: number;
 } {
   const out: Row[] = [];
+  /*
+   * Every label on this view goes through here, so one setting
+   * moves the lot and nothing is left behind at the old size.
+   */
+  const tScale = spec.textScale ?? 1;
+  // Label widths have to grow with the labels, or the coursing
+  // punch-outs and the right-aligned leaders are sized for text
+  // that is no longer there.
+  const charW = CHAR_W * tScale;
+  const text = (
+    layer: string,
+    at: [number, number],
+    heightMm: number,
+    value: string,
+  ) => rawText(layer, at, heightMm * tScale, value);
+
   const W = spec.widthM;
   // The roof pitches over the span, which is only this face on a
   // gable end; see `spanM`.
@@ -616,7 +641,7 @@ export function buildElevationView(spec: ElevationSpec): {
     holes.push({
       x0: x - 0.05,
       y0: y - 0.04,
-      x1: x + chars * CHAR_W,
+      x1: x + chars * charW,
       y1: y + 0.16,
     });
   };
@@ -694,7 +719,7 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-SERV", [sx - 0.07, spec.eavesM + 0.6], [sx + 0.18, spec.eavesM + 0.6]),
     );
     const sLabel = "SVP 110";
-    const slx = sx > W / 2 ? sx - 0.1 - sLabel.length * CHAR_W : sx + 0.22;
+    const slx = sx > W / 2 ? sx - 0.1 - sLabel.length * charW : sx + 0.22;
     out.push(text("A-ELEV-ANNO", [slx, 1.25], MIN_TEXT, sLabel));
     labelHole(slx, 1.25, sLabel.length);
   }
@@ -724,7 +749,7 @@ export function buildElevationView(spec: ElevationSpec): {
      * directly below it.
      */
     const label = "Boiler flue";
-    const lw = label.length * CHAR_W;
+    const lw = label.length * charW;
     let lx = fx + 0.125 - lw / 2;
     const leftEdge = Math.max(
       0,
@@ -854,7 +879,7 @@ export function buildElevationView(spec: ElevationSpec): {
 
   // ── Material leaders ───────────────────────────────────────────
   const m = spec.materials ?? {};
-  const CHAR = CHAR_W;
+  const CHAR = charW;
 
   /**
    * A leader with its text beside the shoulder, not through it.
