@@ -4352,3 +4352,73 @@ test("the scale bar is a true 5 m with a tick every metre", () => {
   });
   assert.equal(bar.length, 1, "exactly one 5 m bar");
 });
+
+test("the vertical chain sums to the overall height", () => {
+  /*
+   * The last case is the one that used to go wrong: a 200 mm step
+   * from ground level to finished floor is too small to label, so
+   * the stop was ticked and left blank and the figures came up
+   * short of the overall by exactly that step.
+   */
+  const cases = [
+    { ...SPEC },
+    { ...SPEC, groundFflM: 0.2, dpcM: 0.15 },
+    { ...SPEC, firstFflM: undefined, eavesM: 2.6 },
+    { ...SPEC, roof: "flat" as const, pitchDeg: 0, eavesM: 3.1, firstFflM: undefined },
+  ];
+
+  for (const spec of cases) {
+    const { rows } = buildElevationView(spec);
+    const texts = rows
+      .filter((r) => r.startsWith("0\nTEXT"))
+      .map((r) => {
+        const p = r.split("\n");
+        return { x: Number(p[p.indexOf("10") + 1]), s: p[p.indexOf("1") + 1] };
+      });
+    const overallLabel = texts.find((t) => /^\d+ overall$/.test(t.s) && t.x > 9000);
+    assert.ok(overallLabel, "the overall height is dimensioned");
+    const overall = Number(overallLabel.s.split(" ")[0]);
+    // The chain sits just inboard of the overall line.
+    const chain = texts
+      .filter((t) => /^\d+$/.test(t.s) && t.x > 9000 && t.x < overallLabel.x)
+      .map((t) => Number(t.s));
+    const sum = chain.reduce((a, b) => a + b, 0);
+    assert.equal(sum, overall, `chain ${chain.join("+")} = ${sum}, overall ${overall}`);
+  }
+});
+
+test("the chain figures match the datum levels they sit between", () => {
+  const texts = textsOf(buildElevationView(SPEC).rows);
+  const level = (name: string) => {
+    const t = texts.find((v) => v.startsWith(name));
+    return Math.round(Number(t!.split("+")[1]) * 1000);
+  };
+  // RIDGE down to GL, through the floor levels and the eaves.
+  const marks = [0, level("GF FFL"), level("FF FFL"), level("EAVES"), level("RIDGE")];
+  const gaps = marks.slice(1).map((v, i) => v - marks[i]);
+  // 8 m wide at 35 degrees puts the ridge 2801 above the eaves.
+  assert.deepEqual(gaps, [400, 2500, 2300, 2801]);
+  assert.equal(gaps.reduce((a, b) => a + b, 0), level("RIDGE"));
+});
+
+test("no label is clipped by the fitted view", () => {
+  const dxf =
+    ["0\nSECTION", "2\nENTITIES", ...buildElevationView(SPEC).rows, "0\nENDSEC", "0\nEOF"].join("\n") +
+    "\n";
+  const svg = dxfToSvg(dxf, { width: 1200, height: 800 });
+  const vb = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+  const [vx, vy, vw, vh] = vb;
+  /*
+   * Every stroke of every label has to land inside the view. The
+   * bounds used to be taken from each label's insertion point
+   * alone, so the figure furthest right -- the overall height --
+   * hung off the edge.
+   */
+  for (const m of svg.matchAll(/<polyline points="([^"]+)"/g)) {
+    for (const p of m[1].split(" ")) {
+      const [x, y] = p.split(",").map(Number);
+      assert.ok(x >= vx && x <= vx + vw, `x ${x} outside ${vx}..${vx + vw}`);
+      assert.ok(y >= vy && y <= vy + vh, `y ${y} outside ${vy}..${vy + vh}`);
+    }
+  }
+});

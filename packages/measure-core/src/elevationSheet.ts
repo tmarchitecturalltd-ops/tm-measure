@@ -565,9 +565,30 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-SERV", [fx, 2.2], [fx + 0.25, 2.2]),
       line("A-ELEV-SERV", [fx, 2.35], [fx + 0.25, 2.35]),
       line("A-ELEV-SERV", [fx + 0.25, 2.2], [fx + 0.25, 2.35]),
-      text("A-ELEV-ANNO", [fx + 0.58, 1.95], 110, "Boiler flue"),
     );
-    labelHole(fx + 0.58, 1.95, 11);
+    /*
+     * Centred under the terminal, and nudged into whatever gap
+     * there is between the openings either side of it.
+     *
+     * Written to the right of the terminal it ran straight into
+     * the jamb of the next window along; a flue is usually sited
+     * on a pier between two openings, so the only clear space is
+     * directly below it.
+     */
+    const label = "Boiler flue";
+    const lw = label.length * 0.057;
+    let lx = fx + 0.125 - lw / 2;
+    const leftEdge = Math.max(
+      0,
+      ...spec.openings.filter((p) => p.u1 <= fx).map((p) => p.u1),
+    );
+    const rightEdge = Math.min(
+      W,
+      ...spec.openings.filter((p) => p.u0 >= fx + 0.25).map((p) => p.u0),
+    );
+    lx = Math.max(leftEdge + 0.1, Math.min(lx, rightEdge - lw - 0.1));
+    out.push(text("A-ELEV-ANNO", [lx, 1.78], 110, label));
+    labelHole(lx, 1.78, label.length);
   }
 
   // The coursing, now that everything sitting on it is known.
@@ -625,17 +646,38 @@ export function buildElevationView(spec: ElevationSpec): {
   // ── Vertical dimension chain ───────────────────────────────────
   // Clear of the level labels, however far they had to step out.
   const chainX = datumX + maxStep * 1.7 + 2.6;
-  const stops = [0, spec.groundFflM, spec.firstFflM, spec.eavesM, ridge]
+  /*
+   * The heights, dropping stops rather than leaving them blank.
+   *
+   * Same rule as the chain across the bottom and for the same
+   * reason: a rise too small to carry a figure used to be ticked
+   * and left unlabelled, so on a house with, say, a 200 mm step
+   * between ground floor level and the DPC the printed figures
+   * would not have added up to the overall. A stop within 300 mm
+   * of the one below it leaves the chain, so the figures always
+   * reconcile with GL to ridge.
+   */
+  const raw = [0, spec.groundFflM, spec.firstFflM, spec.eavesM, ridge]
     .filter((v): v is number => v != null)
     .filter((v, i, a) => a.indexOf(v) === i)
     .sort((a, b) => a - b);
+  const stops: number[] = [];
+  for (const y of raw) {
+    if (stops.length && y - stops[stops.length - 1] < 0.3) {
+      if (y === ridge) stops[stops.length - 1] = ridge;
+      continue;
+    }
+    stops.push(y);
+  }
+  if (stops[0] !== 0) stops.unshift(0);
+  if (stops[stops.length - 1] !== ridge) stops.push(ridge);
+
   out.push(line("A-ELEV-DIMS", [chainX, stops[0]], [chainX, stops[stops.length - 1]]));
   for (const y of stops) {
     out.push(line("A-ELEV-DIMS", [chainX - 0.12, y], [chainX + 0.12, y]));
   }
   for (let i = 0; i < stops.length - 1; i += 1) {
     const span = stops[i + 1] - stops[i];
-    if (span < 0.3) continue;
     out.push(
       text("A-ELEV-DIMS", [chainX + 0.18, (stops[i] + stops[i + 1]) / 2], 110, (span * 1000).toFixed(0)),
     );

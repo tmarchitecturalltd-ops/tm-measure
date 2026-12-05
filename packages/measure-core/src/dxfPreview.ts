@@ -16,7 +16,7 @@
  * emits (it writes polygons as individual LINEs).
  */
 
-import { strokeText } from "./strokeFont.ts";
+import { strokeText, strokeTextWidth } from "./strokeFont.ts";
 
 export type DxfLine = {
   layer: string;
@@ -98,7 +98,21 @@ export function parseDxf(dxf: string): DxfParsed {
     seen(l.x1, l.y1);
     seen(l.x2, l.y2);
   }
-  for (const t of texts) seen(t.x, t.y);
+  /*
+   * A label occupies the box it is written in, not its origin.
+   *
+   * Only the insertion point was taken into the bounds, so the view
+   * was fitted as though every piece of text were a dot. A label
+   * near the right-hand edge -- "8141 overall", at the far side of
+   * the dimension chain -- then ran off the view, and the only
+   * reason most of them did not was the fixed 200 mm pad. The box
+   * is the stroke font's own advance and cap height, so bounds and
+   * drawn glyphs agree by construction.
+   */
+  for (const t of texts) {
+    seen(t.x, t.y - t.h * 0.25);
+    seen(t.x + strokeTextWidth(t.value, t.h), t.y + t.h * 0.75);
+  }
 
   return { lines, texts, bounds };
 }
