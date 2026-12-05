@@ -565,9 +565,9 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-SERV", [fx, 2.2], [fx + 0.25, 2.2]),
       line("A-ELEV-SERV", [fx, 2.35], [fx + 0.25, 2.35]),
       line("A-ELEV-SERV", [fx + 0.25, 2.2], [fx + 0.25, 2.35]),
-      text("A-ELEV-ANNO", [fx + 0.42, 1.95], 110, "Boiler flue"),
+      text("A-ELEV-ANNO", [fx + 0.58, 1.95], 110, "Boiler flue"),
     );
-    labelHole(fx + 0.42, 1.95, 11);
+    labelHole(fx + 0.58, 1.95, 11);
   }
 
   // The coursing, now that everything sitting on it is known.
@@ -617,7 +617,7 @@ export function buildElevationView(spec: ElevationSpec): {
       line("A-ELEV-DIMS", [datumX + 0.18, y + 0.1], [datumX + 0.18, y - 0.1]),
       line("A-ELEV-DIMS", [datumX + 0.18, y - 0.1], [datumX, y]),
       // Ground level reads above its own line, not into the hatch.
-      text("A-ELEV-DIMS", [lx + 0.28, y === 0 ? 0.09 : y - 0.05], 120, label),
+      text("A-ELEV-DIMS", [lx + 0.28, y === 0 ? -0.33 : y - 0.05], 120, label),
     );
     if (step) out.push(line("A-ELEV-DIMS", [datumX + 0.18, y], [lx + 0.22, y]));
   }

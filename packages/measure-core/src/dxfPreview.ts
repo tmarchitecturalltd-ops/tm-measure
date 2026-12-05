@@ -16,6 +16,8 @@
  * emits (it writes polygons as individual LINEs).
  */
 
+import { strokeText } from "./strokeFont.ts";
+
 export type DxfLine = {
   layer: string;
   x1: number;
@@ -150,6 +152,16 @@ export type DxfSvgOptions = {
    * which are safe for white text.
    */
   theme?: "dark" | "paper";
+  /**
+   * Draw labels as strokes instead of asking for a font.
+   *
+   * On by default: see strokeFont.ts for why a drawing that leaves
+   * this application should not depend on the receiving end having
+   * a font. Set false to get real <text> elements back, which are
+   * selectable and searchable and are the better choice when the
+   * SVG is only ever going to be shown in a browser.
+   */
+  textAsPaths?: boolean;
 };
 
 /**
@@ -221,11 +233,33 @@ export function dxfToSvg(dxf: string, opts: DxfSvgOptions = {}): string {
    * half of why a downloaded copy of this file can come out with
    * every line in place and not one word on it.
    */
+  const asPaths = opts.textAsPaths ?? true;
   for (const t of ts) {
     if (!t.value) continue;
-    body.push(
-      `<text x="${t.x.toFixed(1)}" y="${(-t.y).toFixed(1)}" font-family="monospace" font-size="${t.h.toFixed(1)}" fill="${colourFor(t.layer, theme)}" xml:space="preserve">${esc(t.value)}</text>`,
-    );
+    const col = colourFor(t.layer, theme);
+    if (!asPaths) {
+      body.push(
+        `<text x="${t.x.toFixed(1)}" y="${(-t.y).toFixed(1)}" font-family="monospace" font-size="${t.h.toFixed(1)}" fill="${colourFor(t.layer, theme)}" xml:space="preserve">${esc(t.value)}</text>`,
+      );
+      continue;
+    }
+    /*
+     * Letters as strokes, in the drawing's own coordinates.
+     *
+     * strokeText works in the DXF frame where y grows upward, so
+     * each point is negated on the way out like every other
+     * entity. The pen is a touch lighter than the linework so the
+     * writing does not compete with the building.
+     */
+    const pen = Math.max(stroke * 0.85, t.h * 0.055);
+    for (const seg of strokeText(t.value, t.x, t.y, t.h)) {
+      const pts = seg.points
+        .map(([px, py]) => `${px.toFixed(1)},${(-py).toFixed(1)}`)
+        .join(" ");
+      body.push(
+        `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="${pen.toFixed(2)}" stroke-linecap="round" stroke-linejoin="round" />`,
+      );
+    }
   }
 
   /*

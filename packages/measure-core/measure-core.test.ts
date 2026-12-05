@@ -66,6 +66,7 @@ import { parseDxf, dxfToSvg } from "./src/dxfPreview.ts";
 import { parseContentStream, calibrateScale, detectWalls } from "./src/pdfPlan.ts";
 import { assembleSheet, SHEET_CHECKLIST, shortfallNotes } from "./src/sheetStandard.ts";
 import { buildElevationView, elevationLayerRows } from "./src/elevationSheet.ts";
+import { hasGlyph, strokeText, strokeTextWidth } from "./src/strokeFont.ts";
 import {
   buildProposedElevations,
   proposedElevationName,
@@ -3892,10 +3893,50 @@ test("dxfPreview parses back the lines it was given", () => {
   assert.equal(parsed.texts.length, 1);
   assert.equal(parsed.texts[0].value, "A < B & C");
 
+  // Labels are stroked by default, so no characters reach the markup
+  // at all — the strongest form of the escaping this used to check.
   const svg = dxfToSvg(dxf);
   assert.ok(svg.startsWith("<svg"));
-  assert.ok(svg.includes("A &lt; B &amp; C"), "text is escaped");
   assert.ok(!svg.includes("A < B & C"), "raw text never reaches the markup");
+  assert.ok(!svg.includes("<text"), "labels are geometry by default");
+  assert.ok(svg.includes("<polyline"), "and the letters are drawn");
+
+  // With the font path asked for explicitly, it is still escaped.
+  const withFont = dxfToSvg(dxf, { textAsPaths: false });
+  assert.ok(withFont.includes("A &lt; B &amp; C"), "text is escaped");
+  assert.ok(!withFont.includes("A < B & C"), "raw text never reaches the markup");
+});
+
+test("every character the drawings use has a glyph", () => {
+  /*
+   * A missing glyph is skipped rather than drawn as a box, which is
+   * right for a stray accent and wrong for a letter: the label
+   * would quietly lose a character. This is the list the elevation
+   * sheets actually emit.
+   */
+  const used = new Set<string>();
+  for (const spec of [SPEC, { ...SPEC, roof: "hipped" as const }]) {
+    for (const row of buildElevationView(spec).rows) {
+      if (!row.startsWith("0\nTEXT")) continue;
+      const p = row.split("\n");
+      for (const ch of p[p.indexOf("1") + 1]) used.add(ch);
+    }
+  }
+  const missing = [...used].filter((c) => c !== " " && !hasGlyph(c));
+  assert.deepEqual(missing, [], `no glyph for ${missing.join(" ")}`);
+});
+
+test("stroked text lands where the label was placed", () => {
+  const segs = strokeText("AB", 1000, 500, 100);
+  assert.ok(segs.length > 2, "two letters are several strokes");
+  const xs = segs.flatMap((s) => s.points.map((p) => p[0]));
+  const ys = segs.flatMap((s) => s.points.map((p) => p[1]));
+  // Baseline at the y it was given, growing upward, starting at x.
+  assert.ok(Math.min(...xs) >= 1000 - 1e-9);
+  assert.ok(Math.min(...ys) >= 500 - 1e-9);
+  assert.ok(Math.max(...ys) <= 500 + 70 + 1e-9, "cap height is 0.7 em");
+  // Two characters wide, near the monospace advance it replaces.
+  assert.ok(Math.max(...xs) < 1000 + strokeTextWidth("AB", 100));
 });
 
 /*
