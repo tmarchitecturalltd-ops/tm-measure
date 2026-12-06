@@ -6693,7 +6693,13 @@ test("a pack has one verdict over both sets of gates", () => {
   const PACK_WIDE = ["raster"];
   for (const r of full.report.results) {
     if (PACK_WIDE.includes(r.id)) continue;
-    assert.match(r.title, /^(Elevations|Plans) — /, `${r.id} is not attributed`);
+    /* Three families now: an application carries the house as it
+     * stands as well as as proposed, and its gates run too. */
+    assert.match(
+      r.title,
+      /^(Elevations|Existing elevations|Plans) — /,
+      `${r.id} is not attributed`,
+    );
   }
   assert.ok(
     full.report.results.some((r) => r.id === "raster"),
@@ -7913,4 +7919,127 @@ test("without an extension nothing is drawn", () => {
   for (const f of pack.files.filter((x) => x.kind === "dxf")) {
     assert.ok(!/PROPOSED EXTENSION/.test(f.body), `${f.name} drew one anyway`);
   }
+});
+
+test("a downpipe does not run through the extension", () => {
+  const specs = elevationSpecs({
+    ...HOUSE,
+    extension: { depthM: 3.5, widthM: 8.4, offsetM: 0 },
+  });
+  const { rows } = buildElevationView({ ...specs.rear, plain: true });
+  const wingEaves = specs.rear.wing!.eavesM * 1000;
+
+  const verticals = rows
+    .filter((r) => r.startsWith("0\nLINE") && r.includes("A-ELEV-SERV"))
+    .map((r) => {
+      const p = r.split("\n");
+      return {
+        x: Number(p[p.indexOf("10") + 1]),
+        y1: Number(p[p.indexOf("20") + 1]),
+        y2: Number(p[p.indexOf("21") + 1]),
+        x2: Number(p[p.indexOf("11") + 1]),
+      };
+    })
+    .filter((l) => Math.abs(l.x - l.x2) < 1);
+
+  assert.ok(verticals.length >= 2, "no downpipes");
+  /*
+   * The pipe stops on the roof below. It used to carry on to a
+   * gully 300 above the ground, which on this drawing is inside
+   * the new kitchen -- an error that survives a check because
+   * each half of it is right.
+   */
+  for (const v of verticals) {
+    assert.ok(
+      Math.min(v.y1, v.y2) > wingEaves - 1,
+      `a pipe reaches ${Math.min(v.y1, v.y2)}, below the extension roof at ${wingEaves}`,
+    );
+  }
+});
+
+test("without an extension the pipe still reaches the ground", () => {
+  const specs = elevationSpecs(HOUSE);
+  const { rows } = buildElevationView({ ...specs.rear, plain: true });
+  const lows = rows
+    .filter((r) => r.startsWith("0\nLINE") && r.includes("A-ELEV-SERV"))
+    .map((r) => {
+      const p = r.split("\n");
+      return Math.min(
+        Number(p[p.indexOf("20") + 1]),
+        Number(p[p.indexOf("21") + 1]),
+      );
+    });
+  assert.ok(Math.min(...lows) < 100, "the pipe stops in mid-air");
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * Existing and proposed
+ *
+ * A planning application is a comparison. The officer is not being
+ * asked whether the proposed house is acceptable but whether the
+ * change from one to the other is, which cannot be judged from one
+ * state alone -- hence every authority's validation list asking
+ * for existing and proposed elevations as separate drawings.
+ * ──────────────────────────────────────────────────────────────── */
+
+test("a pack with an extension carries both states", () => {
+  const pack = buildDrawingPack({
+    type: "full",
+    house: HOUSE,
+    extension: { depthM: 3.5, widthM: 6, offsetM: 1.2 },
+    info: { project: "Both states", drawingNumber: "TM-902" },
+  });
+  assert.equal(pack.report.passed, true, pack.report.failures.map((f) => f.title).join(" | "));
+
+  const named = (n: string) => pack.files.find((f) => f.name === n);
+  for (const side of ["front", "rear", "left", "right"]) {
+    assert.ok(named(`${side}-elevation.dxf`), `no proposed ${side}`);
+    assert.ok(named(`existing-${side}-elevation.dxf`), `no existing ${side}`);
+  }
+  assert.ok(named("existing-elevations-sheet.dxf"), "no existing sheet");
+
+  // The existing set is the house with the wing taken off.
+  assert.match(named("rear-elevation.dxf")!.body, /PROPOSED EXTENSION/);
+  assert.ok(
+    !/PROPOSED EXTENSION/.test(named("existing-rear-elevation.dxf")!.body),
+    "the existing rear has an extension on it",
+  );
+
+  // Two sheets, two numbers: "TM-902-EL rev P1" has to mean one
+  // piece of paper, and so does the existing one.
+  assert.match(named("elevations-sheet.dxf")!.body, /TM-902-EL-01/);
+  assert.match(named("existing-elevations-sheet.dxf")!.body, /TM-902-EX-01/);
+  assert.match(named("existing-elevations-sheet.dxf")!.body, /EXISTING ELEVATIONS/);
+});
+
+test("a job with no extension gets one state, not two", () => {
+  const pack = buildDrawingPack({
+    type: "elevations",
+    house: HOUSE,
+    info: { project: "One state", drawingNumber: "TM-903" },
+  });
+  /*
+   * Nothing is changing, so there is no before and after and a
+   * second identical set of sheets would be paper for its own
+   * sake -- and an invitation to issue the wrong one.
+   */
+  assert.ok(!pack.files.some((f) => /^existing-/.test(f.name)), "drew an existing set anyway");
+});
+
+test("both states are checked, and the pack fails if either does", () => {
+  const pack = buildDrawingPack({
+    type: "full",
+    house: HOUSE,
+    extension: { depthM: 3.5 },
+    info: { project: "Gates", drawingNumber: "TM-904" },
+  });
+  // Three families run: proposed elevations, existing, plans.
+  for (const prefix of ["Elevations:", "Existing elevations:", "Plans:"]) {
+    assert.ok(
+      pack.report.results.some((r) => r.id.startsWith(prefix)),
+      `${prefix} gates did not run`,
+    );
+  }
+  const ids = pack.report.results.map((r) => r.id);
+  assert.equal(new Set(ids).size, ids.length, "two checks share an id");
 });

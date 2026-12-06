@@ -158,12 +158,13 @@ export type DrawingPack = {
  */
 export function sheetNumber(
   base: string | undefined,
-  code: "EL" | "FP",
+  /* EL proposed elevations, EX existing, FP floor plans. */
+  code: "EL" | "FP" | "EX",
   sequence = 1,
 ): string {
   const root = (base ?? "TM-000")
     .trim()
-    .replace(/[-_\s]*(EL|FP|GA|SE)[-_\s]*\d*$/i, "")
+    .replace(/[-_\s]*(EL|EX|FP|GA|SE)[-_\s]*\d*$/i, "")
     .replace(/[-_\s]+$/, "");
   return `${root || "TM-000"}-${code}-${String(sequence).padStart(2, "0")}`;
 }
@@ -358,6 +359,77 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
     );
     pack.elevations = { sides, sheet: built.sheet };
     parts.push({ prefix: "Elevations", report: built.report });
+
+    /*
+     * ── And the house as it stands ───────────────────────────
+     *
+     * A planning application is a comparison. The officer is not
+     * being asked whether the proposed house is acceptable, but
+     * whether the change from one to the other is, and that
+     * cannot be judged from one state alone -- which is why
+     * every authority's validation list asks for existing and
+     * proposed elevations as separate drawings.
+     *
+     * The plans have always produced both, because the plan
+     * model transforms the existing one into the proposed one.
+     * The elevations produced only the proposed, so a pack was
+     * half an application.
+     *
+     * Existing is the same house with the wing taken off. Built
+     * from the same brief rather than described separately, for
+     * the reason the plans are: two descriptions of one house
+     * are two things that can disagree, and the one thing an
+     * officer will certainly notice is a wall that moved
+     * between the before and the after without being part of
+     * the proposal.
+     *
+     * The proposed set keeps the unprefixed names it has always
+     * had. Renaming it would mean every saved run, every
+     * dashboard link and every file already in a client's inbox
+     * pointing at nothing.
+     */
+    if (brief.extension) {
+      const existing = buildElevationPack(
+        { ...brief.house, extension: undefined },
+        {
+          ...brief.info,
+          drawingNumber: sheetNumber(brief.info.drawingNumber, "EX"),
+          title: "EXISTING ELEVATIONS",
+        },
+        { style: detail === "detailed" ? "annotated" : "plain" },
+      );
+      for (const side of ELEVATION_SIDES) {
+        files.push(
+          {
+            name: `existing-${side}-elevation.dxf`,
+            kind: "dxf",
+            body: existing.sides[side].dxf,
+            label: `Existing ${side} elevation`,
+          },
+          {
+            name: `existing-${side}-elevation.svg`,
+            kind: "svg",
+            body: existing.sides[side].svg,
+            label: `Existing ${side} elevation`,
+          },
+        );
+      }
+      files.push(
+        {
+          name: "existing-elevations-sheet.dxf",
+          kind: "dxf",
+          body: existing.sheet.dxf,
+          label: "Existing elevations sheet",
+        },
+        {
+          name: "existing-elevations-sheet.svg",
+          kind: "svg",
+          body: existing.sheet.svg,
+          label: "Existing elevations sheet",
+        },
+      );
+      parts.push({ prefix: "Existing elevations", report: existing.report });
+    }
   }
 
   if (brief.building !== "garage" && (brief.type === "plans" || brief.type === "full")) {

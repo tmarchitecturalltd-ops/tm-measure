@@ -1189,7 +1189,8 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     };
     for (const x of rainwater ? (_k = spec.rwpAt) != null ? _k : [] : []) {
       const top = spec.eavesM - mm(330);
-      const foot = 0.3;
+      const onWing = spec.wing && x > spec.wing.u0 - 0.1 && x < spec.wing.u1 + 0.1 ? spec.wing.eavesM : 0;
+      const foot = onWing > 0 ? onWing + 0.12 : 0.3;
       const bore = mm(68);
       out.push(
         line("A-ELEV-SERV", [x, foot], [x, top]),
@@ -1205,10 +1206,11 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
           line("A-ELEV-SERV", [x + bore + mm(45), y], [x + bore + mm(45), y + mm(60)])
         );
       }
+      const shoe = onWing > 0 ? onWing + 0.02 : 0.06;
       out.push(
-        line("A-ELEV-SERV", [x, foot], [x - mm(130), 0.06]),
-        line("A-ELEV-SERV", [x + bore, foot], [x - mm(62), 0.06]),
-        line("A-ELEV-SERV", [x - mm(130), 0.06], [x - mm(62), 0.06])
+        line("A-ELEV-SERV", [x, foot], [x - mm(130), shoe]),
+        line("A-ELEV-SERV", [x + bore, foot], [x - mm(62), shoe]),
+        line("A-ELEV-SERV", [x - mm(130), shoe], [x - mm(62), shoe])
       );
       if (figures) {
         const nearRight = x > W / 2;
@@ -3331,7 +3333,7 @@ ${xref}
 
   // packages/measure-core/src/drawingPack.ts
   function sheetNumber(base, code, sequence = 1) {
-    const root = (base != null ? base : "TM-000").trim().replace(/[-_\s]*(EL|FP|GA|SE)[-_\s]*\d*$/i, "").replace(/[-_\s]+$/, "");
+    const root = (base != null ? base : "TM-000").trim().replace(/[-_\s]*(EL|EX|FP|GA|SE)[-_\s]*\d*$/i, "").replace(/[-_\s]+$/, "");
     return `${root || "TM-000"}-${code}-${String(sequence).padStart(2, "0")}`;
   }
   var SHEET_BOX = { width: 3600, height: 3600 };
@@ -3475,6 +3477,48 @@ ${xref}
       );
       pack.elevations = { sides, sheet: built.sheet };
       parts.push({ prefix: "Elevations", report: built.report });
+      if (brief.extension) {
+        const existing = buildElevationPack(
+          { ...brief.house, extension: void 0 },
+          {
+            ...brief.info,
+            drawingNumber: sheetNumber(brief.info.drawingNumber, "EX"),
+            title: "EXISTING ELEVATIONS"
+          },
+          { style: detail === "detailed" ? "annotated" : "plain" }
+        );
+        for (const side of ELEVATION_SIDES) {
+          files.push(
+            {
+              name: `existing-${side}-elevation.dxf`,
+              kind: "dxf",
+              body: existing.sides[side].dxf,
+              label: `Existing ${side} elevation`
+            },
+            {
+              name: `existing-${side}-elevation.svg`,
+              kind: "svg",
+              body: existing.sides[side].svg,
+              label: `Existing ${side} elevation`
+            }
+          );
+        }
+        files.push(
+          {
+            name: "existing-elevations-sheet.dxf",
+            kind: "dxf",
+            body: existing.sheet.dxf,
+            label: "Existing elevations sheet"
+          },
+          {
+            name: "existing-elevations-sheet.svg",
+            kind: "svg",
+            body: existing.sheet.svg,
+            label: "Existing elevations sheet"
+          }
+        );
+        parts.push({ prefix: "Existing elevations", report: existing.report });
+      }
     }
     if (brief.building !== "garage" && (brief.type === "plans" || brief.type === "full")) {
       const plans = housePlans({

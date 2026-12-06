@@ -1451,7 +1451,27 @@ export function buildElevationView(spec: ElevationSpec): {
      * plumbing.
      */
     const top = spec.eavesM - mm(330);
-    const foot = 0.3;
+    /*
+     * ── Where the pipe lands ─────────────────────────────────
+     *
+     * 300 above the ground, into a gully -- unless there is a
+     * single-storey extension in the way, in which case the pipe
+     * was drawn straight down through its roof and its wall to a
+     * gully inside the new kitchen. A drawn pipe passing through
+     * a drawn building is the kind of error that survives a
+     * check, because each half of it is right.
+     *
+     * It lands on the roof below instead, a little above the
+     * covering, which is what actually happens: the water goes
+     * into the extension's own gutter or onto its roof and away.
+     * The shoe turns out over whatever it lands on, so that is
+     * drawn at the same level rather than at the ground.
+     */
+    const onWing =
+      spec.wing && x > spec.wing.u0 - 0.1 && x < spec.wing.u1 + 0.1
+        ? spec.wing.eavesM
+        : 0;
+    const foot = onWing > 0 ? onWing + 0.12 : 0.3;
     const bore = mm(68);
     out.push(
       line("A-ELEV-SERV", [x, foot], [x, top]),
@@ -1468,11 +1488,12 @@ export function buildElevationView(spec: ElevationSpec): {
         line("A-ELEV-SERV", [x + bore + mm(45), y], [x + bore + mm(45), y + mm(60)]),
       );
     }
-    // The shoe, turned out over the gully.
+    // The shoe, turned out over whatever it discharges onto.
+    const shoe = onWing > 0 ? onWing + 0.02 : 0.06;
     out.push(
-      line("A-ELEV-SERV", [x, foot], [x - mm(130), 0.06]),
-      line("A-ELEV-SERV", [x + bore, foot], [x - mm(62), 0.06]),
-      line("A-ELEV-SERV", [x - mm(130), 0.06], [x - mm(62), 0.06]),
+      line("A-ELEV-SERV", [x, foot], [x - mm(130), shoe]),
+      line("A-ELEV-SERV", [x + bore, foot], [x - mm(62), shoe]),
+      line("A-ELEV-SERV", [x - mm(130), shoe], [x - mm(62), shoe]),
     );
     /*
      * The label goes to whichever side has the sheet, not the wall.
