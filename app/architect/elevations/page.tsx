@@ -807,8 +807,17 @@ export default function DrawingsPage() {
               className="tm-drawing mt-4 overflow-auto rounded-lg border border-outline-variant/20 bg-white"
               style={{ maxHeight: "72vh" }}
             >
+              {/*
+               * Fitting the width alone still left a tall sheet
+               * running past the bottom of the panel, so 1x meant
+               * "the whole width" and you scrolled for the rest.
+               * The box is given a height as well as a width, and
+               * the SVG's own preserveAspectRatio does the fitting
+               * -- so 1x is the whole drawing, on one screen, and
+               * zooming grows both dimensions together.
+               */}
               <div
-                style={{ width: `${zoom * 100}%` }}
+                style={{ width: `${zoom * 100}%`, height: `${zoom * 68}vh` }}
                 dangerouslySetInnerHTML={{ __html: current.svg }}
               />
             </div>

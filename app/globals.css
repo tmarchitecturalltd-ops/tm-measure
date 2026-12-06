@@ -994,5 +994,9 @@ body {
 .tm-drawing svg {
   display: block;
   width: 100%;
-  height: auto;
+  /* Both dimensions come from the box, and the SVG's viewBox and
+   * preserveAspectRatio fit the drawing inside it without
+   * distorting it. Height: auto fitted the width only, which on a
+   * portrait sheet still ran off the bottom. */
+  height: 100%;
 }
