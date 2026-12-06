@@ -52,6 +52,16 @@ const TOOLS = [
     body: "Draw a rear extension on a survey. Rules, loads and a DXF.",
   },
   {
+    href: "/architect/elevations",
+    title: "Drawings",
+    body: "Elevations and floor plans for a job. DXF, PDF and a sheet.",
+  },
+  {
+    href: "/architect/outputs",
+    title: "Outputs",
+    body: "Packs made from a tagged email or an app submission.",
+  },
+  {
     href: "/status",
     title: "Status",
     body: "What a customer sees when they look up their submission.",
