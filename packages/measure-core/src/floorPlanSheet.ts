@@ -237,7 +237,16 @@ function wallHatch(
   return out;
 }
 
-function drawWall(w: FpWall, index: number, openings: FpOpening[]): Row[] {
+function drawWall(
+  w: FpWall,
+  index: number,
+  openings: FpOpening[],
+  /* The hatch through a cut wall is draughting, not structure:
+   * the two faces say where the wall is, and the 45-degree
+   * poché says what it is made of, which only the drawing a
+   * builder works from needs to say. */
+  hatched = true,
+): Row[] {
   const g = wallGeom(w);
   const half = w.thicknessM / 2;
   const layer = layerFor(w);
@@ -262,7 +271,9 @@ function drawWall(w: FpWall, index: number, openings: FpOpening[]): Row[] {
       out.push(line(layer, corners[i], corners[(i + 1) % 4]));
     }
     out.push(
-      ...wallHatch(w, g, a, b, w.status === "proposed" ? "A-WALL-NEW" : "A-ANNO-HATC"),
+      ...(hatched
+        ? wallHatch(w, g, a, b, w.status === "proposed" ? "A-WALL-NEW" : "A-ANNO-HATC")
+        : []),
     );
   }
   return out;
@@ -488,6 +499,25 @@ export type PlanViewOptions = {
   scaleNote?: string | false;
   /** Nobody measured this building; see ElevationSpec.provisional. */
   provisional?: boolean;
+  /**
+   * How much drawing the drawing carries.
+   *
+   * ── Why the plans ignored this until now ────────────────────
+   *
+   * The level reached the elevations and stopped. Ask for a plain
+   * pack and you got plain elevations bound to a fully worked-up
+   * set of plans -- two drawing styles in one issue, which reads
+   * as carelessness because that is what it is.
+   *
+   * The split is the same one the elevations make, adapted to what
+   * a plan has: the building and its figures are always drawn,
+   * because a plan with no dimensions is not a plan and the gates
+   * are right to insist. What varies is the draughting -- the
+   * masonry hatch through every wall, the internal room sizes
+   * under each area, the leadered notes. Those are the difference
+   * between a drawing to look at and a drawing to build from.
+   */
+  detailLevel?: "plain" | "modern" | "detailed";
   /** Labels scale up when several plans share a sheet. */
   textScale?: number;
 };
@@ -505,12 +535,15 @@ export function buildFloorPlanView(
   opts: PlanViewOptions = {},
 ): { rows: Row[]; width: number; height: number } {
   const tScale = opts.textScale ?? 1;
+  const detail = opts.detailLevel ?? "plain";
   const T = (h: number) => h * tScale;
   const charW = CHAR_W * tScale;
   const out: Row[] = [];
 
   for (let i = 0; i < plan.walls.length; i += 1) {
-    out.push(...drawWall(plan.walls[i], i, plan.openings));
+    out.push(
+      ...drawWall(plan.walls[i], i, plan.openings, detail === "detailed"),
+    );
   }
   for (const o of plan.openings) {
     const w = plan.walls[o.wall];
@@ -568,13 +601,20 @@ export function buildFloorPlanView(
         T(MIN_TEXT),
         `${area.toFixed(1)} m2`,
       ),
-      // Internal room dimensions, under the area.
-      text(
-        "A-ANNO-DIMS",
-        { x: cx - 5 * charW, z: cz + 0.72 * tScale },
-        T(MIN_TEXT),
-        `${((r.x1 - r.x0) * 1000).toFixed(0)} x ${((r.z1 - r.z0) * 1000).toFixed(0)}`,
-      ),
+      // Internal room dimensions, under the area. Off on the
+      // plainest drawing: the name and the area are what a client
+      // reads, and three figures stacked in a 2 m cupboard is
+      // draughting rather than information.
+      ...(detail === "plain"
+        ? []
+        : [
+            text(
+              "A-ANNO-DIMS",
+              { x: cx - 5 * charW, z: cz + 0.72 * tScale },
+              T(MIN_TEXT),
+              `${((r.x1 - r.x0) * 1000).toFixed(0)} x ${((r.z1 - r.z0) * 1000).toFixed(0)}`,
+            ),
+          ]),
     );
     if (r.fittings) out.push(...drawFittings(r.name, r.x0, r.z0, r.x1, r.z1));
   }
@@ -599,7 +639,9 @@ export function buildFloorPlanView(
   }
 
   // Notes with a leader, for steels, rooflights and drainage.
-  for (const n of plan.notes ?? []) {
+  // These are instructions to a builder, so they belong on the
+  // drawing a builder gets and nowhere else.
+  for (const n of detail === "detailed" ? (plan.notes ?? []) : []) {
     const to = { x: plan.widthM + 1.2, z: n.at.z };
     out.push(
       line("A-ANNO-TEXT", n.at, to),

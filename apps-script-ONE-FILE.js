@@ -4921,7 +4921,7 @@ ${count}`,
     }
     return out;
   }
-  function drawWall(w, index, openings) {
+  function drawWall(w, index, openings, hatched = true) {
     const g = wallGeom(w);
     const half = w.thicknessM / 2;
     const layer = layerFor(w);
@@ -4944,7 +4944,7 @@ ${count}`,
         out.push(line3(layer, corners[i], corners[(i + 1) % 4]));
       }
       out.push(
-        ...wallHatch(w, g, a, b, w.status === "proposed" ? "A-WALL-NEW" : "A-ANNO-HATC")
+        ...hatched ? wallHatch(w, g, a, b, w.status === "proposed" ? "A-WALL-NEW" : "A-ANNO-HATC") : []
       );
     }
     return out;
@@ -5100,13 +5100,16 @@ ${count}`,
     return out;
   }
   function buildFloorPlanView(plan, opts = {}) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f;
     const tScale = (_a = opts.textScale) != null ? _a : 1;
+    const detail = (_b = opts.detailLevel) != null ? _b : "plain";
     const T = (h) => h * tScale;
     const charW = CHAR_W2 * tScale;
     const out = [];
     for (let i = 0; i < plan.walls.length; i += 1) {
-      out.push(...drawWall(plan.walls[i], i, plan.openings));
+      out.push(
+        ...drawWall(plan.walls[i], i, plan.openings, detail === "detailed")
+      );
     }
     for (const o of plan.openings) {
       const w = plan.walls[o.wall];
@@ -5141,17 +5144,18 @@ ${count}`,
           T(MIN_TEXT2),
           `${area.toFixed(1)} m2`
         ),
-        // Internal room dimensions, under the area.
-        text2(
-          "A-ANNO-DIMS",
-          { x: cx - 5 * charW, z: cz + 0.72 * tScale },
-          T(MIN_TEXT2),
-          `${((r.x1 - r.x0) * 1e3).toFixed(0)} x ${((r.z1 - r.z0) * 1e3).toFixed(0)}`
-        )
+        ...detail === "plain" ? [] : [
+          text2(
+            "A-ANNO-DIMS",
+            { x: cx - 5 * charW, z: cz + 0.72 * tScale },
+            T(MIN_TEXT2),
+            `${((r.x1 - r.x0) * 1e3).toFixed(0)} x ${((r.z1 - r.z0) * 1e3).toFixed(0)}`
+          )
+        ]
       );
       if (r.fittings) out.push(...drawFittings(r.name, r.x0, r.z0, r.x1, r.z1));
     }
-    for (const r of (_b = plan.rooflights) != null ? _b : []) {
+    for (const r of (_c = plan.rooflights) != null ? _c : []) {
       const c = [
         { x: r.x0, z: r.z0 },
         { x: r.x1, z: r.z0 },
@@ -5162,7 +5166,7 @@ ${count}`,
         out.push(...dashed2("A-ANNO-HATC", c[i], c[(i + 1) % 4], 0.12));
       }
     }
-    for (const n of (_c = plan.notes) != null ? _c : []) {
+    for (const n of detail === "detailed" ? (_d = plan.notes) != null ? _d : [] : []) {
       const to = { x: plan.widthM + 1.2, z: n.at.z };
       out.push(
         line3("A-ANNO-TEXT", n.at, to),
@@ -5213,7 +5217,7 @@ ${count}`,
       )
     );
     const depth = zFront - zBack;
-    const chainX = W + (((_d = plan.notes) == null ? void 0 : _d.length) ? 9.2 : 1.1);
+    const chainX = W + (((_e = plan.notes) == null ? void 0 : _e.length) ? 9.2 : 1.1);
     const dimX = chainX + 1.5;
     const crossings = plan.walls.filter((w) => w.status !== "demolished" && Math.abs(w.a.z - w.b.z) < 0.01).flatMap((w) => [w.a.z - w.thicknessM / 2, w.a.z + w.thicknessM / 2]);
     const zStops = [];
@@ -5276,7 +5280,7 @@ ${count}`,
     }
     if (opts.scaleNote !== false) {
       out.push(
-        text2("A-ANNO-DIMS", { x: 0, z: titleZ + 0.45 }, T(MIN_TEXT2 + 20), (_e = opts.scaleNote) != null ? _e : "1:100 @ A3")
+        text2("A-ANNO-DIMS", { x: 0, z: titleZ + 0.45 }, T(MIN_TEXT2 + 20), (_f = opts.scaleNote) != null ? _f : "1:100 @ A3")
       );
     }
     const barZ = titleZ + 1;
@@ -5924,7 +5928,10 @@ ${xref}
       });
       if (brief.extension) plans.push(proposedExtension(plans[0], brief.extension));
       const dxfs = plans.map(
-        (p) => floorPlanDxf(p, { provisional: brief.info.provisional === true })
+        (p) => floorPlanDxf(p, {
+          provisional: brief.info.provisional === true,
+          detailLevel: detail
+        })
       );
       const viewExtent = commonExtent(dxfs);
       const items = plans.map((p, i) => ({

@@ -7759,3 +7759,53 @@ test("sizes read out of a sentence are still not a survey", () => {
   assert.equal(trigger.brief.info.provisional, false);
   assert.ok(trigger.assumptions.some((a) => /read from the message/.test(a)));
 });
+
+test("the detail level reaches the floor plans", () => {
+  /*
+   * It used to stop at the elevations, so a plain pack bound
+   * plain elevations to a fully worked-up set of plans -- two
+   * drawing styles in one issue, which reads as carelessness
+   * because that is what it is.
+   */
+  const brief = {
+    type: "plans" as const,
+    house: HOUSE,
+    info: { project: "Detail test", drawingNumber: "TM-900" },
+  };
+  const at = (detailLevel: "plain" | "modern" | "detailed") =>
+    buildDrawingPack({ ...brief, detailLevel }).files.find((f) =>
+      /ground-floor-plan\.dxf/.test(f.name),
+    )!.body;
+
+  const plain = at("plain");
+  const modern = at("modern");
+  const detailed = at("detailed");
+
+  const rows = (dxf: string) => dxf.split("0\nLINE").length;
+  assert.ok(rows(plain) < rows(detailed), "plain is no lighter than detailed");
+
+  /*
+   * The masonry hatch is the difference a builder's drawing makes.
+   * Counted as entities on the layer, not as the string: the layer
+   * is declared in the table of every plan whether or not anything
+   * is drawn on it, and the dashed outline of a demolition uses it
+   * too, so looking for the name finds it either way.
+   */
+  const hatchLines = (dxf: string) => dxf.split("\n8\nA-ANNO-HATC\n").length - 1;
+  assert.ok(
+    hatchLines(detailed) > hatchLines(plain) + 20,
+    `hatch: plain ${hatchLines(plain)}, detailed ${hatchLines(detailed)}`,
+  );
+
+  // Internal room sizes: the step between plain and modern.
+  const roomDims = (dxf: string) => /\n1\n\d{3,4} x \d{3,4}\n/.test(dxf);
+  assert.equal(roomDims(plain), false, "plain kept the internal room sizes");
+  assert.equal(roomDims(modern), true, "modern lost the internal room sizes");
+
+  // What never varies: a plan with no dimensions is not a plan,
+  // and the gates are right to insist on them at every level.
+  for (const [name, body] of [["plain", plain], ["modern", modern], ["detailed", detailed]] as const) {
+    assert.match(body, /A-ANNO-DIMS/, `${name} lost its dimension chains`);
+    assert.match(body, /m2/, `${name} lost its room areas`);
+  }
+});
