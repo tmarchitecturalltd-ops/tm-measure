@@ -3,18 +3,41 @@
  * Goals:
  *   • Make the form usable when the customer loses signal mid-survey
  *     (lift-of-the-house extension surveys are notorious for this).
- *   • Don't accidentally serve stale measurement code after a build —
- *     bump CACHE_VERSION whenever the build changes.
+ *   • Never serve a page from a build that is no longer deployed.
  *
- * Strategy:
- *   • Static export → almost everything in `/` is cache-friendly.
- *   • Cache-first for same-origin requests (HTML, JS chunks, brand
- *     SVGs, manifest). Falls through to the network if missing.
- *   • Network-first for everything else (Apps Script POSTs, Google
- *     Drive image fetches) so live data isn't mocked from cache.
- *   • Cache invalidated on every activate when CACHE_VERSION ticks. */
+ * ── Why this is not cache-first any more ──────────────────────────
+ *
+ * It was, for every same-origin GET including the HTML, keyed on a
+ * CACHE_VERSION constant that had to be bumped by hand. Nobody bumps
+ * a constant in a file they are not editing, so the cache from one
+ * build stayed in front of every build after it. Pressing Home then
+ * returned whatever `/` happened to be months ago -- a page that is
+ * not wrong so much as from a different version of the site, which
+ * is exactly how it looked: unrelated. The old `catch` made it worse
+ * by answering any failed request with that same stale `/`, so a
+ * missing page became the wrong page rather than an error.
+ *
+ * So the two kinds of request are now told apart, because they want
+ * opposite things:
+ *
+ *   • A navigation (the HTML of a page) is network-first. It is one
+ *     small document, it is the thing that decides what you are
+ *     looking at, and being a day out of date is not worth being
+ *     wrong about. Offline it falls back to the cached copy of that
+ *     same URL -- never to `/`.
+ *   • A build asset (/_next/static/..., hashed by content) is
+ *     cache-first, which is safe precisely because the hash changes
+ *     when the file does. A new build asks for new names.
+ *   • Everything else same-origin (manifest, brand marks) is
+ *     stale-while-revalidate: shown at once, refreshed behind.
+ *
+ * The version constant is kept only to sweep old caches on activate.
+ */
 
-const CACHE_VERSION = "tm-measure-v1";
+const CACHE_VERSION = "tm-measure-v2";
+
+/* Pages worth having offline mid-survey. Best-effort: a 404 here
+ * must not stop the worker installing. */
 const PRECACHE_URLS = [
   "/",
   "/measure",
@@ -31,8 +54,6 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_VERSION);
-      // Best-effort: skip URLs that 404 (e.g. /privacy when the page
-      // isn't deployed yet) so the SW installs anyway.
       await Promise.allSettled(PRECACHE_URLS.map((u) => cache.add(u)));
       self.skipWaiting();
     })(),
@@ -46,49 +67,81 @@ self.addEventListener("activate", (event) => {
       await Promise.all(
         keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k)),
       );
-      self.clients.claim();
+      await self.clients.claim();
     })(),
   );
 });
 
+/** Content-hashed build output: the name changes when the file does. */
+function isImmutableAsset(url) {
+  return url.pathname.startsWith("/_next/static/");
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
+
   const url = new URL(req.url);
-  const sameOrigin = url.origin === self.location.origin;
-  if (!sameOrigin) {
-    // Network-first for Apps Script + Drive so the architect always
-    // sees live data when online. Fall back to nothing — no cache.
+  if (url.origin !== self.location.origin) {
+    // Apps Script and Drive: straight to the network, never cached,
+    // so the architect is never shown yesterday's job list.
     return;
   }
+
+  // ── The page itself ──────────────────────────────────────────────
+  if (req.mode === "navigate") {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(CACHE_VERSION);
+        try {
+          const res = await fetch(req);
+          if (res.ok) cache.put(req, res.clone());
+          return res;
+        } catch {
+          // Offline. The cached copy of *this* page, or the browser's
+          // own error -- not some other page that happens to be here.
+          const cached = await cache.match(req, { ignoreSearch: true });
+          if (cached) return cached;
+          throw new Error("offline and not cached: " + url.pathname);
+        }
+      })(),
+    );
+    return;
+  }
+
+  // ── Build assets ─────────────────────────────────────────────────
+  if (isImmutableAsset(url)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(CACHE_VERSION);
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        const res = await fetch(req);
+        if (res.ok) cache.put(req, res.clone());
+        return res;
+      })(),
+    );
+    return;
+  }
+
+  // ── Everything else ──────────────────────────────────────────────
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_VERSION);
       const cached = await cache.match(req);
+      const network = fetch(req)
+        .then((res) => {
+          if (res.ok) cache.put(req, res.clone());
+          return res;
+        })
+        .catch(() => undefined);
       if (cached) {
-        // Refresh in the background so the next visit is up-to-date.
-        event.waitUntil(
-          fetch(req)
-            .then((res) => {
-              if (res.ok) return cache.put(req, res.clone());
-              return undefined;
-            })
-            .catch(() => {/* offline — keep the cached copy */}),
-        );
+        event.waitUntil(network);
         return cached;
       }
-      try {
-        const res = await fetch(req);
-        if (res.ok) cache.put(req, res.clone());
-        return res;
-      } catch (err) {
-        // Last-resort fallback: return the cached `/` if we have it,
-        // so the user at least sees the home screen instead of a
-        // browser error page.
-        const fallback = await cache.match("/");
-        if (fallback) return fallback;
-        throw err;
-      }
+      const res = await network;
+      if (res) return res;
+      throw new Error("offline and not cached: " + url.pathname);
     })(),
   );
 });
