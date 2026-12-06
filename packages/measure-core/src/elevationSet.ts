@@ -59,6 +59,24 @@ export type HouseElevations = {
   /** Which way the front faces, for the orientation in each title. */
   frontFaces?: "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
   materials?: ElevationSpec["materials"];
+  /**
+   * A single-storey rear extension, as the elevations see it.
+   *
+   * The same figures the plan model takes, because they describe
+   * the same building and two descriptions of one extension is
+   * how a set of drawings comes to disagree with itself.
+   */
+  extension?: {
+    /** Projecting beyond the rear wall. */
+    depthM: number;
+    /** Across the back; the full width when not given. */
+    widthM?: number;
+    /** From the west (left-hand) wall. */
+    offsetM?: number;
+    /** Top of its wall. Flat-roofed single storey, by default. */
+    eavesM?: number;
+    roof?: "flat" | "lean-to" | "gable";
+  };
 };
 
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
@@ -204,6 +222,105 @@ function clearestPier(openings: ElevSheetOpening[], widthM: number): number {
 }
 
 /** The four specs, agreeing with each other about the house. */
+/**
+ * Where the rear extension appears on each of the four faces.
+ *
+ * ── The part that is easy to get backwards ───────────────────────
+ *
+ * An extension is one object and each elevation sees a different
+ * side of it, so every face needs its own answer and three of them
+ * are not the obvious one:
+ *
+ *   rear   you are looking at its back wall. It runs across the
+ *          face at its own width and offset, and it is as tall as
+ *          its eaves. This is the view the client pictures.
+ *   left   you are looking along it. It occupies the last
+ *          `depthM` of the view -- and on the left-hand side the
+ *          rear of the house is at the far end, because a face is
+ *          drawn as you stand in front of it.
+ *   right  the same, mirrored. Getting this wrong puts the
+ *          extension on the front of the house, which is exactly
+ *          the sort of mistake that looks deliberate.
+ *   front  nothing. It is behind the house and hidden by it.
+ *
+ * A lean-to roof falls away from the house, so on a flank view the
+ * high end is the end nearest the house -- which is the front end
+ * of that view, not the rear.
+ */
+function wingFor(
+  side: ElevSetSide,
+  house: HouseElevations,
+  viewWidthM: number,
+): ElevationSpec["wing"] | undefined {
+  const ext = house.extension;
+  if (!ext || ext.depthM <= 0) return undefined;
+
+  const eaves = ext.eavesM ?? 2.7;
+  const roof = ext.roof ?? "flat";
+  const width = Math.min(ext.widthM ?? house.widthM, house.widthM);
+  const offset = Math.max(0, Math.min(ext.offsetM ?? 0, house.widthM - width));
+
+  if (side === "front") return undefined;
+
+  if (side === "rear") {
+    /* The rear face is drawn looking at the back of the house, so
+     * west is on the right of the sheet; the offset is measured
+     * from the west wall and has to be mirrored to suit. */
+    const u0 = house.widthM - offset - width;
+    /*
+     * Bifolds across the back, because that is what the room is
+     * for. A blank wall where the plans show a 3 m opening is the
+     * same disagreement between sheets this whole change is about,
+     * only smaller and therefore likelier to be missed.
+     *
+     * Sized to the opening rather than the wall: a 6 m set of
+     * doors is not something anyone specifies, and panels wider
+     * than about 900 do not fold.
+     */
+    const doorW = Math.min(3.6, Math.max(1.8, width - 1.6));
+    const centre = u0 + width / 2;
+    const head = Math.min(eaves - 0.35, 2.1 + 0.4);
+    return {
+      u0,
+      u1: u0 + width,
+      eavesM: eaves,
+      ridgeM: roof === "gable" ? eaves + width / 6 : eaves,
+      roof: roof === "gable" ? "gable" : "flat",
+      openings: [
+        {
+          u0: centre - doorW / 2,
+          u1: centre + doorW / 2,
+          sillM: 0.4,
+          headM: head,
+          kind: "bifold",
+          panels: Math.max(3, Math.round(doorW / 0.9)),
+        },
+      ],
+      label: "PROPOSED EXTENSION",
+    };
+  }
+
+  // A flank. The house is `depthM` deep and the extension stands
+  // beyond its rear wall.
+  const depth = Math.min(ext.depthM, viewWidthM);
+  const atRearEnd = side === "left";
+  const u0 = atRearEnd ? viewWidthM - depth : 0;
+  return {
+    u0,
+    u1: u0 + depth,
+    eavesM: eaves,
+    ridgeM: roof === "lean-to" ? eaves + 0.45 : eaves,
+    // Falling away from the house, whichever end the house is.
+    roof:
+      roof === "lean-to"
+        ? atRearEnd
+          ? "lean-to-left"
+          : "lean-to-right"
+        : "flat",
+    label: "PROPOSED EXTENSION",
+  };
+}
+
 export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, ElevationSpec> {
   const storeyHeightM = house.storeyHeightM ?? 2.5;
   const pitchDeg = house.pitchDeg ?? 35;
@@ -277,6 +394,7 @@ export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, Elev
       svpAt: side === "left" ? pier : undefined,
       flueAt: side === "front" ? pier : undefined,
       canopy: side === "front",
+      wing: wingFor(side, house, widthM),
       // Every house this practice draws has a stack on the ridge.
       chimney: true,
     };

@@ -157,6 +157,46 @@ export type ElevationSpec = {
    */
   provisional?: boolean;
   /**
+   * A lower block in front of, or beside, the main building.
+   *
+   * ── The hole this fills ──────────────────────────────────────
+   *
+   * The floor plans have shown a rear extension since the plan
+   * model was written. The elevations never have: HouseElevations
+   * is a width, a depth, a number of storeys and a roof, and a
+   * single-storey rear extension is none of those things. So a
+   * "full" pack showed the proposed work on two sheets and a
+   * house that was never being altered on the other — which is
+   * not a drafting shortfall, it is a planning application that
+   * cannot be submitted.
+   *
+   * A wing is deliberately thin: where it starts and stops across
+   * the face, how high its eaves and ridge are, which way its
+   * roof runs, and what is in its wall. That is enough to draw a
+   * rear extension, a side extension, an outrigger or a porch,
+   * and it does not pretend to be a general massing model.
+   */
+  wing?: {
+    /** Across the face, in the same metres as the openings. */
+    u0: number;
+    u1: number;
+    eavesM: number;
+    /** Equal to the eaves for a flat roof. */
+    ridgeM?: number;
+    /**
+     * Which way the roof falls.
+     *
+     *   "lean-to-left" / "lean-to-right"  mono, rising towards
+     *                                     the house behind
+     *   "gable"                           ridge in the middle
+     *   "flat"                            parapet or trim only
+     */
+    roof?: "lean-to-left" | "lean-to-right" | "gable" | "flat";
+    openings?: ElevSheetOpening[];
+    /** PROPOSED, EXISTING … written under it when there is room. */
+    label?: string;
+  };
+  /**
    * The span the roof pitches over, where it is not this face.
    *
    * On the eaves side the ridge height follows from the depth of
@@ -1197,7 +1237,116 @@ export function buildElevationView(spec: ElevationSpec): {
   }
 
   // ── Openings ───────────────────────────────────────────────────
-  for (const op of spec.openings) out.push(...opening({ ...op, plain, detail }));
+  /*
+   * ── What the wing hides ──────────────────────────────────────
+   *
+   * A single-storey extension across the back of a house stands
+   * in front of the ground-floor windows, and the first version
+   * of this drew them anyway: a rear elevation with casements
+   * showing through a solid extension wall. In a line drawing
+   * there is no depth to save you -- an opening behind a wall is
+   * simply not drawn.
+   *
+   * Entirely behind, not merely overlapping. A window the wing
+   * covers half of is a real condition (the extension is narrower
+   * than the house, or the window is high), and what the drawing
+   * should show there is the junction, not a vanished window.
+   * Removing it would hide a clash that someone needs to see.
+   */
+  const hiddenByWing = (op: ElevSheetOpening): boolean => {
+    const w = spec.wing;
+    if (!w) return false;
+    return op.u0 >= w.u0 - 1e-6 && op.u1 <= w.u1 + 1e-6 && op.headM <= w.eavesM + 1e-6;
+  };
+  for (const op of spec.openings) {
+    if (hiddenByWing(op)) continue;
+    out.push(...opening({ ...op, plain, detail }));
+  }
+
+  /*
+   * ── The wing, drawn over the house ───────────────────────────
+   *
+   * Last, and on purpose. A single-storey extension stands in
+   * front of the elevation behind it, so its walls and roof cross
+   * the ground-floor windows of the house, and in a line drawing
+   * the thing nearer the viewer is simply the thing drawn after.
+   * Trying to clip the house to it would mean knowing which of
+   * its openings the wing hides, which is a question the wing
+   * answers by being there.
+   *
+   * What is not drawn is as deliberate: no ground line of its
+   * own, no separate datums, no second scale bar. It is part of
+   * the same building on the same sheet at the same level, and a
+   * drawing that measures it twice invites the two figures to
+   * disagree.
+   */
+  const wing = spec.wing;
+  if (wing && wing.u1 > wing.u0 && wing.eavesM > 0) {
+    const wEaves = wing.eavesM;
+    const wRidge = wing.ridgeM ?? wEaves;
+    const wRoof = wing.roof ?? (wRidge > wEaves ? "gable" : "flat");
+    const wo = 0.15; // Its own, smaller, overhang.
+
+    out.push(
+      // Returns to the ground, and the face between them.
+      line("A-ELEV-WALL", [wing.u0, 0], [wing.u0, wEaves]),
+      line("A-ELEV-WALL", [wing.u1, 0], [wing.u1, wEaves]),
+      line("A-ELEV-WALL", [wing.u0, 0], [wing.u1, 0]),
+    );
+
+    if (wRoof === "flat") {
+      out.push(
+        line("A-ELEV-WALL", [wing.u0 - wo, wEaves], [wing.u1 + wo, wEaves]),
+        line("A-ELEV-ROOF", [wing.u0 - wo, wEaves - mm(140)], [wing.u1 + wo, wEaves - mm(140)]),
+        line("A-ELEV-ROOF", [wing.u0 - wo, wEaves], [wing.u0 - wo, wEaves - mm(140)]),
+        line("A-ELEV-ROOF", [wing.u1 + wo, wEaves], [wing.u1 + wo, wEaves - mm(140)]),
+      );
+    } else if (wRoof === "gable") {
+      const mid = (wing.u0 + wing.u1) / 2;
+      out.push(
+        line("A-ELEV-WALL", [wing.u0 - wo, wEaves], [mid, wRidge]),
+        line("A-ELEV-WALL", [mid, wRidge], [wing.u1 + wo, wEaves]),
+        line("A-ELEV-ROOF", [wing.u0 - wo, wEaves - mm(180)], [wing.u1 + wo, wEaves - mm(180)]),
+      );
+    } else {
+      /* Lean-to. The high side is against the house, so the slope
+       * runs up towards whichever end that is -- which the caller
+       * knows and this does not. */
+      const up = wRoof === "lean-to-right";
+      out.push(
+        line(
+          "A-ELEV-WALL",
+          [wing.u0 - wo, up ? wEaves : wRidge],
+          [wing.u1 + wo, up ? wRidge : wEaves],
+        ),
+        // The low eaves, with a fascia under it.
+        line(
+          "A-ELEV-ROOF",
+          [up ? wing.u0 - wo : wing.u1 + wo, wEaves - mm(180)],
+          [up ? wing.u0 - wo : wing.u1 + wo, wEaves],
+        ),
+      );
+    }
+
+    for (const op of wing.openings ?? []) {
+      out.push(...opening({ ...op, plain, detail }));
+    }
+
+    /*
+     * Named even on a plain drawing.
+     *
+     * Plain drops the lettering, and this looks like lettering --
+     * but it is the same kind of thing as the view title, which
+     * plain keeps: it says what you are looking at rather than how
+     * big it is. On a planning drawing, which half of the building
+     * is the proposal is not a detail anyone should have to infer
+     * from the roof line.
+     */
+    if (wing.label) {
+      const at = (wing.u0 + wing.u1) / 2 - (wing.label.length * CHAR_W) / 2;
+      out.push(text("A-ELEV-ANNO", [at, wEaves + 0.35], MIN_TEXT, wing.label));
+    }
+  }
 
   /*
    * ── Piers between the openings ─────────────────────────────

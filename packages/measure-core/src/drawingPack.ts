@@ -305,7 +305,16 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
      * check for.
      */
     const built = buildElevationPack(
-      brief.house,
+      /* The extension belongs to the building, not to the plans.
+       * It reached housePlans() and stopped, so a pack showed the
+       * proposed work on two sheets and an unaltered house on the
+       * other two -- a planning application that cannot be
+       * submitted. */
+      { ...brief.house, extension: brief.extension ? {
+        depthM: brief.extension.depthM,
+        widthM: brief.extension.widthM,
+        offsetM: brief.extension.offsetM,
+      } : undefined },
       {
         ...brief.info,
         drawingNumber:

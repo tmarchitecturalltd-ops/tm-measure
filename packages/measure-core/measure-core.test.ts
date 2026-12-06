@@ -7809,3 +7809,108 @@ test("the detail level reaches the floor plans", () => {
     assert.match(body, /m2/, `${name} lost its room areas`);
   }
 });
+
+/* ────────────────────────────────────────────────────────────────
+ * The extension, on the elevations
+ *
+ * The plans have shown a rear extension since the plan model was
+ * written and the elevations never have, so a "full" pack showed
+ * the proposed work on two sheets and an unaltered house on the
+ * other two. That is not a drafting shortfall; it is a planning
+ * application that cannot be submitted.
+ * ──────────────────────────────────────────────────────────────── */
+
+const WITH_EXT = {
+  type: "full" as const,
+  house: HOUSE,
+  extension: { depthM: 3.5, widthM: 6, offsetM: 1.2 },
+  info: { project: "Extension test", drawingNumber: "TM-901" },
+};
+
+test("the extension lands on the right faces, and not on the front", () => {
+  const specs = elevationSpecs({ ...HOUSE, extension: { depthM: 3.5, widthM: 6, offsetM: 1.2, roof: "lean-to" } });
+
+  // Hidden behind the house.
+  assert.equal(specs.front.wing, undefined);
+
+  // Across the back, at its own width -- and mirrored, because a
+  // rear elevation is drawn looking at the back of the house, so
+  // the offset from the west wall is on the right of the sheet.
+  const rear = specs.rear.wing!;
+  assert.ok(rear, "no wing on the rear");
+  assert.equal(+(rear.u1 - rear.u0).toFixed(2), 6);
+  assert.equal(+rear.u0.toFixed(2), +(HOUSE.widthM - 1.2 - 6).toFixed(2));
+
+  // Along the flanks: the last 3.5 m of the view, at opposite
+  // ends, because the two sides are mirror images of each other.
+  const left = specs.left.wing!;
+  const right = specs.right.wing!;
+  assert.equal(+(left.u1 - left.u0).toFixed(2), 3.5);
+  assert.equal(+left.u1.toFixed(2), HOUSE.depthM);
+  assert.equal(+right.u0.toFixed(2), 0);
+
+  /*
+   * And the lean-to falls away from the house on both. Getting
+   * this backwards drains the roof into the kitchen, and looks
+   * deliberate on the drawing.
+   */
+  assert.equal(left.roof, "lean-to-left");
+  assert.equal(right.roof, "lean-to-right");
+});
+
+test("a pack with an extension draws it, and still passes", () => {
+  const pack = buildDrawingPack(WITH_EXT);
+  assert.equal(pack.report.passed, true, pack.report.failures.map((f) => f.title).join(" | "));
+
+  /*
+   * Measured, not read. The label is lettering and goes with the
+   * rest of it on a plain drawing -- which is right, and means the
+   * wing has to be found by its geometry: a wall standing on the
+   * ground at the extension's eaves height, which the house
+   * itself has nowhere.
+   */
+  const extEaves = 2.7;
+  const standsOnTheGround = (dxf: string) => {
+    const t = dxf.split(/\r?\n/).map((x) => x.trim());
+    let found = 0;
+    for (let i = 0; i < t.length - 1; ) {
+      if (t[i] === "0" && t[i + 1] === "LINE") {
+        const d: Record<string, string> = {};
+        let j = i + 2;
+        while (j < t.length - 1 && t[j] !== "0") { d[t[j]] = t[j + 1]; j += 2; }
+        const x1 = +d["10"], y1 = +d["20"], x2 = +d["11"], y2 = +d["21"];
+        if (Math.abs(x1 - x2) < 1 && Math.min(y1, y2) < 1 && Math.abs(Math.max(y1, y2) - extEaves * 1000) < 1) found += 1;
+        i = j;
+      } else i += 1;
+    }
+    return found;
+  };
+  const rear = pack.files.find((f) => f.name === "rear-elevation.dxf")!.body;
+  const front = pack.files.find((f) => f.name === "front-elevation.dxf")!.body;
+  const left = pack.files.find((f) => f.name === "left-elevation.dxf")!.body;
+  assert.equal(standsOnTheGround(rear), 2, "no extension returns on the rear");
+  assert.equal(standsOnTheGround(left), 2, "no extension returns on the flank");
+  assert.equal(standsOnTheGround(front), 0, "the front grew an extension");
+
+  /*
+   * And it is named, even here. Plain drops the lettering, but
+   * which half of the building is the proposal is not something a
+   * planning officer should have to infer from the roof line --
+   * it is the same kind of statement as the view title, which
+   * plain keeps.
+   */
+  assert.match(rear, /PROPOSED EXTENSION/);
+
+  // The room is for the doors, so the doors are on the drawing.
+  // A blank wall where the plans show a 3 m opening is the same
+  // disagreement between sheets, only smaller.
+  const plan = pack.files.find((f) => /ground-floor-plan\.dxf/.test(f.name))!.body;
+  assert.match(plan, /A-WALL-NEW/, "the plan lost the extension");
+});
+
+test("without an extension nothing is drawn", () => {
+  const pack = buildDrawingPack({ ...WITH_EXT, extension: undefined });
+  for (const f of pack.files.filter((x) => x.kind === "dxf")) {
+    assert.ok(!/PROPOSED EXTENSION/.test(f.body), `${f.name} drew one anyway`);
+  }
+});

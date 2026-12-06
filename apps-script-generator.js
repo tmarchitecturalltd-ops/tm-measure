@@ -926,7 +926,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     return ((_b = spec.simpleRoof) != null ? _b : detail !== "detailed") ? 0.3 : 0.2;
   }
   function buildElevationView(spec) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
     const out = [];
     const tScale = (_a = spec.textScale) != null ? _a : 1;
     const charW = CHAR_W * tScale;
@@ -1087,7 +1087,65 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         out.push(line("A-ELEV-HATCH", [x, 0], [x - 0.18, -0.18]));
       }
     }
-    for (const op of spec.openings) out.push(...opening({ ...op, plain, detail }));
+    const hiddenByWing = (op) => {
+      const w = spec.wing;
+      if (!w) return false;
+      return op.u0 >= w.u0 - 1e-6 && op.u1 <= w.u1 + 1e-6 && op.headM <= w.eavesM + 1e-6;
+    };
+    for (const op of spec.openings) {
+      if (hiddenByWing(op)) continue;
+      out.push(...opening({ ...op, plain, detail }));
+    }
+    const wing = spec.wing;
+    if (wing && wing.u1 > wing.u0 && wing.eavesM > 0) {
+      const wEaves = wing.eavesM;
+      const wRidge = (_h = wing.ridgeM) != null ? _h : wEaves;
+      const wRoof = (_i = wing.roof) != null ? _i : wRidge > wEaves ? "gable" : "flat";
+      const wo = 0.15;
+      out.push(
+        // Returns to the ground, and the face between them.
+        line("A-ELEV-WALL", [wing.u0, 0], [wing.u0, wEaves]),
+        line("A-ELEV-WALL", [wing.u1, 0], [wing.u1, wEaves]),
+        line("A-ELEV-WALL", [wing.u0, 0], [wing.u1, 0])
+      );
+      if (wRoof === "flat") {
+        out.push(
+          line("A-ELEV-WALL", [wing.u0 - wo, wEaves], [wing.u1 + wo, wEaves]),
+          line("A-ELEV-ROOF", [wing.u0 - wo, wEaves - mm(140)], [wing.u1 + wo, wEaves - mm(140)]),
+          line("A-ELEV-ROOF", [wing.u0 - wo, wEaves], [wing.u0 - wo, wEaves - mm(140)]),
+          line("A-ELEV-ROOF", [wing.u1 + wo, wEaves], [wing.u1 + wo, wEaves - mm(140)])
+        );
+      } else if (wRoof === "gable") {
+        const mid2 = (wing.u0 + wing.u1) / 2;
+        out.push(
+          line("A-ELEV-WALL", [wing.u0 - wo, wEaves], [mid2, wRidge]),
+          line("A-ELEV-WALL", [mid2, wRidge], [wing.u1 + wo, wEaves]),
+          line("A-ELEV-ROOF", [wing.u0 - wo, wEaves - mm(180)], [wing.u1 + wo, wEaves - mm(180)])
+        );
+      } else {
+        const up = wRoof === "lean-to-right";
+        out.push(
+          line(
+            "A-ELEV-WALL",
+            [wing.u0 - wo, up ? wEaves : wRidge],
+            [wing.u1 + wo, up ? wRidge : wEaves]
+          ),
+          // The low eaves, with a fascia under it.
+          line(
+            "A-ELEV-ROOF",
+            [up ? wing.u0 - wo : wing.u1 + wo, wEaves - mm(180)],
+            [up ? wing.u0 - wo : wing.u1 + wo, wEaves]
+          )
+        );
+      }
+      for (const op of (_j = wing.openings) != null ? _j : []) {
+        out.push(...opening({ ...op, plain, detail }));
+      }
+      if (wing.label) {
+        const at = (wing.u0 + wing.u1) / 2 - wing.label.length * CHAR_W / 2;
+        out.push(text3("A-ELEV-ANNO", [at, wEaves + 0.35], MIN_TEXT, wing.label));
+      }
+    }
     if (detail === "detailed" && spec.openings.length > 1) {
       const ground = [...spec.openings].filter((p) => p.sillM < spec.eavesM / 2).sort((a, b) => a.u0 - b.u0);
       for (let i = 0; i < ground.length - 1; i += 1) {
@@ -1129,7 +1187,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         y1: y + 0.16
       });
     };
-    for (const x of rainwater ? (_h = spec.rwpAt) != null ? _h : [] : []) {
+    for (const x of rainwater ? (_k = spec.rwpAt) != null ? _k : [] : []) {
       const top = spec.eavesM - mm(330);
       const foot = 0.3;
       const bore = mm(68);
@@ -1265,7 +1323,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
           text3("A-ELEV-DIMS", [px + run + 0.2, py + rise / 2], MIN_TEXT + 40, `${pitch.toFixed(0)}\xB0`)
         );
       }
-      const m = (_i = spec.materials) != null ? _i : {};
+      const m = (_l = spec.materials) != null ? _l : {};
       const CHAR = charW;
       const leader = (from, to, label, side) => {
         const shoulder = side === "right" ? 0.45 : -0.45;
@@ -1280,13 +1338,13 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       leader(
         [W * 0.3, (spec.eavesM + ridge) / 2],
         [-1.4, ridge + 0.3],
-        (_j = m.roof) != null ? _j : "Interlocking concrete roof tiles",
+        (_m = m.roof) != null ? _m : "Interlocking concrete roof tiles",
         "left"
       );
       leader(
         [W * 0.06, spec.eavesM * 0.62],
         [-1.4, spec.eavesM * 0.78],
-        (_k = m.walls) != null ? _k : "Facing brickwork to match existing",
+        (_n = m.walls) != null ? _n : "Facing brickwork to match existing",
         "left"
       );
       if (pitch > 0.5 && view === "eaves-side") {
@@ -1308,7 +1366,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         leader(
           [lowest.u0 + 0.1, (lowest.sillM + lowest.headM) / 2],
           [-1.4, lowest.sillM - 0.25],
-          (_l = m.windows) != null ? _l : "White uPVC double-glazed casement windows",
+          (_o = m.windows) != null ? _o : "White uPVC double-glazed casement windows",
           "left"
         );
       }
@@ -1369,7 +1427,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       );
     }
     if (spec.scaleNote !== false && figures) {
-      out.push(text3("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, (_m = spec.scaleNote) != null ? _m : "1:100 @ A3"));
+      out.push(text3("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, (_p = spec.scaleNote) != null ? _p : "1:100 @ A3"));
     }
     const by = -2.7;
     const bar = [1, 2, 5, 10, 20, 50].reduce(
@@ -1717,6 +1775,52 @@ ${count}`,
     }
     return best;
   }
+  function wingFor(side, house, viewWidthM) {
+    var _a, _b, _c, _d;
+    const ext = house.extension;
+    if (!ext || ext.depthM <= 0) return void 0;
+    const eaves = (_a = ext.eavesM) != null ? _a : 2.7;
+    const roof = (_b = ext.roof) != null ? _b : "flat";
+    const width = Math.min((_c = ext.widthM) != null ? _c : house.widthM, house.widthM);
+    const offset = Math.max(0, Math.min((_d = ext.offsetM) != null ? _d : 0, house.widthM - width));
+    if (side === "front") return void 0;
+    if (side === "rear") {
+      const u02 = house.widthM - offset - width;
+      const doorW = Math.min(3.6, Math.max(1.8, width - 1.6));
+      const centre = u02 + width / 2;
+      const head = Math.min(eaves - 0.35, 2.1 + 0.4);
+      return {
+        u0: u02,
+        u1: u02 + width,
+        eavesM: eaves,
+        ridgeM: roof === "gable" ? eaves + width / 6 : eaves,
+        roof: roof === "gable" ? "gable" : "flat",
+        openings: [
+          {
+            u0: centre - doorW / 2,
+            u1: centre + doorW / 2,
+            sillM: 0.4,
+            headM: head,
+            kind: "bifold",
+            panels: Math.max(3, Math.round(doorW / 0.9))
+          }
+        ],
+        label: "PROPOSED EXTENSION"
+      };
+    }
+    const depth = Math.min(ext.depthM, viewWidthM);
+    const atRearEnd = side === "left";
+    const u0 = atRearEnd ? viewWidthM - depth : 0;
+    return {
+      u0,
+      u1: u0 + depth,
+      eavesM: eaves,
+      ridgeM: roof === "lean-to" ? eaves + 0.45 : eaves,
+      // Falling away from the house, whichever end the house is.
+      roof: roof === "lean-to" ? atRearEnd ? "lean-to-left" : "lean-to-right" : "flat",
+      label: "PROPOSED EXTENSION"
+    };
+  }
   function elevationSpecs(house) {
     var _a, _b, _c, _d, _e, _f;
     const storeyHeightM = (_a = house.storeyHeightM) != null ? _a : 2.5;
@@ -1779,6 +1883,7 @@ ${count}`,
         svpAt: side === "left" ? pier : void 0,
         flueAt: side === "front" ? pier : void 0,
         canopy: side === "front",
+        wing: wingFor(side, house, widthM),
         // Every house this practice draws has a stack on the ridge.
         chimney: true
       };
@@ -3319,7 +3424,16 @@ ${xref}
       });
     } else if (brief.type === "elevations" || brief.type === "full") {
       const built = buildElevationPack(
-        brief.house,
+        /* The extension belongs to the building, not to the plans.
+         * It reached housePlans() and stopped, so a pack showed the
+         * proposed work on two sheets and an unaltered house on the
+         * other two -- a planning application that cannot be
+         * submitted. */
+        { ...brief.house, extension: brief.extension ? {
+          depthM: brief.extension.depthM,
+          widthM: brief.extension.widthM,
+          offsetM: brief.extension.offsetM
+        } : void 0 },
         {
           ...brief.info,
           drawingNumber: (_j = (_i = brief.numbers) == null ? void 0 : _i.elevations) != null ? _j : sheetNumber(brief.info.drawingNumber, "EL"),
