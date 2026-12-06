@@ -84,3 +84,39 @@ test("the base64 in the bundle is the base64 everyone else writes", (t) => {
     assert.equal(got, Buffer.from(s, "latin1").toString("base64"), s);
   }
 });
+
+test("the one-file paste gives Apps Script what it needs", (t) => {
+  const ONE = "apps-script-ONE-FILE.js";
+  if (!existsSync(ONE)) {
+    t.skip("not built; run `npm run appsscript`");
+    return;
+  }
+  /*
+   * Two files is the tidier arrangement and the wrong one for how
+   * this gets deployed: by hand, into a web editor. The bundle went
+   * into Code.gs on top of the script that reads the email, which
+   * deleted the trigger's entry point and left an editor with no
+   * runnable function in it. So the shipped artefact is one file,
+   * and this is what "it works when pasted" means concretely.
+   */
+  const ctx = bareEngine();
+  vm.runInContext(readFileSync(ONE, "utf8"), ctx);
+
+  // The trigger's entry point has to be top level, or the Run menu
+  // is empty and the timer has nothing to call.
+  for (const fn of ["ingestLabelledEmails", "doPost", "drawPack_"]) {
+    assert.equal(
+      vm.runInContext(`typeof ${fn}`, ctx),
+      "function",
+      `${fn} is not top level`,
+    );
+  }
+  // And the half that draws is reachable from the half that sweeps.
+  assert.equal(vm.runInContext("typeof TMGEN.packFromEmail", ctx), "function");
+  const out = vm.runInContext(
+    `TMGEN.packFromEmail({jobId:"X1",client:"c",address:"a",body:"single storey rear extension, approx 8.4 x 6.2"})`,
+    ctx,
+  );
+  assert.equal(out.ok, true, out.error ?? "");
+  assert.ok(out.files.length > 5);
+});

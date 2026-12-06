@@ -16,7 +16,8 @@
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON packages/measure-core/*.test.ts",
     "elevations": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-elevations.ts",
     "drawings": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-drawings.ts",
-    "generator": "node scripts/build-generator.mjs"
+    "generator": "node scripts/build-generator.mjs",
+    "appsscript": "node scripts/build-generator.mjs && node scripts/build-apps-script.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.4",
