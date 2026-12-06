@@ -1090,7 +1090,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     const hiddenByWing = (op) => {
       var _a2;
       return ((_a2 = spec.wings) != null ? _a2 : []).some(
-        (w) => op.u0 >= w.u0 - 1e-6 && op.u1 <= w.u1 + 1e-6 && op.headM <= w.eavesM + 1e-6
+        (w) => op.u1 > w.u0 + 1e-6 && op.u0 < w.u1 - 1e-6 && op.sillM < w.eavesM - 1e-6
       );
     };
     for (const op of spec.openings) {

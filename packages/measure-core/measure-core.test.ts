@@ -7923,6 +7923,36 @@ test("a pack with an extension draws it, and still passes", () => {
   // disagreement between sheets, only smaller.
   const plan = pack.files.find((f) => /ground-floor-plan\.dxf/.test(f.name))!.body;
   assert.match(plan, /A-WALL-NEW/, "the plan lost the extension");
+
+  /*
+   * Nothing of the house shows through the extension. Partly
+   * covered counts: a wall is opaque, and the first version hid
+   * only fully covered openings, so the wing's end wall was ruled
+   * straight down through the windows either side of it -- which
+   * reads as a cable, and is what Harry saw on the drawing.
+   *
+   * Asserted on the geometry rather than on the spec: the spec
+   * still lists every opening the house has, and it is the view
+   * that decides what can be seen. Checking the spec passes while
+   * the drawing is wrong.
+   */
+  const jamb = 750; // The west window of the rear face.
+  const throughTheWing = rear
+    .split("0\nLINE")
+    .slice(1)
+    .filter((e) => {
+      const p = e.split("\n");
+      const x1 = Number(p[p.indexOf("10") + 1]);
+      const x2 = Number(p[p.indexOf("11") + 1]);
+      const y1 = Number(p[p.indexOf("20") + 1]);
+      const y2 = Number(p[p.indexOf("21") + 1]);
+      return (
+        Math.abs(x1 - jamb) < 1 &&
+        Math.abs(x2 - jamb) < 1 &&
+        Math.max(y1, y2) < 2700
+      );
+    });
+  assert.equal(throughTheWing.length, 0, "a window survives behind the extension");
 });
 
 test("without an extension nothing is drawn", () => {

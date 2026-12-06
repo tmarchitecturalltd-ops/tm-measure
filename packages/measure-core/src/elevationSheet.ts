@@ -1247,16 +1247,23 @@ export function buildElevationView(spec: ElevationSpec): {
    * there is no depth to save you -- an opening behind a wall is
    * simply not drawn.
    *
-   * Entirely behind, not merely overlapping. A window the wing
-   * covers half of is a real condition (the extension is narrower
-   * than the house, or the window is high), and what the drawing
-   * should show there is the junction, not a vanished window.
-   * Removing it would hide a clash that someone needs to see.
+   * Overlapping is enough, and the first version of this was
+   * wrong to ask for more. I reasoned that a window the wing only
+   * half covers is a junction worth showing -- but a wall is
+   * opaque, so what you see is not half a window, it is the
+   * extension's end wall ruled straight down through one, which
+   * reads as a cable or a crack and is the first thing anyone
+   * notices on the drawing.
+   *
+   * Whether the window should be there at all is a real question
+   * and belongs to whoever designs the extension, not to the
+   * renderer. Drawing a line through it does not ask that
+   * question, it just makes a mess.
    */
   const hiddenByWing = (op: ElevSheetOpening): boolean =>
     (spec.wings ?? []).some(
       (w) =>
-        op.u0 >= w.u0 - 1e-6 && op.u1 <= w.u1 + 1e-6 && op.headM <= w.eavesM + 1e-6,
+        op.u1 > w.u0 + 1e-6 && op.u0 < w.u1 - 1e-6 && op.sillM < w.eavesM - 1e-6,
     );
   for (const op of spec.openings) {
     if (hiddenByWing(op)) continue;
