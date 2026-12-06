@@ -980,3 +980,19 @@ select:focus-visible {
 body {
   padding-top: env(safe-area-inset-top);
 }
+
+/*
+ * A generated drawing fills the box it is put in.
+ *
+ * The SVGs carry their own width and height, written for the sheet
+ * they describe rather than for a browser panel, so dropped into a
+ * div they rendered at full size and ran off the edge of it. The
+ * viewBox is what matters; the attributes are not. Overriding them
+ * here rather than stripping them from the file keeps the exported
+ * .svg correct for CAD and print, where that size is the point.
+ */
+.tm-drawing svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}

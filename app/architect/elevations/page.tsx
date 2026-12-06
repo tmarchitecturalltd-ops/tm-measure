@@ -775,7 +775,7 @@ export default function DrawingsPage() {
                 <input
                   id="zoom"
                   type="range"
-                  min={0.5}
+                  min={0.25}
                   max={4}
                   step={0.05}
                   value={zoom}
@@ -785,9 +785,28 @@ export default function DrawingsPage() {
               </div>
             </div>
 
-            {/* Zoom scrolls rather than scaling the page, so the
-                drawing can be inspected without the controls moving. */}
-            <div className="mt-4 overflow-auto rounded-lg border border-outline-variant/20 bg-white">
+            {/*
+             * ── Fit first, zoom second ──────────────────────────
+             *
+             * The preview scaled its *container* and left the SVG at
+             * whatever size it was written, so a sheet ran off the
+             * right of the panel and down past the bottom of the
+             * screen, and the zoom control -- whose floor was 0.5 --
+             * could not pull it back. You cannot check a drawing you
+             * can only see a corner of.
+             *
+             * So the drawing is told to fill the width it is given
+             * and keep its proportions, the panel is capped at
+             * something that fits on a screen alongside the
+             * controls, and zoom now means what it says: 1 is the
+             * whole sheet, above that is a closer look with
+             * scrollbars, and it goes down to a quarter for a wide
+             * four-view sheet.
+             */}
+            <div
+              className="tm-drawing mt-4 overflow-auto rounded-lg border border-outline-variant/20 bg-white"
+              style={{ maxHeight: "72vh" }}
+            >
               <div
                 style={{ width: `${zoom * 100}%` }}
                 dangerouslySetInnerHTML={{ __html: current.svg }}
