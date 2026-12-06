@@ -33,6 +33,9 @@ import {
   currentValues,
   packSummary,
   packZip,
+  PRIOR_CUSTOMERS,
+  assumedFields,
+  priorCustomerTrigger,
   triggerFromEmail,
   triggerFromSubmission,
   withOverrides,
@@ -65,6 +68,9 @@ type PackRow = {
   /** Kept so the card can re-run it with corrections. */
   trigger?: Trigger;
   uploaded?: boolean;
+  /** Set on a replay: what the fixture is for, and any drift. */
+  fixtureNote?: string;
+  drift?: string[];
 };
 
 const SOURCE_LABEL: Record<Trigger["source"], string> = {
@@ -316,6 +322,64 @@ export default function OutputsPage() {
     [runTrigger],
   );
 
+  /**
+   * Replay a brief this office has had before.
+   *
+   * ── Why it reports against what was expected ──────────────
+   *
+   * A replay that just draws something tells you nothing. Each
+   * fixture carries the figures the intake ought to get, so the
+   * card can say whether it still gets them — a parser that
+   * drifts shows up on the page rather than only in the suite,
+   * and whoever is looking at the drawings is the person who
+   * would notice the number is wrong.
+   */
+  const replay = useCallback(
+    (id: string) => {
+      const fixture = PRIOR_CUSTOMERS.find((c) => c.id === id);
+      if (!fixture) return;
+      const t = priorCustomerTrigger(fixture);
+      const got = {
+        widthM: t.brief.house.widthM,
+        depthM: t.brief.house.depthM,
+        storeys: t.brief.house.storeys,
+      };
+      const drift: string[] = [];
+      if (got.widthM !== fixture.expect.widthM)
+        drift.push(`width ${got.widthM} where ${fixture.expect.widthM} was expected`);
+      if (got.depthM !== fixture.expect.depthM)
+        drift.push(`depth ${got.depthM} where ${fixture.expect.depthM} was expected`);
+      if (got.storeys !== fixture.expect.storeys)
+        drift.push(`${got.storeys} storeys where ${fixture.expect.storeys} were expected`);
+      const guessed = assumedFields(t).join(",");
+      const wanted = [...fixture.expect.assumed].sort().join(",");
+      if (guessed !== wanted) {
+        drift.push(`guessed ${guessed || "nothing"}, expected ${wanted || "nothing"}`);
+      }
+
+      void queue.current.submit(t, runTrigger).then((r) => {
+        setQueueDepth(queue.current.size);
+        if (r === undefined) {
+          setNote(`${fixture.name} has already been replayed this session.`);
+          return;
+        }
+        setRows((prev) =>
+          prev.map((row) =>
+            row.id === t.id
+              ? {
+                  ...row,
+                  label: fixture.name,
+                  fixtureNote: fixture.note,
+                  drift,
+                }
+              : row,
+          ),
+        );
+      });
+    },
+    [runTrigger],
+  );
+
   /** Draw it again with the figures corrected. */
   const rerun = useCallback(
     (row: PackRow, overrides: Overrides) => {
@@ -439,22 +503,49 @@ export default function OutputsPage() {
             <span>{watching ? "Looking every two minutes" : "Not watching"}</span>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-outline-variant/20 pt-3">
-            <span className="text-xs text-on-surface-variant">Try one:</span>
-            <button
-              type="button"
-              onClick={() => simulate("email")}
-              className="rounded-full border border-outline-variant/40 px-4 py-1 text-xs font-bold uppercase tracking-widest"
-            >
-              Simulate tagged email
-            </button>
-            <button
-              type="button"
-              onClick={() => simulate("app")}
-              className="rounded-full border border-outline-variant/40 px-4 py-1 text-xs font-bold uppercase tracking-widest"
-            >
-              Simulate app submission
-            </button>
+          {/* ── Briefs this office has actually had ─────────
+              Run through the real intake, not a shortcut round
+              it, so what comes out is what those clients would
+              get today. */}
+          <div className="mt-3 border-t border-outline-variant/20 pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-on-surface-variant">Replay a past brief:</span>
+              {PRIOR_CUSTOMERS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  title={c.note}
+                  onClick={() => replay(c.id)}
+                  className="rounded-full border border-outline-variant/40 px-4 py-1 text-xs font-bold"
+                >
+                  {c.name}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => PRIOR_CUSTOMERS.forEach((c) => replay(c.id))}
+                className="rounded-full bg-primary px-4 py-1 text-xs font-bold uppercase tracking-widest text-on-primary"
+              >
+                Run all {PRIOR_CUSTOMERS.length}
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-xs text-on-surface-variant">Or a made-up one:</span>
+              <button
+                type="button"
+                onClick={() => simulate("email")}
+                className="rounded-full border border-outline-variant/40 px-4 py-1 text-xs font-bold uppercase tracking-widest"
+              >
+                Tagged email
+              </button>
+              <button
+                type="button"
+                onClick={() => simulate("app")}
+                className="rounded-full border border-outline-variant/40 px-4 py-1 text-xs font-bold uppercase tracking-widest"
+              >
+                App submission
+              </button>
+            </div>
           </div>
           {!endpoint && (
             <p className="mt-3 text-xs text-on-surface-variant">
@@ -503,6 +594,21 @@ export default function OutputsPage() {
                   )}
                 </div>
 
+                {r.fixtureNote && (
+                  <p className="mt-2 text-xs italic text-on-surface-variant">
+                    {r.fixtureNote}
+                  </p>
+                )}
+                {r.drift && r.drift.length > 0 && (
+                  <p className="mt-2 text-xs font-bold text-error" role="alert">
+                    Intake has drifted: {r.drift.join("; ")}
+                  </p>
+                )}
+                {r.drift && r.drift.length === 0 && (
+                  <p className="mt-2 text-xs text-primary">
+                    Intake read this brief exactly as it did before.
+                  </p>
+                )}
                 {r.summary && (
                   <p className="mt-2 text-xs text-on-surface-variant">{r.summary}</p>
                 )}

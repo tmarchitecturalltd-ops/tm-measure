@@ -103,6 +103,12 @@ import {
 } from "./src/jobIntake.ts";
 import { packZip } from "./src/zipPack.ts";
 import {
+  PRIOR_CUSTOMERS,
+  assumedFields,
+  priorCustomerTrigger,
+} from "./src/priorCustomers.ts";
+import { sizesFromText } from "./src/jobIntake.ts";
+import {
   housePlans,
   proposedExtension,
   roomArea,
@@ -7373,4 +7379,124 @@ test("the same pack zips to the same bytes", () => {
   const b = packZip(buildDrawingPack(brief).files);
   assert.equal(a.length, b.length);
   assert.deepEqual([...a], [...b]);
+});
+
+/* ── Briefs this office has actually had ────────────────────────── */
+
+test("every prior customer parses to the figures it should", () => {
+  /*
+   * These found two things no hand-written test had: "a single
+   * storey rear extension on a two-storey semi" was being read
+   * as a bungalow, and a garage was going through the house
+   * generator. Both look finished and are wrong, which is the
+   * kind of fault a fixture catches and a unit test does not.
+   */
+  for (const c of PRIOR_CUSTOMERS) {
+    const t = priorCustomerTrigger(c);
+    assert.equal(t.brief.house.widthM, c.expect.widthM, `${c.id}: width`);
+    assert.equal(t.brief.house.depthM, c.expect.depthM, `${c.id}: depth`);
+    assert.equal(t.brief.house.storeys, c.expect.storeys, `${c.id}: storeys`);
+    assert.equal(t.brief.building, c.expect.building, `${c.id}: building type`);
+    assert.deepEqual(assumedFields(t), [...c.expect.assumed].sort(), `${c.id}: assumptions`);
+
+    // The payload is kept, so a wrong drawing can be traced back.
+    assert.ok(Object.keys(t.raw).length > 0, `${c.id}: nothing kept of the payload`);
+  }
+});
+
+test("a storey count belonging to an extension is not the house's", () => {
+  // The brief that found it, and the shapes around it.
+  const semi = sizesFromText("single storey rear extension on a two-storey semi");
+  assert.equal(semi.storeys, 2, "the house is two storeys, the extension is one");
+
+  const plain = sizesFromText("it's a two-storey house");
+  assert.equal(plain.storeys, 2);
+
+  const onlyExt = sizesFromText("we want a single storey extension");
+  assert.equal(onlyExt.storeys, undefined, "the house was never described");
+  assert.ok(onlyExt.found.some((f) => /only mentioned for the extension/.test(f)));
+
+  const bungalow = sizesFromText("single storey house, 10 x 5");
+  assert.equal(bungalow.storeys, 1);
+});
+
+test("an outbuilding is drawn as one, not as a small house", () => {
+  const t = priorCustomerTrigger(
+    PRIOR_CUSTOMERS.find((c) => c.id === "mill-lane-garages")!,
+  );
+  assert.equal(t.brief.building, "garage");
+  assert.equal(t.brief.type, "elevations", "a garage has no floor plan worth drawing");
+  assert.equal(t.brief.garage?.doors, 3);
+  assert.equal(t.brief.garage?.doorHeightM, 2.25);
+
+  const pack = buildDrawingPack(t.brief);
+  assert.ok(pack.report.passed, reportLines(pack.report).join("\n"));
+  assert.equal(pack.plans, undefined, "a garage should not get bedrooms");
+
+  // The front is bays, and the flanks are brickwork.
+  const front = parseDxf(pack.elevations!.sides.front.dxf);
+  const left = parseDxf(pack.elevations!.sides.left.dxf);
+  const glazing = (p: typeof front) =>
+    p.lines.filter((l) => l.layer === "A-ELEV-GLAZ").length;
+  assert.ok(glazing(front) > 30, "the garage front should have its doors");
+  assert.equal(glazing(left), 0, "a garage flank is a blank wall");
+  // And no house furniture anywhere on it.
+  const texts = Object.values(pack.elevations!.sides)
+    .flatMap((s) => parseDxf(s.dxf).texts.map((t) => t.value))
+    .join(" | ");
+  assert.ok(!/casement|sash|SVP|Boiler/i.test(texts), texts);
+});
+
+test("every prior customer produces a pack that passes", () => {
+  for (const c of PRIOR_CUSTOMERS) {
+    const t = priorCustomerTrigger(c);
+    const pack = buildDrawingPack(t.brief);
+    assert.ok(pack.report.passed, `${c.id}:\n${reportLines(pack.report).join("\n")}`);
+
+    // A real pack: DXFs, a PDF with a sound xref, and a report.
+    assert.ok(pack.files.some((f) => f.kind === "dxf"), `${c.id}: no DXF`);
+    const pdf = pack.files.find((f) => f.kind === "pdf");
+    assert.ok(pdf, `${c.id}: no PDF`);
+    const xrefAt = Number(/startxref\n(\d+)/.exec(pdf!.body)![1]);
+    assert.ok(pdf!.body.slice(xrefAt).startsWith("xref"), `${c.id}: broken xref`);
+    assert.ok(pack.files.some((f) => f.kind === "txt"), `${c.id}: no report`);
+
+    // And it zips into something a recipient can open.
+    const zip = packZip(pack.files);
+    assert.deepEqual([...zip.subarray(0, 4)], [0x50, 0x4b, 0x03, 0x04], `${c.id}: not a zip`);
+    const tail = zip.subarray(zip.length - 22);
+    assert.equal(tail[8] | (tail[9] << 8), pack.files.length, `${c.id}: zip miscounts`);
+  }
+});
+
+test("correcting a prior customer leaves the first run alone", () => {
+  /*
+   * Church Lane has nothing measured, so it is the one somebody
+   * will always correct. The first pack has to survive it: a
+   * drawing that went out with a guess in it is a fact about
+   * what was issued, not something to tidy away.
+   */
+  const c = PRIOR_CUSTOMERS.find((x) => x.id === "church-lane")!;
+  const first = priorCustomerTrigger(c);
+  const firstPack = buildDrawingPack(first.brief);
+  const firstBytes = firstPack.elevations!.sheet.dxf;
+
+  const corrected = withOverrides(first, { widthM: 9.8, depthM: 7.4, storeys: 2 });
+  const secondPack = buildDrawingPack(corrected.brief);
+
+  assert.equal(first.brief.info.revision, "P1", "the first run was mutated");
+  assert.equal(corrected.brief.info.revision, "P2");
+  assert.equal(first.brief.house.widthM, 8.4, "the original brief was mutated");
+  assert.equal(corrected.brief.house.widthM, 9.8);
+  assert.equal(
+    buildDrawingPack(first.brief).elevations!.sheet.dxf,
+    firstBytes,
+    "the first pack no longer reproduces",
+  );
+  assert.notEqual(secondPack.elevations!.sheet.dxf, firstBytes);
+  assert.ok(secondPack.report.passed, reportLines(secondPack.report).join("\n"));
+
+  // The corrected fields say they were corrected; the rest do not.
+  assert.equal(corrected.origins.widthM.source, "override");
+  assert.equal(corrected.origins.pitchDeg.source, "assumed");
 });

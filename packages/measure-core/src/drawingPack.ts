@@ -28,6 +28,8 @@
 import {
   ELEVATION_SIDES,
   buildElevationPack,
+  garageFrontElevation,
+  type GarageBrief,
   type ElevSetSide,
   type HouseElevations,
 } from "./elevationSet.ts";
@@ -35,7 +37,7 @@ import {
   buildElevationSheet,
   type ElevSheetInfo,
 } from "./elevationTitleBlock.ts";
-import { elevationSpecs } from "./elevationSet.ts";
+import { elevationDxf, elevationSpecs } from "./elevationSet.ts";
 import {
   housePlans,
   proposedExtension,
@@ -46,6 +48,7 @@ import {
 import { buildFloorPlanView, buildPlanSheet, floorPlanDxf } from "./floorPlanSheet.ts";
 import { checkFloorPlans } from "./floorPlanChecks.ts";
 import {
+  checkElevations,
   checkRasterLegibility,
   reportLines,
   type CheckReport,
@@ -83,6 +86,24 @@ export type DrawingBrief = {
    * either sheet can be named outright.
    */
   numbers?: { elevations?: string; plans?: string };
+  /**
+   * What is being drawn, where it is not a house.
+   *
+   * ── Why this cannot be a flag on the house ────────────────
+   *
+   * The house generator lays out a hall, a stair and bedrooms
+   * and puts a front door in the middle of the façade. Run a
+   * triple garage through it and you get a garage with sash
+   * windows and a letterbox — a drawing that is wrong in a way
+   * that looks finished, which is the worst kind.
+   *
+   * An outbuilding is a different thing with different rules:
+   * bays rather than rooms, doors to the slab, blank flanks,
+   * and no floor plan worth drawing. So it is a different
+   * builder, chosen here.
+   */
+  building?: "house" | "garage";
+  garage?: GarageBrief;
   /**
    * Which drawings end up in the pack's files.
    *
@@ -199,7 +220,84 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
     files,
   };
 
-  if (brief.type === "elevations" || brief.type === "full") {
+  /*
+   * ── An outbuilding, drawn as one ───────────────────────────
+   *
+   * Four views off the garage builder rather than the house
+   * one: the front is the bays, the flanks and the back are
+   * what they are on a garage, which is brickwork and a roof.
+   * No floor plan, because a plan of a garage drawn by the
+   * house generator would invent a hall and two bedrooms.
+   */
+  if (brief.building === "garage") {
+    const g = brief.garage ?? {};
+    const front = garageFrontElevation({
+      ...g,
+      widthM: g.widthM ?? brief.house.widthM,
+      depthM: g.depthM ?? brief.house.depthM,
+      detailLevel: detail,
+      name: "FRONT ELEVATION",
+      orientation: "SOUTH",
+    });
+    const blank = (name: string, orientation: string, widthM: number, view: "gable-end" | "eaves-side") => ({
+      ...front,
+      name,
+      orientation,
+      widthM,
+      roofView: view,
+      openings: [],
+      // A garage's flanks and back are brickwork; anything on
+      // them would be invented.
+      rwpAt: view === "eaves-side" ? [0.5, widthM - 0.57] : [widthM - 0.57],
+      svpAt: undefined,
+      flueAt: undefined,
+    });
+    const depth = g.depthM ?? brief.house.depthM;
+    const specs = [
+      front,
+      blank("REAR ELEVATION", "NORTH", front.widthM, "eaves-side"),
+      blank("LEFT SIDE ELEVATION", "WEST", depth, "gable-end"),
+      blank("RIGHT SIDE ELEVATION", "EAST", depth, "gable-end"),
+    ];
+
+    const dxfs = specs.map((sp) => elevationDxf(sp));
+    const viewExtent = commonExtent(dxfs);
+    const sides = {} as Record<ElevSetSide, { dxf: string; svg: string }>;
+    ELEVATION_SIDES.forEach((side, i) => {
+      sides[side] = {
+        dxf: dxfs[i],
+        svg: dxfToSvg(dxfs[i], { width: 1800, height: 1800, theme: "paper", viewExtent }),
+      };
+      files.push(
+        { name: `${side}-elevation.dxf`, kind: "dxf", body: dxfs[i], label: `${side} elevation` },
+        { name: `${side}-elevation.svg`, kind: "svg", body: sides[side].svg, label: `${side} elevation` },
+      );
+    });
+
+    const sheetDxf = buildElevationSheet(specs, {
+      ...brief.info,
+      drawingNumber:
+        brief.numbers?.elevations ?? sheetNumber(brief.info.drawingNumber, "EL"),
+      title: brief.info.title ?? "PROPOSED ELEVATIONS",
+    });
+    const sheet = {
+      dxf: sheetDxf,
+      svg: dxfToSvg(sheetDxf, { width: 3600, height: 3600, theme: "paper" }),
+    };
+    files.push(
+      { name: "elevations-sheet.dxf", kind: "dxf", body: sheet.dxf, label: "Elevations sheet" },
+      { name: "elevations-sheet.svg", kind: "svg", body: sheet.svg, label: "Elevations sheet" },
+    );
+    pack.elevations = { sides, sheet };
+    parts.push({
+      prefix: "Elevations",
+      report: checkElevations(
+        ELEVATION_SIDES.map((s, i) => ({ name: s, dxf: dxfs[i] })),
+        { name: "sheet", dxf: sheetDxf },
+        { style: detail === "detailed" ? "annotated" : "plain" },
+      ),
+    });
+  } else if (brief.type === "elevations" || brief.type === "full") {
     /*
      * The elevation pack already decides scale, style and gates
      * together; "modern" is a plain drawing as far as the gates
@@ -253,7 +351,7 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
     parts.push({ prefix: "Elevations", report: built.report });
   }
 
-  if (brief.type === "plans" || brief.type === "full") {
+  if (brief.building !== "garage" && (brief.type === "plans" || brief.type === "full")) {
     const plans: FloorPlan[] = housePlans({
       widthM: brief.house.widthM,
       depthM: brief.house.depthM,

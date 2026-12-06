@@ -110,12 +110,18 @@ export function sizesFromText(text: string): {
   widthM?: number;
   depthM?: number;
   storeys?: number;
+  /** A garage or outbuilding, which is not drawn as a house. */
+  garage?: { doors?: number; doorHeightM?: number };
   found: string[];
 } {
   const found: string[] = [];
-  const out: { widthM?: number; depthM?: number; storeys?: number; found: string[] } = {
-    found,
-  };
+  const out: {
+    widthM?: number;
+    depthM?: number;
+    storeys?: number;
+    garage?: { doors?: number; doorHeightM?: number };
+    found: string[];
+  } = { found };
   if (!text) return out;
 
   // "8.4 x 6.2", "8.4m x 6.2m", "8400 x 6200"
@@ -133,13 +139,63 @@ export function sizesFromText(text: string): {
     }
   }
 
-  const storeys = /\b(single|one|two|three)[-\s]?storey\b/i.exec(text);
-  if (storeys) {
-    const n = { single: 1, one: 1, two: 2, three: 3 }[storeys[1].toLowerCase()];
+  /*
+   * A garage is not a small house.
+   *
+   * Run one through the house generator and it comes back with
+   * a hall, a stair and a front door in the middle of the
+   * façade — wrong in a way that looks finished. The word is
+   * worth watching for, and so is the number of doors, because
+   * that is the first thing anybody says about a garage.
+   */
+  if (/\b(garage|outbuilding|car\s?port|cart\s?lodge)\b/i.test(text)) {
+    const doors =
+      /\b(single|double|triple|two|three|four|\d)\s*(?:bay|door|garage)/i.exec(text);
+    const word = doors?.[1]?.toLowerCase();
+    const count =
+      word && /^\d+$/.test(word)
+        ? Number(word)
+        : { single: 1, double: 2, two: 2, triple: 3, three: 3, four: 4 }[word ?? ""];
+    const tall = /doors?\s*(?:are\s*)?(\d{3,4})\s*(?:mm)?\s*(?:tall|high)/i.exec(text);
+    out.garage = {
+      doors: count,
+      doorHeightM: tall ? Number(tall[1]) / 1000 : undefined,
+    };
+    out.storeys = 1;
+    found.push(
+      `outbuilding${count ? ` with ${count} doors` : ""} read from the message — drawn as a garage, not a house`,
+    );
+  }
+
+  /*
+   * ── Whose storeys ─────────────────────────────────────────
+   *
+   * "a single storey rear extension on a two-storey semi" has
+   * two storey counts in it and only one of them is the house.
+   * Taking the first match read that brief as a bungalow and
+   * drew the whole thing one storey high — found by running a
+   * real client's email through, which is what the fixtures
+   * are for.
+   *
+   * A count followed within a few words by "extension" is the
+   * extension's, so it is skipped; the first one that is not
+   * is the building's.
+   */
+  const counts = [...text.matchAll(/\b(single|one|two|three)[-\s]?storey\b/gi)];
+  for (const m of counts) {
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 24);
+    if (/\b(extension|addition|outrigger|rear|side)\b/i.test(after)) continue;
+    const n = { single: 1, one: 1, two: 2, three: 3 }[m[1].toLowerCase()];
     if (n) {
       out.storeys = n;
       found.push(`${n} storey read from the message`);
+      break;
     }
+  }
+  if (out.storeys === undefined && counts.length) {
+    // Every mention was an extension's; the house itself is
+    // unstated and must say so rather than borrow the number.
+    found.push("storeys only mentioned for the extension, not the house");
   }
   return out;
 }
@@ -184,6 +240,7 @@ export function triggerFromEmail(
     assumptions.push(`storeys not stated — drawn as ${house.storeys}`);
   }
 
+  const garage = read.garage;
   return {
     source: "email",
     /*
@@ -222,8 +279,13 @@ export function triggerFromEmail(
       files: job.files?.map((f) => f.name),
     },
     brief: {
-      type: settings.type ?? "full",
+      // A garage has no floor plan worth drawing.
+      type: garage ? "elevations" : (settings.type ?? "full"),
       detailLevel: settings.detailLevel ?? "plain",
+      building: garage ? "garage" : undefined,
+      garage: garage
+        ? { widthM: house.widthM, depthM: house.depthM, doors: garage.doors, doorHeightM: garage.doorHeightM }
+        : undefined,
       house,
       info: {
         project: job.address || job.client || "Untitled site",

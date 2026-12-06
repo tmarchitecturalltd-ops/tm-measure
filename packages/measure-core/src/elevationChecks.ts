@@ -291,10 +291,12 @@ function checkDxf(subjects: CheckSubject[], minLines: number): CheckResult {
      * Enough geometry to be a drawing rather than a header.
      *
      * The floor was 100, calibrated on the annotated version. A
-     * plain side elevation is 73 lines and a small single-storey
-     * one 49, both perfectly complete, so the threshold follows
-     * the style and sits well under either: it is there to catch
-     * an empty export, not to insist on a busy drawing.
+     * plain side elevation is 73 lines, a small single-storey
+     * one 49, and the blank flank of a garage 25 — all of them
+     * complete drawings. The threshold sits under the sparsest
+     * thing anyone legitimately draws, because it is there to
+     * catch an empty export rather than to insist on a busy
+     * one. A blank brick wall with a roof on it is a drawing.
      */
     const { lines } = parseDxf(dxf);
     if (lines.length < minLines) problems.push(`${name}: only ${lines.length} lines`);
@@ -455,7 +457,7 @@ export function checkElevations(
     ...(plain ? [] : [checkDimensions(views)]),
     checkScaleBar(views),
     ...(plain ? [] : [checkOneScale(views)]),
-    checkDxf(sheet ? [...views, sheet] : views, plain ? 30 : 100),
+    checkDxf(sheet ? [...views, sheet] : views, plain ? 18 : 100),
     checkInsideBorder(sheet),
     checkTitleBlock(sheet),
   ];
