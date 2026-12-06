@@ -31,6 +31,7 @@ import {
   TriggerQueue,
   buildDrawingPack,
   currentValues,
+  dxfToSvg,
   packSummary,
   packZip,
   PRIOR_CUSTOMERS,
@@ -797,11 +798,18 @@ export default function OutputsPage() {
                 Close
               </button>
             </div>
-            <div className="mt-4 overflow-auto rounded-lg border border-outline-variant/20 bg-white">
+            <div className="tm-drawing mt-4 overflow-auto rounded-lg border border-outline-variant/20 bg-white">
               <div dangerouslySetInnerHTML={{ __html: preview.svg }} />
             </div>
           </section>
         )}
+
+        <DrawnOnTheServer
+          endpoint={endpoint}
+          post={post}
+          download={download}
+          onPreview={(label, svg) => setPreview({ label, svg })}
+        />
       </main>
     </div>
   );
@@ -964,5 +972,190 @@ function OverrideForm({
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * The drawings the script made, on the dashboard.
+ *
+ * ── Why this exists ──────────────────────────────────────────────
+ *
+ * Moving the drawing onto a timer put the output somewhere nobody
+ * wanted to go. The pack appears in Drive, four folders deep,
+ * named after a job id -- which is the right place for it to live
+ * and the wrong place to have to look. "Where can I see these on
+ * the dashboard, I don't want Google Drive too" is the correct
+ * complaint: a job that drew itself is still a job you check in
+ * the same place as all the others.
+ *
+ * So the files come back through the same endpoint that made them.
+ * Nothing is re-drawn here -- these are the bytes the script
+ * wrote, fetched by name -- because a browser that re-draws to show
+ * you what the server drew is showing you something else.
+ *
+ * DXFs are rendered for the screen with the viewer this app
+ * already has. The PDF and the zip download, since neither is
+ * worth building a reader for.
+ */
+function DrawnOnTheServer({
+  endpoint,
+  post,
+  download,
+  onPreview,
+}: {
+  endpoint: string;
+  post: (body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  download: (name: string, body: string, mime: string) => void;
+  onPreview: (label: string, svg: string) => void;
+}) {
+  type ServerJob = {
+    jobId: string;
+    address: string;
+    client: string;
+    status: string;
+    notes?: string;
+    files: { name: string; url: string }[];
+  };
+  const [jobs, setJobs] = useState<ServerJob[]>([]);
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState("");
+
+  const load = useCallback(async () => {
+    if (!endpoint) return;
+    setBusy("Looking…");
+    setNote("");
+    try {
+      const json = await post({ action: "jobs" });
+      setJobs(((json.jobs as ServerJob[]) ?? []).filter((j) => j.files?.length));
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "Could not reach the endpoint.");
+    } finally {
+      setBusy("");
+    }
+  }, [endpoint, post]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  /* Only the generated drawings, not the client's own attachments:
+   * an invoice and a holiday photo are on the job too, and they are
+   * not what anyone is looking for under this heading. */
+  const drawn = (j: ServerJob) =>
+    j.files.filter((f) => /\.(dxf|pdf|zip)$/i.test(f.name));
+
+  const open = useCallback(
+    async (job: ServerJob, name: string) => {
+      setBusy("Fetching " + name + "…");
+      setNote("");
+      try {
+        const json = await post({ action: "job_file", id: job.jobId, name });
+        const file = json.file as { base64: string };
+        const binary = atob(file.base64);
+        if (/\.dxf$/i.test(name)) {
+          // DXF is text; the base64 is of its bytes.
+          let text = "";
+          for (let i = 0; i < binary.length; i += 1) {
+            text += String.fromCharCode(binary.charCodeAt(i) & 0xff);
+          }
+          onPreview(
+            (job.address || job.jobId) + " — " + name,
+            dxfToSvg(text, { width: 1100, height: 760, theme: "paper" }),
+          );
+          return;
+        }
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        const mime = /\.pdf$/i.test(name) ? "application/pdf" : "application/zip";
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        a.download = name;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      } catch (e) {
+        setNote(e instanceof Error ? e.message : "Could not fetch that file.");
+      } finally {
+        setBusy("");
+      }
+    },
+    [post, onPreview],
+  );
+
+  return (
+    <section className="mt-6 rounded-2xl border border-outline-variant/40 bg-surface-container-low p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="font-headline text-base">Drawn on the server</p>
+          <p className="mt-1 text-sm text-on-surface-variant">
+            Packs the script made on its own, from a tagged email. No tab
+            was open when these were drawn.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="rounded-full border border-outline-variant/40 px-5 py-2 text-xs font-bold uppercase tracking-widest"
+        >
+          {busy || "Refresh"}
+        </button>
+      </div>
+
+      {note && <p className="mt-3 text-sm text-error">{note}</p>}
+
+      {!jobs.length && !busy && (
+        <p className="mt-4 text-sm text-on-surface-variant">
+          Nothing yet. Label a thread <code>TM/job</code> in Gmail and the
+          script draws it on its next sweep.
+        </p>
+      )}
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-2">
+        {jobs.map((j) => {
+          const files = drawn(j);
+          return (
+            <div
+              key={j.jobId}
+              className="rounded-xl border border-outline-variant/30 p-4"
+            >
+              <p className="font-headline text-sm">{j.address || j.client}</p>
+              <p className="mt-1 text-xs text-on-surface-variant">
+                {j.jobId} · {j.status}
+                {files.length ? " · " + files.length + " drawings" : ""}
+              </p>
+              {/*
+               * The assumptions, where whoever is looking at the
+               * drawing is looking. A sheet built on a default
+               * width is worth having and worth labelling, and a
+               * note filed in a spreadsheet column is neither.
+               */}
+              {j.notes && (
+                <p className="mt-2 whitespace-pre-line text-xs text-on-surface-variant">
+                  {j.notes}
+                </p>
+              )}
+              {!files.length ? (
+                <p className="mt-3 text-xs text-on-surface-variant">
+                  Not drawn yet.
+                </p>
+              ) : (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {files.map((f) => (
+                    <button
+                      key={f.name}
+                      type="button"
+                      onClick={() => void open(j, f.name)}
+                      className="rounded-full border border-outline-variant/40 px-3 py-1.5 text-xs font-bold"
+                    >
+                      {/\.dxf$/i.test(f.name) ? "View " : "Download "}
+                      {f.name.replace(/\.(dxf|pdf|zip)$/i, "")}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
