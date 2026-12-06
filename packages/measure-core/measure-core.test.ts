@@ -16,6 +16,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { routeJob, linksInBody } from "./src/jobTriage.ts";
+
 import {
   projectTapToFloor,
   projectFloorToPixel,
@@ -7499,4 +7501,84 @@ test("correcting a prior customer leaves the first run alone", () => {
   // The corrected fields say they were corrected; the rest do not.
   assert.equal(corrected.origins.widthM.source, "override");
   assert.equal(corrected.origins.pitchDeg.source, "assumed");
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * Job triage
+ *
+ * The two fixtures are real threads, both of which broke the import
+ * page: a quotation for a raised deck with two phone photographs on
+ * it, and an enquiry about a C3-to-C4 conversion with no attachment
+ * at all and the floor plan behind an agent's brochure link.
+ * ──────────────────────────────────────────────────────────────── */
+
+const DECK_FILES = [
+  { name: "image0.jpeg", url: "https://drive.google.com/file/d/a" },
+  { name: "image1.png", url: "https://drive.google.com/file/d/b" },
+];
+
+const BROCHURE_BODY = [
+  "Dear Charles ,",
+  "C3 to C4 conversion .",
+  "the floor plan and the house details are on this e brochure.",
+  "https://app.rexsoftware.com/public/ebrochure/?region=eu_uk_1&listing_id=807709&account_id=3390",
+  "I would be grateful if you could have a look if its a feasible project",
+  "Charles Tynan, TM Architectural Designs LTD https://tmdesignsltd.com/",
+].join("\n");
+
+test("photographs are not a broken PDF", () => {
+  const route = routeJob(DECK_FILES);
+  assert.equal(route.kind, "photos");
+  assert.equal(route.trace, null);
+  // The card says what is there, not what is missing from it.
+  assert.match(route.has, /2 photos/);
+  assert.match(route.next, /measurement/i);
+});
+
+test("a job with only a link routes on the link", () => {
+  const route = routeJob([], BROCHURE_BODY);
+  assert.equal(route.kind, "links");
+  assert.equal(route.links.length, 1);
+  assert.match(route.links[0].url, /rexsoftware/);
+  // Our own footer is not the client's floor plan.
+  assert.ok(!route.links.some((l) => /tmdesignsltd/.test(l.url)));
+});
+
+test("the query string survives, the full stop does not", () => {
+  const links = linksInBody("See https://example.com/plan.pdf?v=2, and that's it.");
+  assert.equal(links[0].url, "https://example.com/plan.pdf?v=2");
+});
+
+test("a PDF outranks a brochure outranks a bare link", () => {
+  const links = linksInBody(
+    "https://a.example/x https://app.rexsoftware.com/y https://b.example/plan.pdf",
+  );
+  assert.deepEqual(
+    links.map((l) => l.url),
+    [
+      "https://b.example/plan.pdf",
+      "https://app.rexsoftware.com/y",
+      "https://a.example/x",
+    ],
+  );
+});
+
+test("a drawing beats photographs on the same thread", () => {
+  const route = routeJob([...DECK_FILES, { name: "Existing plans.pdf" }]);
+  assert.equal(route.kind, "drawing");
+  assert.equal(route.trace?.name, "Existing plans.pdf");
+  // The photographs are still on the job, as reference.
+  assert.equal(route.assets.photos.length, 2);
+});
+
+test("a DWG is a drawing we cannot trace, and says so", () => {
+  const route = routeJob([{ name: "survey.dwg" }]);
+  assert.equal(route.trace, null);
+  assert.match(route.next, /CAD/);
+});
+
+test("an empty job asks the client rather than failing", () => {
+  const route = routeJob([], "Thanks, speak soon.");
+  assert.equal(route.kind, "empty");
+  assert.match(route.next, /Ask the client/);
 });

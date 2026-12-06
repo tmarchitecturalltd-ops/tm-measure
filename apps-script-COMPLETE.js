@@ -1911,21 +1911,115 @@ const JOBS = {
   maxAttachmentBytes: 25 * 1024 * 1024,
 };
 
+/* Column 10 arrived after the sheet did, so a sheet created by an
+ * older version is widened in place rather than left a column short
+ * -- a header that disagrees with the row writer is a silent way to
+ * lose data, and this one would lose exactly the links the column
+ * was added for. */
+const JOB_HEADERS = [
+  'Job ID', 'Created', 'Client', 'Client email', 'Address',
+  'Thread', 'Files', 'Status', 'Notes', 'Links',
+];
+
 function jobsSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(JOBS.sheetName);
   if (!sheet) {
     sheet = ss.insertSheet(JOBS.sheetName);
     sheet
-      .getRange(1, 1, 1, 9)
-      .setValues([[
-        'Job ID', 'Created', 'Client', 'Client email', 'Address',
-        'Thread', 'Files', 'Status', 'Notes',
-      ]])
+      .getRange(1, 1, 1, JOB_HEADERS.length)
+      .setValues([JOB_HEADERS])
       .setFontWeight('bold');
     sheet.setFrozenRows(1);
+    return sheet;
+  }
+  if (sheet.getLastColumn() < JOB_HEADERS.length) {
+    sheet
+      .getRange(1, 1, 1, JOB_HEADERS.length)
+      .setValues([JOB_HEADERS])
+      .setFontWeight('bold');
   }
   return sheet;
+}
+
+/**
+ * Links in the thread, and any PDF behind one of them.
+ *
+ * A client who has a floor plan but nothing to attach sends a link:
+ * an agent's e-brochure, a Dropbox folder, a WeTransfer. Until now
+ * that link sat in the thread where the dashboard could not see it,
+ * and the job arrived looking empty.
+ *
+ * Two things happen here. Every link that is not plumbing is written
+ * to the row, so the card can offer it. And a link that answers with
+ * an actual PDF is pulled into the job folder, so it becomes a file
+ * like any other and can be traced -- many agent brochures expose
+ * one directly. Plenty will not: a site may block the fetch, need a
+ * sign-in, or serve a page that only builds the plan in a browser.
+ * That is recorded as a reason beside the link rather than swallowed,
+ * because "we could not take it" and "there was nothing there" lead
+ * to different next moves.
+ */
+const LINK_NOISE = [
+  /unsubscribe/i,
+  /\/track(ing)?\//i,
+  /googleusercontent|gstatic|doubleclick|googleadservices/i,
+  /\.(png|gif|jpe?g|svg|css|js|ico)($|\?)/i,
+  /mailchimp|sendgrid|hubspot|constantcontact|klaviyo/i,
+  /tmdesignsltd\.com/i,
+  /mail\.google\.com/i,
+  /^https?:\/\/(www\.)?(facebook|instagram|twitter|x|linkedin|youtube)\.com/i,
+];
+
+function linksInThread_(messages) {
+  const seen = {};
+  const out = [];
+  for (const message of messages) {
+    let body = '';
+    try {
+      body = message.getPlainBody() || '';
+    } catch (err) {
+      body = '';
+    }
+    const found = body.match(/https?:\/\/[^\s<>"')\]]+/gi) || [];
+    for (const raw of found) {
+      const url = raw.replace(/[.,;:!?)\]]+$/, '');
+      if (!url || seen[url]) continue;
+      if (LINK_NOISE.some(function (re) { return re.test(url); })) continue;
+      seen[url] = true;
+      out.push(url);
+      // A thread of forwards and replies repeats the same footer a
+      // dozen times; twelve is already more than anyone will read.
+      if (out.length >= 12) return out;
+    }
+  }
+  return out;
+}
+
+/** Fetch a link if, and only if, it answers with a PDF. */
+function pdfFromLink_(url, folder, index) {
+  try {
+    const res = UrlFetchApp.fetch(url, {
+      muteHttpExceptions: true,
+      followRedirects: true,
+      validateHttpsCertificates: true,
+    });
+    const code = res.getResponseCode();
+    if (code >= 400) return { ok: false, why: 'HTTP ' + code };
+    const type = String(res.getHeaders()['Content-Type'] || res.getHeaders()['content-type'] || '');
+    if (!/application\/pdf/i.test(type)) {
+      return { ok: false, why: 'not a PDF (' + (type.split(';')[0] || 'unknown') + ')' };
+    }
+    const blob = res.getBlob();
+    if (blob.getBytes().length > JOBS.maxAttachmentBytes) {
+      return { ok: false, why: 'too large' };
+    }
+    const name = 'linked-' + index + '.pdf';
+    const file = folder.createFile(blob.setName(name));
+    return { ok: true, name: name, url: file.getUrl() };
+  } catch (err) {
+    return { ok: false, why: String(err).slice(0, 80) };
+  }
 }
 
 function labelNamed_(name) {
@@ -1990,6 +2084,29 @@ function ingestLabelledEmails() {
         }
       }
 
+      /* Links, and anything downloadable behind one.
+       *
+       * Only attempted when the thread brought no drawing of its
+       * own: when the client attached the plans there is no reason
+       * to go fetching a second copy of them off the internet. */
+      const links = [];
+      const hasDrawing = saved.some(function (s) { return /\.(pdf|dxf|dwg) /i.test(s); });
+      let linkIndex = 0;
+      for (const url of linksInThread_(messages)) {
+        linkIndex += 1;
+        if (hasDrawing) {
+          links.push(url);
+          continue;
+        }
+        const got = pdfFromLink_(url, folder, linkIndex);
+        if (got.ok) {
+          saved.push(got.name + ' ' + got.url);
+          links.push(url + ' — saved as ' + got.name);
+        } else {
+          links.push(url + ' — ' + got.why);
+        }
+      }
+
       const from = first.getFrom();
       const email = (from.match(/<([^>]+)>/) || [null, from])[1];
       const name = from.replace(/<[^>]*>/, '').replace(/"/g, '').trim() || email;
@@ -2004,6 +2121,7 @@ function ingestLabelledEmails() {
         saved.join('\n'),
         'new',
         '',
+        links.join('\n'),
       ]);
       created += 1;
 
@@ -2022,7 +2140,8 @@ function ingestLabelledEmails() {
 function listJobs_() {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(JOBS.sheetName);
   if (!sheet || sheet.getLastRow() < 2) return [];
-  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 9).getValues();
+  const width = Math.max(sheet.getLastColumn(), JOB_HEADERS.length);
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, width).getValues();
   return rows
     .filter(function (r) { return r[0]; })
     .map(function (r) {
@@ -2044,6 +2163,11 @@ function listJobs_() {
           }),
         status: String(r[7] || 'new'),
         notes: String(r[8] || ''),
+        // Rows written before the Links column existed simply have
+        // none; an older row must not read as a broken one.
+        links: String(r[9] || '')
+          .split('\n')
+          .filter(Boolean),
       };
     })
     .reverse();

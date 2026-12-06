@@ -115,6 +115,18 @@ export default function DrawingsPage() {
     setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
     setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
     void listRuns().then(setRuns);
+    /*
+     * Arriving from a job that had nothing to trace.
+     *
+     * The import page sends `?job=` when the thread carried photos
+     * or a link instead of a drawing, so the job is already chosen
+     * here and the address already filled in. Read from the URL
+     * directly rather than through useSearchParams, which on a
+     * static export would need the whole page wrapped in Suspense
+     * for one string.
+     */
+    const fromUrl = new URLSearchParams(window.location.search).get("job");
+    if (fromUrl) setJobId(fromUrl);
   }, []);
 
   const post = useCallback(

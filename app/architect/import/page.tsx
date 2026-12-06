@@ -44,6 +44,7 @@ import {
   calibrateScale,
   detectWallsInPaths,
   detectWalls,
+  routeJob,
   wallsToMetres,
   roomsFromWalls,
   buildDetailedPlanDxf,
@@ -66,6 +67,9 @@ type Job = {
   threadUrl: string;
   files: { name: string; url: string }[];
   status: string;
+  /* Links found in the thread by the ingest. Absent on rows written
+   * before the Links column existed, which is most of them. */
+  links?: string[];
 };
 
 type WallM = {
@@ -73,6 +77,16 @@ type WallM = {
   b: { x: number; z: number };
   thicknessM: number;
 };
+
+/** What this job has and what to do about it. */
+function routeOf(j: Job) {
+  return routeJob(j.files, (j.links || []).join("\n"));
+}
+
+/** The link on its own, without the "— saved as …" the ingest adds. */
+function linkHref(entry: string): string {
+  return entry.split(" — ")[0].trim();
+}
 
 const card =
   "rounded-2xl border border-outline-variant/40 bg-surface-container-low p-4";
@@ -159,23 +173,19 @@ export default function ImportPage() {
          *
          * This used to fall back to the first file on the job, which
          * is only a PDF if the client happened to attach one first.
-         * A quotation thread with four photographs on it handed a
+         * A quotation thread with two photographs on it handed a
          * JPEG to the page reader, which answered "Invalid PDF
          * structure" -- true, and no use at all to whoever is
          * looking at it, because the job is not broken and neither
-         * is the file. So say what is actually on the job instead.
+         * is the file.
+         *
+         * Now a job with no drawing on it is not an error at all. It
+         * is selected like any other and the panel below says what
+         * it has and where to go next, because that is a real and
+         * ordinary kind of job, not a failure to be reported.
          */
-        const pdf = j.files.find((f) => /\.pdf$/i.test(f.name));
-        if (!pdf) {
-          throw new Error(
-            j.files.length
-              ? "No PDF on this job. It has " +
-                j.files.map((f) => f.name).join(", ") +
-                ". This page reads a drawing out of a PDF; open the thread " +
-                "and ask for the plans as a PDF."
-              : "That job has no file on it.",
-          );
-        }
+        const pdf = routeJob(j.files, (j.links || []).join("\n")).trace;
+        if (!pdf) return;
         const json = await post({
           action: "job_file",
           id: j.jobId,
@@ -534,9 +544,17 @@ export default function ImportPage() {
               className={`${card} text-left ${job?.jobId === j.jobId ? "ring-2 ring-primary" : ""}`}
             >
               <p className="font-headline text-base">{j.address || j.client}</p>
+              {/*
+               * What is on the job, not how many files are on it.
+               * "4 files" was true of a thread with two photographs
+               * and no drawing, and told whoever read it nothing
+               * about whether this page could do anything with it.
+               */}
               <p className="mt-1 text-xs text-on-surface-variant">
-                {j.client} · {j.files.length} file
-                {j.files.length === 1 ? "" : "s"} · {j.status}
+                {j.client} · {routeOf(j).has} · {j.status}
+              </p>
+              <p className="mt-2 text-xs font-bold text-primary">
+                {routeOf(j).next}
               </p>
             </button>
           ))}
@@ -545,6 +563,94 @@ export default function ImportPage() {
               No jobs yet. Label a thread <code>TM/job</code> in Gmail.
             </p>
           )}
+        </section>
+      )}
+
+      {/*
+       * A job with no drawing on it.
+       *
+       * This is where the two real threads landed: a deck quotation
+       * carrying two phone photographs, and a C3-to-C4 enquiry whose
+       * floor plan was behind an agent's brochure link. Neither can
+       * be traced and both are perfectly good jobs, so rather than
+       * an error they get the three things that are actually useful
+       * -- what came in, the links to open, and the door through to
+       * the drawings page with the job already selected.
+       */}
+      {job && !pages.length && !busy && !routeOf(job).trace && (
+        <section className={card + " mt-5"}>
+          <p className="font-headline text-base">
+            {job.address || job.client}
+          </p>
+          <p className="mt-1 text-sm text-on-surface-variant">
+            {routeOf(job).has}. This page traces a drawing out of a PDF, so
+            there is nothing here to trace.
+          </p>
+
+          {job.files.length > 0 && (
+            <ul className="mt-3 space-y-1 text-sm">
+              {job.files.map((f) => (
+                <li key={f.name}>
+                  {f.url ? (
+                    <a
+                      href={f.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary underline"
+                    >
+                      {f.name}
+                    </a>
+                  ) : (
+                    f.name
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {(job.links || []).length > 0 && (
+            <>
+              <p className={label + " mt-4"}>Links in the thread</p>
+              <ul className="space-y-1 text-sm">
+                {(job.links || []).map((entry) => (
+                  <li key={entry}>
+                    <a
+                      href={linkHref(entry)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary underline break-all"
+                    >
+                      {linkHref(entry)}
+                    </a>
+                    {entry.includes(" — ") && (
+                      <span className="ml-2 text-xs text-on-surface-variant">
+                        {entry.split(" — ").slice(1).join(" — ")}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          <div className="mt-4 flex flex-wrap gap-3">
+            <a
+              href={`/architect/elevations?job=${encodeURIComponent(job.jobId)}`}
+              className="rounded-lg bg-primary px-5 py-2.5 font-bold text-on-primary"
+            >
+              Enter measurements
+            </a>
+            {job.threadUrl && (
+              <a
+                href={job.threadUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-lg border border-outline-variant/50 px-5 py-2.5 font-bold text-primary"
+              >
+                Open the thread
+              </a>
+            )}
+          </div>
         </section>
       )}
 
