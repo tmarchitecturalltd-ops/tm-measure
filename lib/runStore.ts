@@ -20,7 +20,7 @@
  * that and small enough not to become a filing system of its own.
  */
 
-export type StoredFile = { name: string; kind: "dxf" | "svg" | "txt"; body: string };
+export type StoredFile = { name: string; kind: "dxf" | "svg" | "txt" | "pdf"; body: string };
 
 export type StoredRun = {
   id: string;

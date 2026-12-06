@@ -197,6 +197,14 @@ export default function ArchitectListPage() {
         {/* Elevations without a job behind them. Often what is
             wanted first is a façade of roughly the right size to
             look at, before anyone has sent a drawing in. */}
+        {/* Packs that made themselves, from labelled emails and
+            app submissions. */}
+        <Link
+          href="/architect/outputs"
+          className="mt-4 ml-2 inline-block rounded-full border border-outline-variant/60 px-4 py-2 text-sm font-bold text-on-surface-variant"
+        >
+          Output — automatic packs
+        </Link>
         <Link
           href="/architect/elevations"
           className="mt-4 ml-2 inline-block rounded-full border border-outline-variant/60 px-4 py-2 text-sm font-bold text-on-surface-variant"

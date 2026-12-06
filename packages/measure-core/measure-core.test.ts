@@ -91,6 +91,13 @@ import {
   packSummary,
   sheetNumber,
 } from "./src/drawingPack.ts";
+import { dxfToPdf } from "./src/pdfSheet.ts";
+import {
+  TriggerQueue,
+  triggerFromEmail,
+  triggerFromSubmission,
+  type Trigger,
+} from "./src/jobIntake.ts";
 import {
   housePlans,
   proposedExtension,
@@ -6624,7 +6631,7 @@ test("file names are deterministic, so a re-run replaces", () => {
   const names = a.files.map((f) => f.name);
   assert.equal(new Set(names).size, names.length, "a name is used twice");
   // And every name is one a filesystem will take.
-  for (const n of names) assert.match(n, /^[a-z0-9-]+\.(dxf|svg|txt)$/);
+  for (const n of names) assert.match(n, /^[a-z0-9-]+\.(dxf|svg|txt|pdf)$/);
 });
 
 test("a pack has one verdict over both sets of gates", () => {
@@ -6903,6 +6910,7 @@ test("asking for one view still checks all four", () => {
     all.report.results.map((r) => r.id),
   );
   // But only the front elevation came out, with its report.
+  // No sheets asked for, so no sheet PDF either.
   const drawings = one.files.filter((f) => f.kind !== "txt").map((f) => f.name);
   assert.deepEqual(drawings.sort(), ["front-elevation.dxf", "front-elevation.svg"]);
   assert.ok(one.files.some((f) => f.kind === "txt"), "the report should still come");
@@ -6920,7 +6928,8 @@ test("asking for one view still checks all four", () => {
   });
   assert.deepEqual(
     sheetsOnly.files.filter((f) => f.kind !== "txt").map((f) => f.name).sort(),
-    ["elevations-sheet.dxf", "elevations-sheet.svg"],
+    // The PDF of the sheets comes with them: it is the sheets.
+    ["drawing-pack.pdf", "elevations-sheet.dxf", "elevations-sheet.svg"],
   );
   const groundOnly = buildDrawingPack({
     type: "plans",
@@ -6981,4 +6990,234 @@ test("a sheet's vector box is bound by the longest edge", () => {
     // And neither edge is over the budget.
     assert.ok(Math.max(w, h) <= 3600 + 1, `${w}x${h} is over the bound`);
   }
+});
+
+/* ── The PDF, which is the one that leaves the office ───────────── */
+
+test("a PDF is a real file with a page per drawing", () => {
+  const pack = buildDrawingPack({ type: "full", house: BRIEF_HOUSE, info: BRIEF_INFO });
+  const pdf = dxfToPdf([pack.elevations!.sheet.dxf, pack.plans!.sheet.dxf], {
+    paper: "A1",
+    title: "14 Alma Terrace",
+  });
+
+  assert.ok(pdf.startsWith("%PDF-1."), "no PDF header");
+  assert.ok(pdf.trimEnd().endsWith("%%EOF"), "no EOF marker");
+  assert.equal((pdf.match(/\/Type \/Page[^s]/g) ?? []).length, 2, "two pages");
+  assert.match(pdf, /\/Type \/Pages \/Count 2/);
+  assert.match(pdf, /\(14 Alma Terrace\)/);
+
+  /*
+   * The cross-reference table is the part that silently breaks:
+   * a wrong offset gives a file some readers open and others
+   * refuse. Every offset must land on its own "N 0 obj".
+   */
+  const xrefAt = Number(/startxref\n(\d+)/.exec(pdf)![1]);
+  assert.ok(pdf.slice(xrefAt).startsWith("xref"), "startxref does not point at the table");
+  const rows = pdf
+    .slice(xrefAt)
+    .split("\n")
+    .filter((l) => /^\d{10} \d{5} [nf] $/.test(l));
+  assert.ok(rows.length >= 3, "the table is too short");
+  rows.slice(1).forEach((row, i) => {
+    const off = Number(row.slice(0, 10));
+    assert.match(
+      pdf.slice(off, off + 12),
+      new RegExp(`^${i + 1} 0 obj`),
+      `object ${i + 1} is not at its stated offset`,
+    );
+  });
+});
+
+test("the PDF carries the drawing, labels and all", () => {
+  /*
+   * The first version drew only the LINE entities, so every
+   * page came out with the building on it and not one word —
+   * a DXF keeps text as TEXT entities and it is the renderer
+   * that decides what the letters look like.
+   */
+  const spec = elevationSpecs(HOUSE).front;
+  const dxf = elevationDxf(spec);
+  const pdf = dxfToPdf([dxf]);
+  const strokes = (pdf.match(/ m /g) ?? []).length;
+  const lines = parseDxf(dxf).lines.length;
+  assert.ok(
+    strokes > lines * 1.5,
+    `${strokes} strokes for ${lines} lines — the labels are missing`,
+  );
+
+  // Pens are set, in more than one weight and colour.
+  assert.ok((pdf.match(/ w\n/g) ?? []).length >= 3, "one pen for the whole drawing");
+  assert.match(pdf, /RG/);
+  // Nothing outside the page.
+  const media = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(pdf)!;
+  const [pw, ph] = [Number(media[1]), Number(media[2])];
+  for (const m of pdf.matchAll(/([\d.]+) ([\d.]+) (?:m|l)\b/g)) {
+    const x = Number(m[1]);
+    const y = Number(m[2]);
+    assert.ok(x >= -1 && x <= pw + 1 && y >= -1 && y <= ph + 1, `off the page at ${x},${y}`);
+  }
+});
+
+test("the page turns to suit the drawing", () => {
+  const pack = buildDrawingPack({ type: "full", house: BRIEF_HOUSE, info: BRIEF_INFO });
+  // The four-view sheet is taller than it is wide.
+  const tall = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(
+    dxfToPdf([pack.elevations!.sheet.dxf], { paper: "A1" }),
+  )!;
+  assert.ok(Number(tall[2]) > Number(tall[1]), "the elevations sheet should be portrait");
+  // The plans sit in a row, so that one is landscape.
+  const wide = /MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(
+    dxfToPdf([pack.plans!.sheet.dxf], { paper: "A1" }),
+  )!;
+  assert.ok(Number(wide[1]) > Number(wide[2]), "the plans sheet should be landscape");
+  // And the paper is the size asked for, within a point.
+  assert.ok(Math.abs(Number(tall[1]) - 594 * (72 / 25.4)) < 1, "not A1 across");
+});
+
+test("a pack carries its PDF alongside the DXFs", () => {
+  const pack = buildDrawingPack({
+    type: "full",
+    house: BRIEF_HOUSE,
+    extension: { depthM: 3.5 },
+    info: BRIEF_INFO,
+  });
+  const pdfs = pack.files.filter((f) => f.kind === "pdf");
+  assert.equal(pdfs.length, 1, "one PDF for the pack, not one per drawing");
+  assert.equal(pdfs[0].name, "drawing-pack.pdf");
+  assert.match(pdfs[0].body, /^%PDF-1\./);
+  // Both sheets are in it.
+  assert.equal((pdfs[0].body.match(/\/Type \/Page[^s]/g) ?? []).length, 2);
+  // And the SVGs and DXFs are still there beside it.
+  assert.ok(pack.files.some((f) => f.kind === "dxf"));
+  assert.ok(pack.files.some((f) => f.kind === "svg"));
+  assert.ok(pack.files.some((f) => f.kind === "txt"));
+});
+
+/* ── Intake: two triggers, one shape ────────────────────────────── */
+
+test("an email becomes a brief, and says what it had to assume", () => {
+  const withSizes = triggerFromEmail({
+    jobId: "B0B4E630",
+    address: "14 Alma Terrace, Farnham",
+    body: "Morning — it's a two-storey, roughly 8.4 x 6.2, can you price it up?",
+  });
+  assert.equal(withSizes.source, "email");
+  assert.equal(withSizes.jobId, "B0B4E630");
+  assert.equal(withSizes.brief.house.widthM, 8.4);
+  assert.equal(withSizes.brief.house.depthM, 6.2);
+  assert.equal(withSizes.brief.house.storeys, 2);
+  assert.equal(withSizes.brief.info.project, "14 Alma Terrace, Farnham");
+  assert.ok(withSizes.assumptions.some((a) => /read from the message/.test(a)));
+
+  // Millimetres are recognised as millimetres.
+  const mm = triggerFromEmail({ jobId: "x", body: "9600 x 5000 single-storey garage" });
+  assert.equal(mm.brief.house.widthM, 9.6);
+  assert.equal(mm.brief.house.depthM, 5);
+  assert.equal(mm.brief.house.storeys, 1);
+
+  // And a message with nothing in it says so rather than
+  // quietly drawing a default as though it were measured.
+  const bare = triggerFromEmail({ jobId: "y", address: "Somewhere", body: "Please quote" });
+  assert.ok(bare.assumptions.some((a) => /size not stated/.test(a)));
+  assert.ok(bare.assumptions.some((a) => /storeys not stated/.test(a)));
+});
+
+test("a submission becomes a brief from what was measured", () => {
+  const t = triggerFromSubmission({
+    submissionId: "s-1",
+    jobId: "B0B4E630",
+    address: "14 Alma Terrace",
+    widthM: 9.2,
+    depthM: 7.1,
+    storeys: 2,
+    pitchDeg: 40,
+    extensionDepthM: 4,
+  });
+  assert.equal(t.source, "app");
+  assert.equal(t.brief.house.widthM, 9.2);
+  assert.equal(t.brief.house.pitchDeg, 40);
+  assert.equal(t.brief.extension?.depthM, 4);
+  assert.equal(t.assumptions.length, 0, "nothing was assumed");
+
+  const partial = triggerFromSubmission({ submissionId: "s-2" });
+  assert.ok(partial.assumptions.some((a) => /not measured/.test(a)));
+  assert.ok(partial.assumptions.some((a) => /pitch/.test(a)));
+
+  // Both sources produce something the generator will draw.
+  for (const trigger of [t, partial]) {
+    const pack = buildDrawingPack(trigger.brief);
+    assert.ok(pack.files.length > 3, "a trigger that produces nothing");
+    assert.ok(pack.report.passed, reportLines(pack.report).join("\n"));
+  }
+});
+
+test("the same trigger twice is one run", () => {
+  /*
+   * The email ingest runs on a timer and re-reads the label, a
+   * submission can be sent twice from a phone with a bad
+   * signal, and the dashboard polls. Three arrivals of one job
+   * must not be three runs writing the same filenames.
+   */
+  const queue = new TriggerQueue();
+  const job = { jobId: "J1", address: "Somewhere", body: "8.0 x 5.0" };
+  const ran: string[] = [];
+  const run = async (t: Trigger) => {
+    ran.push(t.id);
+    return t.id;
+  };
+
+  return (async () => {
+    const a = await queue.submit(triggerFromEmail(job), run);
+    const b = await queue.submit(triggerFromEmail(job), run);
+    assert.ok(a, "the first should run");
+    assert.equal(b, undefined, "the second is a duplicate");
+    assert.equal(ran.length, 1);
+
+    // A reply that changes the sizes is a different drawing.
+    const changed = triggerFromEmail({ ...job, body: "sorry, 9.0 x 5.0" });
+    assert.ok(await queue.submit(changed, run));
+    assert.equal(ran.length, 2);
+    assert.equal(queue.size, 2);
+
+    // A submission is keyed on its own id.
+    const s = { submissionId: "s-9", jobId: "J1" };
+    assert.ok(await queue.submit(triggerFromSubmission(s), run));
+    assert.equal(await queue.submit(triggerFromSubmission(s), run), undefined);
+  })();
+});
+
+test("two triggers for one job run in turn, and a failure does not block", async () => {
+  const queue = new TriggerQueue();
+  const order: string[] = [];
+  let active = 0;
+  let overlapped = false;
+
+  const slow = async (t: Trigger) => {
+    active += 1;
+    if (active > 1) overlapped = true;
+    await new Promise((r) => setTimeout(r, 5));
+    active -= 1;
+    order.push(t.id);
+    if (t.id.includes("boom")) throw new Error("drawing threw");
+    return t.id;
+  };
+
+  const t1 = triggerFromEmail({ jobId: "J2", body: "8.0 x 5.0" });
+  const t2 = { ...triggerFromSubmission({ submissionId: "boom", jobId: "J2" }) };
+  const t3 = triggerFromSubmission({ submissionId: "s-after", jobId: "J2" });
+
+  const runs = [
+    queue.submit(t1, slow),
+    queue.submit(t2, slow).catch(() => "failed"),
+    queue.submit(t3, slow),
+  ];
+  await Promise.all(runs);
+
+  assert.ok(!overlapped, "two runs for one job overlapped");
+  assert.deepEqual(order, [t1.id, t2.id, t3.id], "they ran out of order");
+
+  // A different job is not held up behind this one.
+  const other = triggerFromEmail({ jobId: "J3", body: "6.0 x 4.0" });
+  assert.ok(await queue.submit(other, async (t) => t.id));
 });

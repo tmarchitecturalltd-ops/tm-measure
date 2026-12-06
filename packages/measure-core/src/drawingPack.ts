@@ -52,6 +52,7 @@ import {
   type CheckResult,
 } from "./elevationChecks.ts";
 import { commonExtent, dxfToSvg } from "./dxfPreview.ts";
+import { dxfToPdf } from "./pdfSheet.ts";
 
 export type DrawingType = "elevations" | "plans" | "full";
 export type DetailLevel = "plain" | "modern" | "detailed";
@@ -107,7 +108,7 @@ export type DrawingBrief = {
 export type PackFile = {
   /** Deterministic, so a re-run replaces rather than accumulates. */
   name: string;
-  kind: "dxf" | "svg" | "txt";
+  kind: "dxf" | "svg" | "txt" | "pdf";
   body: string;
   /** What it is, for a list in the dashboard. */
   label: string;
@@ -370,6 +371,32 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
    * look at while working out why, and the report beside it says
    * plainly that it is not to be issued.
    */
+  /*
+   * ── The PDF of the sheets ──────────────────────────────────
+   *
+   * The DXF is for Charlie, to open and work on. The PDF is for
+   * everyone else — the client, the portal, the printer — so it
+   * is one file of the sheets in order, on real paper at a real
+   * size, rather than one per drawing. It is built from the same
+   * geometry, with the labels stroked exactly as they are in the
+   * SVG, so there is no font to go missing between here and a
+   * planning officer's screen.
+   */
+  const sheetDxfs: string[] = [];
+  if (pack.elevations) sheetDxfs.push(pack.elevations.sheet.dxf);
+  if (pack.plans) sheetDxfs.push(pack.plans.sheet.dxf);
+  if (sheetDxfs.length && (brief.only?.sheets ?? true)) {
+    pack.files.push({
+      name: "drawing-pack.pdf",
+      kind: "pdf",
+      label: `Drawing pack (${sheetDxfs.length} sheet${sheetDxfs.length > 1 ? "s" : ""})`,
+      body: dxfToPdf(sheetDxfs, {
+        paper: brief.info.paper ?? "A3",
+        title: `${brief.info.project} — ${brief.info.drawingNumber ?? ""}`.trim(),
+      }),
+    });
+  }
+
   /*
    * Pushed onto the filtered list, not the one it was built
    * from: a pack asking for one view still gets its report,

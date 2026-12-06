@@ -236,7 +236,13 @@ export default function DrawingsPage() {
   }, []);
 
   const mimeFor = (kind: string) =>
-    kind === "dxf" ? "application/dxf" : kind === "svg" ? "image/svg+xml" : "text/plain";
+    kind === "dxf"
+      ? "application/dxf"
+      : kind === "svg"
+        ? "image/svg+xml"
+        : kind === "pdf"
+          ? "application/pdf"
+          : "text/plain";
 
   /*
    * PNG is rasterised from the SVG already in hand rather than
