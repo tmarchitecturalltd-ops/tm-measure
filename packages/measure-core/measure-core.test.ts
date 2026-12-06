@@ -16,7 +16,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { routeJob, linksInBody } from "./src/jobTriage.ts";
+import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 
 import {
   projectTapToFloor,
@@ -7581,4 +7581,44 @@ test("an empty job asks the client rather than failing", () => {
   const route = routeJob([], "Thanks, speak soon.");
   assert.equal(route.kind, "empty");
   assert.match(route.next, /Ask the client/);
+});
+
+/* The Ardoch Road thread: our invoice and the buyer's leasehold
+ * pack, and the page traced the invoice's table borders. */
+const ARDOCH_FILES = [
+  { name: "invoice keita orelaja.pdf" },
+  { name: "59A_Ardoch_Road_SE6_1SL-HB-040826-59ASE61SL.pdf" },
+];
+
+test("an invoice is not the client's plans", () => {
+  const route = routeJob(ARDOCH_FILES);
+  assert.equal(route.trace, null);
+  assert.match(route.has, /none of them a drawing/);
+  assert.match(route.next, /measurement/i);
+});
+
+test("a plan outranks an invoice attached before it", () => {
+  const route = routeJob([
+    { name: "invoice keita orelaja.pdf" },
+    { name: "Existing floor plans.pdf" },
+  ]);
+  assert.equal(route.trace?.name, "Existing floor plans.pdf");
+});
+
+test("every PDF stays on the list, in order of likelihood", () => {
+  const ranked = traceCandidates([
+    { name: "terms.pdf" },
+    { name: "site photo notes.docx" },
+    { name: "proposed elevations rev B.pdf" },
+    { name: "scan.pdf" },
+  ]);
+  assert.deepEqual(
+    ranked.map((f) => f.name),
+    ["proposed elevations rev B.pdf", "scan.pdf", "terms.pdf"],
+  );
+});
+
+test("equally plausible files keep the order they arrived in", () => {
+  const ranked = traceCandidates([{ name: "a.pdf" }, { name: "b.pdf" }]);
+  assert.deepEqual(ranked.map((f) => f.name), ["a.pdf", "b.pdf"]);
 });

@@ -73,9 +73,71 @@ export function classifyJobFiles(files: JobFileRef[]): JobAssets {
   return out;
 }
 
-/** Only a PDF can be traced; a DXF is already drawn, a DWG we can't read. */
+/* ── Which PDF ───────────────────────────────────────────────────
+ *
+ * "The first PDF on the job" turned out to be no better a guess
+ * than "the first file" was. A real thread -- an extension enquiry
+ * for 59A Ardoch Road -- carried two: our own invoice and the
+ * buyer's leasehold pack. The page took the invoice and traced the
+ * borders of its table, reporting 108 lines and no walls, which is
+ * a true account of an invoice and a waste of everyone's afternoon.
+ *
+ * An invoice, a quotation, a lease pack and a floor plan are all
+ * PDFs. The only thing separating them before one is opened is the
+ * name the sender gave it, so that is what is scored: words that
+ * mean "this is a drawing" lift it, words that mean "this is
+ * paperwork" sink it below zero. Nothing is ever hidden -- the
+ * picker on the page lists every file, because a ranking on
+ * filenames will be wrong often enough that the override is not
+ * optional.
+ */
+
+/** Names that mean paperwork, however much it looks like a drawing. */
+const NOT_A_DRAWING =
+  /\b(invoice|quote|quotation|estimate|receipt|terms|t&cs|contract|agreement|lease|leasehold|deed|epc|homebuyer|hb|report|certificate|insurance|guarantee|statement|remittance|brochure|signed)\b/i;
+
+/** Names that mean a drawing. */
+const LOOKS_LIKE_A_DRAWING =
+  /\b(plan|plans|floorplan|floor[-_ ]?plan|elevation|elevations|section|sections|survey|measured|existing|proposed|drawing|drawings|site|block|layout|ga|as[-_ ]?built)\b/i;
+
+/** Higher is more likely to be the client's plans. Below zero is paperwork. */
+export function drawingScore(name: string): number {
+  const n = String(name || "");
+  let score = 0;
+  if (LOOKS_LIKE_A_DRAWING.test(n)) score += 3;
+  if (NOT_A_DRAWING.test(n)) score -= 4;
+  // A drawing number or revision -- "…_T1", "rev B", "P01" -- is a
+  // habit of drawing offices and nobody else.
+  if (/\b(rev\s?[a-z]\d?|[tpc]\d{1,2})\b/i.test(n)) score += 1;
+  return score;
+}
+
+/**
+ * Every PDF on the job, most likely to be the plans first.
+ *
+ * Stable within a score, so two files that look equally plausible
+ * stay in the order the client attached them.
+ */
+export function traceCandidates(files: JobFileRef[]): JobFileRef[] {
+  return (files || [])
+    .filter((f) => /\.pdf$/i.test(f.name))
+    .map((f, i) => ({ f, i, score: drawingScore(f.name) }))
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((x) => x.f);
+}
+
+/**
+ * The PDF to open, or nothing.
+ *
+ * Nothing, rather than the least bad option, when every candidate
+ * scores below zero: a job carrying only an invoice has no drawing
+ * on it, and saying so sends Charlie to the measurements form
+ * instead of to a traced invoice. He can still pick it by hand.
+ */
 export function traceableFile(files: JobFileRef[]): JobFileRef | null {
-  return (files || []).find((f) => /\.pdf$/i.test(f.name)) ?? null;
+  const ranked = traceCandidates(files);
+  if (!ranked.length) return null;
+  return drawingScore(ranked[0].name) < 0 ? null : ranked[0];
 }
 
 /* ── Links in the body ────────────────────────────────────────────
@@ -178,6 +240,23 @@ export function routeJob(
       assets,
       links,
       trace,
+    };
+  }
+
+  /* PDFs that are all paperwork. The invoice-and-lease-pack case:
+   * there are files, they are even PDFs, and not one of them is a
+   * drawing. Sending Charlie to the measurements form is right, but
+   * only if the card says why -- otherwise it reads as the page
+   * having missed the attachments. */
+  const paperwork = traceCandidates(assets.drawings);
+  if (paperwork.length) {
+    return {
+      kind: "photos",
+      has: plural(paperwork.length, "PDF") + ", none of them a drawing",
+      next: "Enter measurements",
+      assets,
+      links,
+      trace: null,
     };
   }
 

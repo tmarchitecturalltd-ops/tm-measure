@@ -44,7 +44,9 @@ import {
   calibrateScale,
   detectWallsInPaths,
   detectWalls,
+  drawingScore,
   routeJob,
+  traceCandidates,
   wallsToMetres,
   roomsFromWalls,
   buildDetailedPlanDxf,
@@ -83,6 +85,44 @@ function routeOf(j: Job) {
   return routeJob(j.files, (j.links || []).join("\n"));
 }
 
+/**
+ * The file picker.
+ *
+ * Shown whenever a job has more than one PDF on it, which is most
+ * of the real ones: our invoice, the client's lease pack, a quote,
+ * and somewhere among them the plans. The ranking decides which
+ * opens first; this decides when the ranking is wrong.
+ */
+function TracePicker({
+  files,
+  value,
+  onPick,
+}: {
+  files: { name: string }[];
+  value: string;
+  onPick: (name: string) => void;
+}) {
+  const pdfs = traceCandidates(files);
+  if (pdfs.length < 2) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <label className={label + " mb-0"}>Trace</label>
+      <select
+        value={value}
+        onChange={(e) => onPick(e.target.value)}
+        className="rounded-lg border border-outline-variant/50 bg-white px-3 py-2 text-sm"
+      >
+        {pdfs.map((f) => (
+          <option key={f.name} value={f.name}>
+            {f.name}
+            {drawingScore(f.name) < 0 ? " — looks like paperwork" : ""}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 /** The link on its own, without the "— saved as …" the ingest adds. */
 function linkHref(entry: string): string {
   return entry.split(" — ")[0].trim();
@@ -103,6 +143,8 @@ export default function ImportPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [job, setJob] = useState<Job | null>(null);
+  /** The file being traced, so the picker can show and change it. */
+  const [traceName, setTraceName] = useState("");
   const [pages, setPages] = useState<PdfPage[]>([]);
   const [pageIndex, setPageIndex] = useState(0);
 
@@ -160,13 +202,14 @@ export default function ImportPage() {
 
   /** Fetch a job's PDF and read every page's geometry. */
   const openJob = useCallback(
-    async (j: Job) => {
+    async (j: Job, chosen?: string) => {
       setError(null);
       setBusy("Reading the PDF…");
       setJob(j);
       setPages([]);
       setWalls([]);
       setCal(null);
+      setTraceName(chosen ?? "");
       try {
         /*
          * A PDF or nothing.
@@ -183,9 +226,18 @@ export default function ImportPage() {
          * is selected like any other and the panel below says what
          * it has and where to go next, because that is a real and
          * ordinary kind of job, not a failure to be reported.
+         *
+         * `chosen` is the override from the picker. A ranking built
+         * on filenames gets the Ardoch Road job right and will get
+         * some other job wrong, so the list is always on the page
+         * and what is on it is always openable -- including the
+         * invoice, if that is what Charlie means to look at.
          */
-        const pdf = routeJob(j.files, (j.links || []).join("\n")).trace;
+        const pdf = chosen
+          ? j.files.find((f) => f.name === chosen)
+          : routeJob(j.files, (j.links || []).join("\n")).trace;
         if (!pdf) return;
+        setTraceName(pdf.name);
         const json = await post({
           action: "job_file",
           id: j.jobId,
@@ -633,6 +685,15 @@ export default function ImportPage() {
             </>
           )}
 
+          {/* Even here, where nothing looked like a drawing, the
+              PDFs stay openable -- the ranking is a guess and this
+              is where it is overruled. */}
+          <TracePicker
+            files={job.files}
+            value={traceName}
+            onPick={(name) => void openJob(job, name)}
+          />
+
           <div className="mt-4 flex flex-wrap gap-3">
             <a
               href={`/architect/elevations?job=${encodeURIComponent(job.jobId)}`}
@@ -656,7 +717,17 @@ export default function ImportPage() {
 
       {pages.length > 0 && (
         <section className={card + " mt-5"}>
-          <div className="flex flex-wrap items-center gap-3">
+          {/* Which file, above which sheet of it: the wrong file
+              traced cleanly looks exactly like the right file
+              traced badly until you can see its name. */}
+          {job && (
+            <TracePicker
+              files={job.files}
+              value={traceName}
+              onPick={(name) => void openJob(job, name)}
+            />
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-3">
             <label className={label + " mb-0"}>Sheet</label>
             <select
               value={pageIndex}
