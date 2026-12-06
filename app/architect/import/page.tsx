@@ -154,8 +154,28 @@ export default function ImportPage() {
       setWalls([]);
       setCal(null);
       try {
-        const pdf = j.files.find((f) => /\.pdf$/i.test(f.name)) ?? j.files[0];
-        if (!pdf) throw new Error("That job has no file on it.");
+        /*
+         * A PDF or nothing.
+         *
+         * This used to fall back to the first file on the job, which
+         * is only a PDF if the client happened to attach one first.
+         * A quotation thread with four photographs on it handed a
+         * JPEG to the page reader, which answered "Invalid PDF
+         * structure" -- true, and no use at all to whoever is
+         * looking at it, because the job is not broken and neither
+         * is the file. So say what is actually on the job instead.
+         */
+        const pdf = j.files.find((f) => /\.pdf$/i.test(f.name));
+        if (!pdf) {
+          throw new Error(
+            j.files.length
+              ? "No PDF on this job. It has " +
+                j.files.map((f) => f.name).join(", ") +
+                ". This page reads a drawing out of a PDF; open the thread " +
+                "and ask for the plans as a PDF."
+              : "That job has no file on it.",
+          );
+        }
         const json = await post({
           action: "job_file",
           id: j.jobId,
