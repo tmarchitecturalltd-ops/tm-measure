@@ -30,12 +30,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   TriggerQueue,
   buildDrawingPack,
+  currentValues,
   packSummary,
-  reportLines,
+  packZip,
   triggerFromEmail,
   triggerFromSubmission,
+  withOverrides,
   type AppSubmission,
   type EmailJob,
+  type Overrides,
   type Trigger,
 } from "@tm-designs/measure-core";
 import { listRuns, saveRun, type StoredRun } from "@/lib/runStore";
@@ -59,6 +62,9 @@ type PackRow = {
   reason?: string;
   assumptions: string[];
   run?: StoredRun;
+  /** Kept so the card can re-run it with corrections. */
+  trigger?: Trigger;
+  uploaded?: boolean;
 };
 
 const SOURCE_LABEL: Record<Trigger["source"], string> = {
@@ -74,6 +80,11 @@ export default function OutputsPage() {
   const [rows, setRows] = useState<PackRow[]>([]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [lastChecked, setLastChecked] = useState<string>("");
+  const [queueDepth, setQueueDepth] = useState(0);
+  const [editing, setEditing] = useState<string>("");
+  const [autoSync, setAutoSync] = useState(false);
+  const [showRaw, setShowRaw] = useState<string>("");
 
   /*
    * One queue for the life of the page, because the point of it
@@ -125,6 +136,44 @@ export default function OutputsPage() {
   }, []);
 
   /**
+   * Push a pack into the job's Drive folder.
+   *
+   * One file at a time, because the endpoint takes one at a
+   * time; the point is that it is the same folder the client's
+   * own documents are in, so nobody has to be told where the
+   * drawings went.
+   */
+  const uploadFiles = useCallback(
+    async (jobId: string, files: StoredRun["files"]) => {
+      const toBase64 = (text: string, binary: boolean) => {
+        if (binary) {
+          // The PDF is already bytes in a string; encoding it as
+          // UTF-8 would corrupt every byte over 127.
+          let out = "";
+          for (let i = 0; i < text.length; i += 1) {
+            out += String.fromCharCode(text.charCodeAt(i) & 0xff);
+          }
+          return btoa(out);
+        }
+        const bytes = new TextEncoder().encode(text);
+        let binaryStr = "";
+        for (const b of bytes) binaryStr += String.fromCharCode(b);
+        return btoa(binaryStr);
+      };
+      for (const f of files) {
+        await post({
+          action: "job_save",
+          id: jobId,
+          name: f.name,
+          base64: toBase64(f.body, f.kind === "pdf"),
+          mimeType: mimeFor(f.kind),
+        });
+      }
+    },
+    [post],
+  );
+
+  /**
    * Draw one trigger, and keep what came of it.
    *
    * The row goes up before the work starts, so a job that takes
@@ -145,6 +194,7 @@ export default function OutputsPage() {
           revision: t.brief.info.revision,
           number: t.brief.info.drawingNumber,
           assumptions: t.assumptions,
+          trigger: t,
         },
         ...prev.filter((r) => r.id !== t.id),
       ]);
@@ -168,6 +218,19 @@ export default function OutputsPage() {
           files: pack.files.map((f) => ({ name: f.name, kind: f.kind, body: f.body })),
         };
         await saveRun(run);
+        if (autoSync && pack.report.passed && t.jobId && endpoint) {
+          /*
+           * Only a pack that passed goes up on its own. A failed
+           * one still lands in the list to be looked at, but
+           * pushing it into the client's folder would put a
+           * drawing nobody has checked where somebody might
+           * send it.
+           */
+          void uploadFiles(t.jobId, run.files).then(
+            () => update(t.id, { uploaded: true }),
+            () => undefined,
+          );
+        }
         update(t.id, {
           status: pack.report.passed ? "ready" : "failed",
           summary: packSummary(pack),
@@ -185,7 +248,7 @@ export default function OutputsPage() {
         });
       }
     },
-    [update],
+    [update, autoSync, endpoint],
   );
 
   /** Look for anything new and draw it. */
@@ -210,12 +273,62 @@ export default function OutputsPage() {
       for (const t of triggers) {
         void queue.current.submit(t, runTrigger);
       }
+      setQueueDepth(queue.current.size);
     } catch (e) {
       setNote(e instanceof Error ? e.message : "Could not reach the endpoint.");
     } finally {
+      setLastChecked(new Date().toISOString());
       setBusy(false);
     }
   }, [endpoint, busy, post, runTrigger]);
+
+  /**
+   * A made-up trigger, to see the whole path without waiting for
+   * a client.
+   *
+   * It is the real intake code on a sample payload, not a
+   * shortcut round it, so what comes out is what a real email or
+   * submission of that shape would produce — which is the only
+   * way the thing is worth testing with.
+   */
+  const simulate = useCallback(
+    (kind: "email" | "app") => {
+      const stamp = new Date().toISOString().slice(11, 19);
+      const t =
+        kind === "email"
+          ? triggerFromEmail({
+              jobId: `SAMPLE-${stamp}`,
+              address: "12 Sample Road, Farnham",
+              body: "Hi — it's a two-storey, about 8.4 x 6.2, after a rear extension.",
+            })
+          : triggerFromSubmission({
+              submissionId: `SAMPLE-${stamp}`,
+              address: "12 Sample Road, Farnham",
+              widthM: 9.0,
+              depthM: 6.5,
+              storeys: 2,
+              pitchDeg: 35,
+              extensionDepthM: 3.5,
+            });
+      void queue.current.submit(t, runTrigger);
+      setQueueDepth(queue.current.size);
+    },
+    [runTrigger],
+  );
+
+  /** Draw it again with the figures corrected. */
+  const rerun = useCallback(
+    (row: PackRow, overrides: Overrides) => {
+      if (!row.trigger) return;
+      const next = withOverrides(row.trigger, overrides);
+      setEditing("");
+      void queue.current.submit(next, runTrigger).then((r) => {
+        setQueueDepth(queue.current.size);
+        if (r === undefined) setNote("Those corrections have already been drawn.");
+      });
+    },
+    [runTrigger],
+  );
 
   /*
    * While the page is open, look every two minutes. It is not a
@@ -304,7 +417,44 @@ export default function OutputsPage() {
             >
               Draw one by hand
             </Link>
+            <label className="flex items-center gap-2 text-xs text-on-surface-variant">
+              <input
+                type="checkbox"
+                checked={autoSync}
+                onChange={(e) => setAutoSync(e.target.checked)}
+              />
+              Push passing packs to Drive
+            </label>
             {note && <span className="text-xs text-on-surface-variant">{note}</span>}
+          </div>
+
+          {/* What the worker is doing, so a quiet page can be told
+              apart from a broken one. */}
+          <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-on-surface-variant">
+            <span>
+              Last checked:{" "}
+              {lastChecked ? new Date(lastChecked).toLocaleTimeString() : "not yet"}
+            </span>
+            <span>Triggers seen this session: {queueDepth}</span>
+            <span>{watching ? "Looking every two minutes" : "Not watching"}</span>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-outline-variant/20 pt-3">
+            <span className="text-xs text-on-surface-variant">Try one:</span>
+            <button
+              type="button"
+              onClick={() => simulate("email")}
+              className="rounded-full border border-outline-variant/40 px-4 py-1 text-xs font-bold uppercase tracking-widest"
+            >
+              Simulate tagged email
+            </button>
+            <button
+              type="button"
+              onClick={() => simulate("app")}
+              className="rounded-full border border-outline-variant/40 px-4 py-1 text-xs font-bold uppercase tracking-widest"
+            >
+              Simulate app submission
+            </button>
           </div>
           {!endpoint && (
             <p className="mt-3 text-xs text-on-surface-variant">
@@ -374,6 +524,30 @@ export default function OutputsPage() {
                   </ul>
                 )}
 
+                {/* Where each figure came from, so the guesses are
+                    visible before anybody issues the drawing. */}
+                {r.trigger && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {Object.entries(r.trigger.origins).map(([k, o]) => (
+                      <span
+                        key={k}
+                        title={o.note ?? o.source}
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest ${
+                          o.source === "assumed"
+                            ? "bg-error-container/40 text-error"
+                            : o.source === "override"
+                              ? "bg-primary/15 text-primary"
+                              : "bg-surface-container text-on-surface-variant"
+                        }`}
+                      >
+                        {k} {o.value}
+                        {o.source === "assumed" ? " · guessed" : ""}
+                        {o.source === "override" ? " · yours" : ""}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {r.run && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
@@ -410,6 +584,43 @@ export default function OutputsPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        const zip = packZip(r.run!.files);
+                        const a = document.createElement("a");
+                        a.href = URL.createObjectURL(
+                          // Copied into a plain buffer: a typed
+                          // array over a shared one is not a BlobPart.
+                          new Blob([new Uint8Array(zip).buffer as ArrayBuffer], {
+                            type: "application/zip",
+                          }),
+                        );
+                        a.download = `${r.label.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-pack.zip`;
+                        a.click();
+                        URL.revokeObjectURL(a.href);
+                      }}
+                      className="rounded-full border border-outline-variant/40 px-4 py-1.5 text-xs font-bold uppercase tracking-widest"
+                    >
+                      Download .zip
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!endpoint || !r.jobId}
+                      onClick={() => {
+                        update(r.id, { reason: undefined });
+                        void uploadFiles(r.jobId, r.run!.files).then(
+                          () => update(r.id, { uploaded: true }),
+                          (e) =>
+                            update(r.id, {
+                              reason: e instanceof Error ? e.message : "Upload failed.",
+                            }),
+                        );
+                      }}
+                      className="rounded-full border border-outline-variant/40 px-4 py-1.5 text-xs font-bold uppercase tracking-widest disabled:opacity-50"
+                    >
+                      {r.uploaded ? "In Drive ✓" : "Upload to Drive"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         const sheet =
                           r.run!.files.find((f) => /sheet\.svg$/.test(f.name)) ??
                           r.run!.files.find((f) => f.kind === "svg");
@@ -420,6 +631,44 @@ export default function OutputsPage() {
                       Preview
                     </button>
                   </div>
+                )}
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {r.trigger && (
+                    <button
+                      type="button"
+                      onClick={() => setEditing(editing === r.id ? "" : r.id)}
+                      className="rounded-full border border-outline-variant/40 px-4 py-1.5 text-xs font-bold uppercase tracking-widest"
+                    >
+                      {editing === r.id ? "Close" : "Edit parameters"}
+                    </button>
+                  )}
+                  {r.trigger && (
+                    <button
+                      type="button"
+                      onClick={() => setShowRaw(showRaw === r.id ? "" : r.id)}
+                      className="rounded-full border border-outline-variant/40 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-on-surface-variant"
+                    >
+                      {showRaw === r.id ? "Hide what arrived" : "What arrived"}
+                    </button>
+                  )}
+                </div>
+
+                {/* The payload as it came in, beside what was made
+                    of it, so a wrong drawing can be traced to the
+                    sentence that caused it. */}
+                {showRaw === r.id && r.trigger && (
+                  <pre className="mt-3 overflow-auto rounded-lg border border-outline-variant/20 bg-surface-container-lowest p-3 text-[11px] leading-relaxed">
+                    {JSON.stringify(r.trigger.raw, null, 2)}
+                  </pre>
+                )}
+
+                {editing === r.id && r.trigger && (
+                  <OverrideForm
+                    trigger={r.trigger}
+                    onCancel={() => setEditing("")}
+                    onRun={(o) => rerun(r, o)}
+                  />
                 )}
               </article>
             ))}
@@ -444,6 +693,166 @@ export default function OutputsPage() {
           </section>
         )}
       </main>
+    </div>
+  );
+}
+
+/**
+ * The figures behind a pack, with the guesses marked.
+ *
+ * ── Why the form is pre-filled rather than blank ──────────────────
+ *
+ * The job is correcting one or two numbers, not restating the
+ * building. A blank form makes somebody retype what was already
+ * right, and retyping is where the second mistake comes from. So
+ * everything is filled in and the fields that were guessed are
+ * flagged, which turns the task into reading five numbers and
+ * changing the one that is wrong.
+ */
+function OverrideForm({
+  trigger,
+  onRun,
+  onCancel,
+}: {
+  trigger: Trigger;
+  onRun: (overrides: Overrides) => void;
+  onCancel: () => void;
+}) {
+  const start = currentValues(trigger);
+  const [values, setValues] = useState(start);
+
+  const guessed = (key: string) => trigger.origins[key]?.source === "assumed";
+  const set = <K extends keyof typeof values>(key: K, v: (typeof values)[K]) =>
+    setValues((s) => ({ ...s, [key]: v }));
+
+  const field = (
+    label: string,
+    key: "widthM" | "depthM" | "storeys" | "pitchDeg" | "extensionDepthM",
+    step: number,
+    suffix: string,
+  ) => (
+    <label className="block">
+      <span className="font-label mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+        {label}
+        {guessed(key) && <span className="text-error">guessed</span>}
+      </span>
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          step={step}
+          value={values[key]}
+          onChange={(e) => set(key, Number(e.target.value) as never)}
+          className={`w-full rounded border px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2 ${
+            guessed(key)
+              ? "border-error/60 bg-error-container/10"
+              : "border-outline-variant/30 bg-surface-container-lowest"
+          }`}
+        />
+        <span className="text-xs text-on-surface-variant">{suffix}</span>
+      </div>
+    </label>
+  );
+
+  return (
+    <div className="mt-3 rounded-lg border border-outline-variant/30 bg-surface-container-lowest p-4">
+      <p className="text-xs text-on-surface-variant">
+        Correct anything that was guessed. Running it again issues the next revision —
+        the pack it replaces stays in the list.
+      </p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {field("Width", "widthM", 0.1, "m")}
+        {field("Depth", "depthM", 0.1, "m")}
+        {field("Storeys", "storeys", 1, "")}
+        {field("Roof pitch", "pitchDeg", 1, "°")}
+        {field("Rear extension", "extensionDepthM", 0.1, "m")}
+        <label className="block">
+          <span className="font-label mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+            Roof
+            {guessed("roof") && <span className="text-error">guessed</span>}
+          </span>
+          <select
+            value={values.roof}
+            onChange={(e) => set("roof", e.target.value)}
+            className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm"
+          >
+            <option value="gable">Gable</option>
+            <option value="hipped">Hipped</option>
+            <option value="mono">Mono-pitch</option>
+            <option value="flat">Flat</option>
+          </select>
+        </label>
+        <label className="block">
+          <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+            Detail
+          </span>
+          <select
+            value={values.detailLevel}
+            onChange={(e) => set("detailLevel", e.target.value)}
+            className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm"
+          >
+            <option value="plain">Plain</option>
+            <option value="modern">Modern</option>
+            <option value="detailed">Detailed</option>
+          </select>
+        </label>
+        <label className="block">
+          <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+            Sheet size
+          </span>
+          <select
+            value={values.paper}
+            onChange={(e) => set("paper", e.target.value)}
+            className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm"
+          >
+            <option value="A3">1:100 @ A3</option>
+            <option value="A1">1:100 @ A1</option>
+          </select>
+        </label>
+        <label className="block">
+          <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+            Revision
+          </span>
+          <input
+            value={values.revision}
+            onChange={(e) => set("revision", e.target.value)}
+            className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm"
+          />
+          <span className="mt-1 block text-xs text-on-surface-variant">
+            Bumps on its own if you leave it
+          </span>
+        </label>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            onRun({
+              widthM: values.widthM,
+              depthM: values.depthM,
+              storeys: values.storeys,
+              pitchDeg: values.pitchDeg,
+              extensionDepthM: values.extensionDepthM,
+              roof: values.roof as Overrides["roof"],
+              detailLevel: values.detailLevel as Overrides["detailLevel"],
+              paper: values.paper as Overrides["paper"],
+              // Only sent when it was changed by hand; otherwise
+              // the next revision is worked out for them.
+              revision: values.revision === start.revision ? undefined : values.revision,
+            })
+          }
+          className="rounded-full bg-primary px-5 py-2 text-xs font-bold uppercase tracking-widest text-on-primary"
+        >
+          Draw it again
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-full border border-outline-variant/40 px-5 py-2 text-xs font-bold uppercase tracking-widest"
+        >
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

@@ -94,10 +94,14 @@ import {
 import { dxfToPdf } from "./src/pdfSheet.ts";
 import {
   TriggerQueue,
+  currentValues,
+  nextRevision,
   triggerFromEmail,
   triggerFromSubmission,
+  withOverrides,
   type Trigger,
 } from "./src/jobIntake.ts";
+import { packZip } from "./src/zipPack.ts";
 import {
   housePlans,
   proposedExtension,
@@ -7220,4 +7224,153 @@ test("two triggers for one job run in turn, and a failure does not block", async
   // A different job is not held up behind this one.
   const other = triggerFromEmail({ jobId: "J3", body: "6.0 x 4.0" });
   assert.ok(await queue.submit(other, async (t) => t.id));
+});
+
+/* ── Correcting a guess, and issuing the pack ───────────────────── */
+
+test("a trigger says where every figure came from", () => {
+  const parsed = triggerFromEmail({
+    jobId: "J",
+    address: "Somewhere",
+    body: "two-storey, 8.4 x 6.2",
+  });
+  assert.equal(parsed.origins.widthM.source, "parsed");
+  assert.equal(parsed.origins.storeys.source, "parsed");
+  // The pitch is never in an email, so it is always the standard.
+  assert.equal(parsed.origins.pitchDeg.source, "assumed");
+
+  const bare = triggerFromEmail({ jobId: "J", body: "please quote" });
+  assert.equal(bare.origins.widthM.source, "assumed");
+  assert.equal(bare.origins.depthM.source, "assumed");
+
+  const measured = triggerFromSubmission({
+    submissionId: "s",
+    widthM: 9,
+    depthM: 7,
+    storeys: 2,
+    pitchDeg: 40,
+  });
+  assert.equal(measured.origins.widthM.source, "measured");
+  assert.equal(measured.origins.pitchDeg.source, "measured");
+  assert.equal(measured.origins.extensionDepthM.source, "assumed");
+
+  // And the payload is kept, so a wrong drawing can be traced to
+  // the sentence that caused it.
+  assert.equal(parsed.raw.body, "two-storey, 8.4 x 6.2");
+  assert.equal(measured.raw.widthM, 9);
+});
+
+test("corrections make a new revision, not a replacement", () => {
+  const original = triggerFromEmail({ jobId: "J", address: "Somewhere", body: "quote please" });
+  assert.equal(original.brief.info.revision, "P1");
+  assert.equal(original.origins.widthM.source, "assumed");
+
+  const fixed = withOverrides(original, { widthM: 10.5, storeys: 1 });
+  assert.equal(fixed.brief.house.widthM, 10.5);
+  assert.equal(fixed.brief.house.storeys, 1);
+  assert.equal(fixed.brief.info.revision, "P2", "the revision should bump");
+  assert.notEqual(fixed.id, original.id, "a correction is new work, not the same run");
+
+  // Only what changed is marked as the architect's.
+  assert.equal(fixed.origins.widthM.source, "override");
+  assert.equal(fixed.origins.storeys.source, "override");
+  assert.equal(fixed.origins.depthM.source, "assumed", "untouched fields keep their story");
+  assert.match(fixed.assumptions[0], /corrected by hand/);
+
+  // Revisions climb properly.
+  assert.equal(nextRevision("P1"), "P2");
+  assert.equal(nextRevision("P9"), "P10");
+  assert.equal(nextRevision("C3"), "C4");
+  assert.equal(nextRevision(undefined), "P2");
+
+  // The same corrections twice is one run; different ones are not.
+  const queue = new TriggerQueue();
+  return (async () => {
+    const run = async (t: Trigger) => t.id;
+    assert.ok(await queue.submit(fixed, run));
+    assert.equal(
+      await queue.submit(withOverrides(original, { widthM: 10.5, storeys: 1 }), run),
+      undefined,
+      "the same correction should not draw twice",
+    );
+    assert.ok(await queue.submit(withOverrides(original, { widthM: 11 }), run));
+  })();
+});
+
+test("a corrected pack is the drawing of the corrected building", () => {
+  const original = triggerFromEmail({ jobId: "J", address: "Somewhere", body: "quote" });
+  const fixed = withOverrides(original, { widthM: 10.5, depthM: 7.2, paper: "A1" });
+  const pack = buildDrawingPack(fixed.brief);
+  assert.ok(pack.report.passed, reportLines(pack.report).join("\n"));
+
+  const texts = parseDxf(pack.elevations!.sheet.dxf).texts.map((t) => t.value);
+  assert.ok(texts.some((t) => /\| P2 \|/.test(` | ${t} | `)), "the sheet should say P2");
+  assert.ok(texts.includes("1:100 @ A1"));
+  // The front is the corrected width.
+  const front = buildElevationView({ ...elevationSpecs(fixed.brief.house).front });
+  assert.equal(Math.round(fixed.brief.house.widthM * 1000), 10500);
+  assert.ok(front.rows.length > 0);
+
+  // currentValues is what a form would show.
+  const shown = currentValues(fixed);
+  assert.equal(shown.widthM, 10.5);
+  assert.equal(shown.revision, "P2");
+  assert.equal(shown.paper, "A1");
+});
+
+/* ── The zip somebody actually sends ────────────────────────────── */
+
+test("a pack zips into one file a recipient can open", () => {
+  const pack = buildDrawingPack({ type: "full", house: BRIEF_HOUSE, info: BRIEF_INFO });
+  const zip = packZip(pack.files);
+
+  // Signatures: a local header first, the end record last.
+  assert.equal(zip[0], 0x50);
+  assert.equal(zip[1], 0x4b);
+  assert.equal(zip[2], 0x03);
+  assert.equal(zip[3], 0x04);
+  const tail = zip.subarray(zip.length - 22);
+  assert.deepEqual([...tail.subarray(0, 4)], [0x50, 0x4b, 0x05, 0x06]);
+
+  // The end record counts every file, twice over.
+  const count = tail[8] | (tail[9] << 8);
+  assert.equal(count, pack.files.length);
+  assert.equal(tail[10] | (tail[11] << 8), pack.files.length);
+
+  /*
+   * The directory's offset has to land on its own signature;
+   * getting it wrong gives an archive that some tools open and
+   * others call corrupt.
+   */
+  const dirOffset =
+    tail[16] | (tail[17] << 8) | (tail[18] << 16) | (tail[19] << 24);
+  assert.deepEqual(
+    [...zip.subarray(dirOffset, dirOffset + 4)],
+    [0x50, 0x4b, 0x01, 0x02],
+  );
+
+  // And the PDF went in as bytes, not as re-encoded text.
+  const pdf = pack.files.find((f) => f.kind === "pdf")!;
+  const stored = packZip([pdf]);
+  const header = 30 + pdf.name.length;
+  const body = stored.subarray(header, header + 8);
+  assert.equal(String.fromCharCode(...body.subarray(0, 5)), "%PDF-");
+  assert.equal(
+    stored[18] | (stored[19] << 8) | (stored[20] << 16) | (stored[21] << 24),
+    pdf.body.length,
+    "the PDF changed length on the way in",
+  );
+});
+
+test("the same pack zips to the same bytes", () => {
+  /*
+   * No clock in the archive: a pack regenerated from one brief
+   * should be the same file, and a timestamp is the one thing
+   * that would stop it.
+   */
+  const brief = { type: "elevations" as const, house: BRIEF_HOUSE, info: BRIEF_INFO };
+  const a = packZip(buildDrawingPack(brief).files);
+  const b = packZip(buildDrawingPack(brief).files);
+  assert.equal(a.length, b.length);
+  assert.deepEqual([...a], [...b]);
 });

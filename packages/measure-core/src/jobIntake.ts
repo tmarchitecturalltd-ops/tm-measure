@@ -57,6 +57,27 @@ export type AppSubmission = {
   submittedAt?: string;
 };
 
+/**
+ * Where a number on the drawing came from.
+ *
+ * ── Why this is recorded per field ────────────────────────────────
+ *
+ * A list of sentences saying what was assumed is enough to warn
+ * somebody and not enough to correct it: to put a form in front of
+ * Charlie with the guessed fields marked, the provenance has to
+ * live on the field rather than in prose about it. It is also what
+ * lets an override be told apart afterwards — a number he typed is
+ * not the same kind of fact as one read out of an email, and the
+ * drawing should be able to say which it had.
+ */
+export type FieldSource = "measured" | "parsed" | "assumed" | "override";
+
+export type FieldOrigin = {
+  value: number | string;
+  source: FieldSource;
+  note?: string;
+};
+
 export type Trigger = {
   source: TriggerSource;
   /** Identifies the thing that fired, for the dedupe key. */
@@ -68,6 +89,10 @@ export type Trigger = {
   at: string;
   /** Set when something had to be assumed rather than read. */
   assumptions: string[];
+  /** Per field, so a form can mark the guesses. */
+  origins: Record<string, FieldOrigin>;
+  /** What arrived, kept so a reader can see why they got this. */
+  raw: Record<string, unknown>;
 };
 
 /**
@@ -172,6 +197,30 @@ export function triggerFromEmail(
     label: job.address || job.client || job.jobId,
     at: job.createdAt ?? new Date().toISOString(),
     assumptions,
+    origins: {
+      widthM: {
+        value: house.widthM,
+        source: read.widthM === undefined ? "assumed" : "parsed",
+        note: read.widthM === undefined ? "no size in the message" : "read from the message",
+      },
+      depthM: {
+        value: house.depthM,
+        source: read.depthM === undefined ? "assumed" : "parsed",
+      },
+      storeys: {
+        value: house.storeys,
+        source: read.storeys === undefined ? "assumed" : "parsed",
+      },
+      pitchDeg: { value: house.pitchDeg ?? 35, source: "assumed", note: "practice standard" },
+      roof: { value: String(house.roof), source: "assumed" },
+    },
+    raw: {
+      jobId: job.jobId,
+      address: job.address,
+      client: job.client,
+      body: job.body,
+      files: job.files?.map((f) => f.name),
+    },
     brief: {
       type: settings.type ?? "full",
       detailLevel: settings.detailLevel ?? "plain",
@@ -221,6 +270,22 @@ export function triggerFromSubmission(
     label: sub.address || sub.jobId || sub.submissionId,
     at: sub.submittedAt ?? new Date().toISOString(),
     assumptions,
+    origins: {
+      widthM: { value: house.widthM, source: sub.widthM === undefined ? "assumed" : "measured" },
+      depthM: { value: house.depthM, source: sub.depthM === undefined ? "assumed" : "measured" },
+      storeys: { value: house.storeys, source: sub.storeys === undefined ? "assumed" : "measured" },
+      pitchDeg: {
+        value: house.pitchDeg ?? 35,
+        source: sub.pitchDeg === undefined ? "assumed" : "measured",
+        note: sub.pitchDeg === undefined ? "practice standard" : undefined,
+      },
+      roof: { value: String(house.roof), source: sub.roof ? "measured" : "assumed" },
+      extensionDepthM: {
+        value: sub.extensionDepthM ?? 0,
+        source: sub.extensionDepthM === undefined ? "assumed" : "measured",
+      },
+    },
+    raw: { ...sub },
     brief: {
       type: settings.type ?? "full",
       detailLevel: settings.detailLevel ?? "plain",
@@ -309,4 +374,122 @@ export class TriggerQueue {
     );
     return next;
   }
+}
+
+export type Overrides = {
+  widthM?: number;
+  depthM?: number;
+  storeys?: number;
+  storeyHeightM?: number;
+  pitchDeg?: number;
+  roof?: HouseElevations["roof"];
+  extensionDepthM?: number;
+  detailLevel?: DetailLevel;
+  type?: DrawingType;
+  paper?: "A3" | "A2" | "A1";
+  revision?: string;
+};
+
+/** P1 becomes P2, P9 becomes P10, and anything else is left alone. */
+export function nextRevision(current: string | undefined): string {
+  const m = /^([A-Za-z]*)(\d+)$/.exec((current ?? "P1").trim());
+  if (!m) return current ?? "P1";
+  return `${m[1]}${Number(m[2]) + 1}`;
+}
+
+/**
+ * The same job, drawn again with corrected figures.
+ *
+ * ── Why this is a new trigger and not a mutation ──────────────────
+ *
+ * Correcting an assumption produces a different drawing of the
+ * same building, and a different drawing needs its own revision
+ * and its own place in the record: overwriting the first one would
+ * lose the fact that something went out with a guess in it. So the
+ * override is a trigger in its own right, with an id derived from
+ * what was changed — which also means the queue treats it as new
+ * work rather than a duplicate, and means pressing the button
+ * twice with the same corrections does not draw it twice.
+ *
+ * The revision bumps unless one is given, because a drawing issued
+ * twice under one revision is the problem a revision exists to
+ * prevent.
+ */
+export function withOverrides(trigger: Trigger, overrides: Overrides): Trigger {
+  const house: HouseElevations = {
+    ...trigger.brief.house,
+    widthM: overrides.widthM ?? trigger.brief.house.widthM,
+    depthM: overrides.depthM ?? trigger.brief.house.depthM,
+    storeys: overrides.storeys ?? trigger.brief.house.storeys,
+    storeyHeightM: overrides.storeyHeightM ?? trigger.brief.house.storeyHeightM,
+    pitchDeg: overrides.pitchDeg ?? trigger.brief.house.pitchDeg,
+    roof: overrides.roof ?? trigger.brief.house.roof,
+  };
+
+  const extDepth =
+    overrides.extensionDepthM ?? trigger.brief.extension?.depthM ?? 0;
+  const revision = overrides.revision ?? nextRevision(trigger.brief.info.revision);
+
+  /*
+   * Only the fields that actually changed are marked as
+   * overridden. Re-running without touching a field leaves it
+   * saying where it originally came from, which is what somebody
+   * reading the record a month later needs.
+   */
+  const origins = { ...trigger.origins };
+  const mark = (key: keyof Overrides, before: unknown) => {
+    const after = overrides[key];
+    if (after === undefined || after === before) return;
+    origins[key as string] = { value: after as number | string, source: "override" };
+  };
+  mark("widthM", trigger.brief.house.widthM);
+  mark("depthM", trigger.brief.house.depthM);
+  mark("storeys", trigger.brief.house.storeys);
+  mark("storeyHeightM", trigger.brief.house.storeyHeightM);
+  mark("pitchDeg", trigger.brief.house.pitchDeg);
+  mark("roof", trigger.brief.house.roof);
+  mark("extensionDepthM", trigger.brief.extension?.depthM ?? 0);
+
+  const changed = Object.entries(origins)
+    .filter(([, o]) => o.source === "override")
+    .map(([k]) => k);
+
+  return {
+    ...trigger,
+    id: `${trigger.id}:rev${revision}:${hash(JSON.stringify(overrides))}`,
+    at: new Date().toISOString(),
+    origins,
+    assumptions: changed.length
+      ? [`corrected by hand: ${changed.join(", ")}`]
+      : ["re-run with no changes"],
+    brief: {
+      ...trigger.brief,
+      type: overrides.type ?? trigger.brief.type,
+      detailLevel: overrides.detailLevel ?? trigger.brief.detailLevel,
+      house,
+      extension: extDepth > 0 ? { depthM: extDepth } : undefined,
+      info: {
+        ...trigger.brief.info,
+        revision,
+        paper: overrides.paper ?? trigger.brief.info.paper,
+      },
+    },
+  };
+}
+
+/** The figures a form should show, taken from the trigger. */
+export function currentValues(trigger: Trigger): Required<
+  Pick<Overrides, "widthM" | "depthM" | "storeys" | "pitchDeg" | "extensionDepthM">
+> & { roof: string; detailLevel: string; paper: string; revision: string } {
+  return {
+    widthM: trigger.brief.house.widthM,
+    depthM: trigger.brief.house.depthM,
+    storeys: trigger.brief.house.storeys,
+    pitchDeg: trigger.brief.house.pitchDeg ?? 35,
+    extensionDepthM: trigger.brief.extension?.depthM ?? 0,
+    roof: String(trigger.brief.house.roof ?? "gable"),
+    detailLevel: trigger.brief.detailLevel ?? "plain",
+    paper: String(trigger.brief.info.paper ?? "A3"),
+    revision: trigger.brief.info.revision ?? "P1",
+  };
 }
