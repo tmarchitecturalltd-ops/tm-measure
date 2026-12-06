@@ -1070,8 +1070,11 @@ export function buildElevationView(spec: ElevationSpec): {
   if (simpleRoof) {
     // No ridge cap, no verge board: the plane and nothing on it.
   } else if (ridge > spec.eavesM && view === "eaves-side") {
-    // Seen from the side, the ridge tile is a line along the top.
-    out.push(line("A-ELEV-ROOF", [-o, ridge - mm(100)], [W + o, ridge - mm(100)]));
+    // Seen from the side, the ridge tile is a line along the top --
+    // along the ridge, that is, which on a hip stops short of both
+    // ends. Drawn full width it was the last thing still squaring
+    // off a hipped roof at the detailed level.
+    out.push(line("A-ELEV-ROOF", [ridgeL, ridge - mm(100)], [ridgeR, ridge - mm(100)]));
   } else if (ridge > spec.eavesM) {
     // The verge board down each slope, and the ridge tile end-on.
     const half = spec.roof === "hipped" ? W * 0.25 : W / 2;

@@ -441,8 +441,12 @@ export default function OutputsPage() {
   return (
     <div className="min-h-dvh bg-surface pb-16 text-on-surface">
       <header className="mx-auto max-w-5xl px-4 pt-10 md:px-6">
-        <Link href="/architect" className="text-xs font-bold uppercase tracking-widest text-primary">
-          ← Dashboard
+        {/* This said Dashboard and went to /architect, which is the
+            submissions list -- so the way out of Outputs landed
+            somewhere nobody had asked for. The label and the
+            destination now agree, and both mean the tools index. */}
+        <Link href="/" className="text-xs font-bold uppercase tracking-widest text-primary">
+          ← Home
         </Link>
         <h1 className="font-display mt-3 text-3xl font-black">Output</h1>
         <p className="mt-2 max-w-2xl text-sm text-on-surface-variant">

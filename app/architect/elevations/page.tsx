@@ -427,8 +427,10 @@ export default function DrawingsPage() {
   return (
     <div className="min-h-dvh bg-surface pb-16 text-on-surface">
       <header className="mx-auto max-w-5xl px-4 pt-10 md:px-6">
-        <Link href="/architect" className="text-xs font-bold uppercase tracking-widest text-primary">
-          ← Dashboard
+        {/* As on Outputs: Dashboard meant the submissions list, not
+            the index everyone reads that word as. */}
+        <Link href="/" className="text-xs font-bold uppercase tracking-widest text-primary">
+          ← Home
         </Link>
         <h1 className="font-display mt-3 text-3xl font-black">Drawings</h1>
         <p className="mt-2 max-w-2xl text-sm text-on-surface-variant">
