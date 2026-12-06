@@ -2096,6 +2096,7 @@ function drawPendingJobs() {
   const root = findOrCreateFolder_(DriveApp.getRootFolder(), JOBS.folderName);
   const jobs = listJobs_();
   let drawn = 0;
+  const summary = { drawn: 0, needSizes: 0, failed: 0, jobs: [], folderUrl: root.getUrl() };
 
   for (const job of jobs) {
     if (job.status !== 'new') continue;
@@ -2124,11 +2125,82 @@ function drawPendingJobs() {
         break;
       }
       drawn += 1;
+      summary.drawn += 1;
+      if (/not stated/i.test(out.notes || '')) summary.needSizes += 1;
+      if (/Checks failed|Drawing failed/i.test(out.notes || '')) summary.failed += 1;
+      summary.jobs.push({
+        jobId: job.jobId,
+        address: job.address,
+        client: job.client,
+        status: out.status,
+        notes: out.notes,
+      });
     } catch (err) {
       console.error('Could not draw ' + job.jobId + ': ' + err);
     }
   }
+  notifySweep_(summary);
   return { ok: true, drawn: drawn };
+}
+
+/**
+ * One email after a sweep, and only when there is something to say.
+ *
+ * ── Why this exists ──────────────────────────────────────────────
+ *
+ * Work that happens on a timer is work nobody knows happened. The
+ * drawings appear in Drive, the status changes in a spreadsheet,
+ * and Charlie finds out by going to look -- which means he goes to
+ * look whether or not there is anything there, which is the chore
+ * the automation was supposed to remove. An automation nobody is
+ * told about is an automation nobody trusts, and one that is not
+ * trusted gets checked by hand, which costs more than doing it by
+ * hand would have.
+ *
+ * ── Why it is quiet ──────────────────────────────────────────────
+ *
+ * Nothing is sent when nothing happened. A daily "0 jobs" is how a
+ * notification becomes a filter rule, and a filtered notification
+ * is worse than none: it is the one that does not arrive on the
+ * day it matters. So: new jobs, jobs that need sizes, and jobs
+ * that failed their checks. Silence otherwise.
+ *
+ * The subject carries the whole message where it can, because that
+ * is what gets read on a phone between site visits.
+ */
+function notifySweep_(summary) {
+  if (!summary || (!summary.drawn && !summary.needSizes && !summary.failed)) return;
+  const to = Session.getActiveUser().getEmail();
+  if (!to) return;
+
+  const bits = [];
+  if (summary.drawn) bits.push(summary.drawn + ' drawn');
+  if (summary.needSizes) bits.push(summary.needSizes + ' need sizes');
+  if (summary.failed) bits.push(summary.failed + ' failed checks');
+  const subject = 'TM Measure: ' + bits.join(', ');
+
+  const lines = [];
+  for (const j of summary.jobs || []) {
+    lines.push(
+      '• ' + (j.address || j.client || j.jobId) + ' — ' + j.status +
+        (j.notes ? '\n    ' + String(j.notes).split('\n').join('\n    ') : ''),
+    );
+  }
+  lines.push('');
+  lines.push('Drawings: ' + (summary.folderUrl || 'TM Measure Jobs in Drive'));
+  lines.push('Dashboard: https://tm-measure.pages.dev/architect/outputs');
+  lines.push('');
+  lines.push(
+    'A job marked preliminary was drawn from whatever the email said. ' +
+      'Correct the sizes on the dashboard and draw it again before it goes out.',
+  );
+
+  try {
+    MailApp.sendEmail(to, subject, lines.join('\n'));
+  } catch (err) {
+    // A notification that fails must not fail the sweep.
+    console.error('Could not send the sweep summary: ' + err);
+  }
 }
 
 function mimeFor_(name) {
@@ -2221,6 +2293,9 @@ function ingestLabelledEmails() {
    */
   const startedAt = Date.now();
   const DRAW_BUDGET_MS = 4 * 60 * 1000;
+  /* Collected as we go and sent once at the end, so a sweep that
+   * takes five threads sends one email and not five. */
+  const summary = { drawn: 0, needSizes: 0, failed: 0, jobs: [], folderUrl: root.getUrl() };
 
   const threads = queue.getThreads(0, 25);
   for (const thread of threads) {
@@ -2320,12 +2395,24 @@ function ingestLabelledEmails() {
         sheet.getRange(row, 8).setValue(drawn.status);
         sheet.getRange(row, 9).setValue(drawn.notes);
       }
+
+      if (drawn.saved.length) summary.drawn += 1;
+      if (/not stated/i.test(drawn.notes || '')) summary.needSizes += 1;
+      if (/Checks failed|Drawing failed/i.test(drawn.notes || '')) summary.failed += 1;
+      summary.jobs.push({
+        jobId: id,
+        address: addressFromSubject_(thread.getFirstMessageSubject()),
+        client: name,
+        status: drawn.status,
+        notes: drawn.notes,
+      });
     } catch (err) {
       // One bad thread must not stop the rest. It keeps its queue
       // label, so the next run tries again.
       console.error('Ingest failed for a thread: ' + err);
     }
   }
+  notifySweep_(summary);
   return { ok: true, created: created };
 }
 
