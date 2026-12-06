@@ -1996,6 +1996,81 @@ function linksInThread_(messages) {
   return out;
 }
 
+/**
+ * Draw the job, with nobody watching.
+ *
+ * ── Why this is here and not in the dashboard ────────────────────
+ *
+ * The sweep already ran on a timer; the drawing did not. A thread
+ * tagged on a Friday evening became a row in a spreadsheet and then
+ * waited for somebody to open a browser tab and press a button,
+ * which for an office of two is a tool with a person wired into the
+ * middle of it. Everything the generator needs is arithmetic on
+ * numbers and strings, so it is bundled into this project as a
+ * second file and called from the same trigger that found the
+ * email.
+ *
+ * ── What it is allowed to decide ─────────────────────────────────
+ *
+ * Only what the email said, and it says so. A width read out of
+ * "approx 8.4 x 6.2" is parsed; a storey height nobody mentioned is
+ * the practice default. Both end up on the row as assumptions, and
+ * the pack is a first issue for Charlie to correct on the dashboard
+ * -- not an answer to send a client. A drawing of the right shape
+ * and the wrong size looks finished, which is the whole reason the
+ * guesses are written down beside it.
+ *
+ * ── Why it never throws ──────────────────────────────────────────
+ *
+ * A job that could not be drawn is still a job. If the generator is
+ * missing, or the brief is too thin, or a gate fails, that is a
+ * status and a note on the row. Losing the ingest because a drawing
+ * did not come out would be trading the thing that works for the
+ * thing that is new.
+ */
+function drawPack_(job, folder) {
+  const none = { saved: [], status: 'new', notes: '' };
+  // The generator is a separate file in this project. Without it the
+  // ingest carries on exactly as it did before.
+  if (typeof TMGEN === 'undefined' || !TMGEN || !TMGEN.packFromEmail) {
+    return { saved: [], status: 'new', notes: 'No generator in this project; drawings not attempted.' };
+  }
+  try {
+    const out = TMGEN.packFromEmail(job);
+    if (!out.ok) return { saved: [], status: 'new', notes: 'Drawing failed: ' + (out.error || 'unknown') };
+
+    const saved = [];
+    const sub = findOrCreateFolder_(folder, 'Drawings');
+    for (const f of out.files) {
+      const blob =
+        f.base64 != null
+          ? Utilities.newBlob(Utilities.base64Decode(f.base64), mimeFor_(f.name), f.name)
+          : Utilities.newBlob(f.text, mimeFor_(f.name), f.name);
+      const file = sub.createFile(blob);
+      saved.push(f.name + ' ' + file.getUrl());
+    }
+
+    const notes = [];
+    if (out.assumptions.length) notes.push('Assumed: ' + out.assumptions.join('; '));
+    if (!out.passed) notes.push('Checks failed: ' + out.failures.join(' | '));
+    return {
+      saved: saved,
+      // "drawn" rather than "issued": nobody has looked at it.
+      status: out.passed ? 'drawn' : 'drawn with problems',
+      notes: notes.join('\n'),
+    };
+  } catch (err) {
+    return { saved: none.saved, status: 'new', notes: 'Drawing failed: ' + String(err).slice(0, 200) };
+  }
+}
+
+function mimeFor_(name) {
+  if (/\.pdf$/i.test(name)) return 'application/pdf';
+  if (/\.zip$/i.test(name)) return 'application/zip';
+  if (/\.dxf$/i.test(name)) return 'application/dxf';
+  return 'text/plain';
+}
+
 /** Fetch a link if, and only if, it answers with a PDF. */
 function pdfFromLink_(url, folder, index) {
   try {
@@ -2111,6 +2186,20 @@ function ingestLabelledEmails() {
       const email = (from.match(/<([^>]+)>/) || [null, from])[1];
       const name = from.replace(/<[^>]*>/, '').replace(/"/g, '').trim() || email;
 
+      /* A first issue, drawn now rather than when someone opens a
+       * tab. Failures are recorded on the row, not thrown: a job
+       * that could not be drawn is still a job. */
+      const drawn = drawPack_(
+        {
+          jobId: id,
+          client: name,
+          address: addressFromSubject_(thread.getFirstMessageSubject()),
+          body: first.getPlainBody(),
+        },
+        folder,
+      );
+      for (const f of drawn.saved) saved.push(f);
+
       sheet.appendRow([
         id,
         new Date(),
@@ -2119,8 +2208,8 @@ function ingestLabelledEmails() {
         addressFromSubject_(thread.getFirstMessageSubject()),
         thread.getPermalink(),
         saved.join('\n'),
-        'new',
-        '',
+        drawn.status,
+        drawn.notes,
         links.join('\n'),
       ]);
       created += 1;

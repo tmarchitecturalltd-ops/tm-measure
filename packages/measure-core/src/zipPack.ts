@@ -54,6 +54,47 @@ function crc32(bytes: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
+/*
+ * UTF-8 by hand, because TextEncoder is not everywhere.
+ *
+ * The pack now has to be built where no browser is: on a timer,
+ * with nobody's tab open. Apps Script's runtime has Uint8Array and
+ * no TextEncoder, and the whole of the rest of this package is
+ * plain arithmetic on numbers and strings. One standard API was
+ * the only thing tying the generator to a browser, and it encodes
+ * UTF-8, which is fifteen lines.
+ *
+ * Surrogate pairs are joined before encoding so a four-byte
+ * character is one code point and not two halves of one, which is
+ * how a filename with an emoji in it would otherwise corrupt the
+ * central directory.
+ */
+function utf8(text: string): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    let c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        c = (c - 0xd800) * 0x400 + (next - 0xdc00) + 0x10000;
+        i += 1;
+      }
+    }
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+    else if (c < 0x10000)
+      out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    else
+      out.push(
+        0xf0 | (c >> 18),
+        0x80 | ((c >> 12) & 0x3f),
+        0x80 | ((c >> 6) & 0x3f),
+        0x80 | (c & 0x3f),
+      );
+  }
+  return new Uint8Array(out);
+}
+
 function toBytes(entry: ZipEntry): Uint8Array {
   if (entry.binary) {
     const out = new Uint8Array(entry.body.length);
@@ -62,7 +103,7 @@ function toBytes(entry: ZipEntry): Uint8Array {
     }
     return out;
   }
-  return new TextEncoder().encode(entry.body);
+  return utf8(entry.body);
 }
 
 /**
@@ -76,7 +117,6 @@ function toBytes(entry: ZipEntry): Uint8Array {
  * that is more use than the second it was produced.
  */
 export function makeZip(entries: ZipEntry[]): Uint8Array {
-  const encoder = new TextEncoder();
   const chunks: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
@@ -96,7 +136,7 @@ export function makeZip(entries: ZipEntry[]): Uint8Array {
   };
 
   for (const entry of entries) {
-    const name = encoder.encode(entry.name);
+    const name = utf8(entry.name);
     const body = toBytes(entry);
     const crc = crc32(body);
 

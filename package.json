@@ -15,7 +15,8 @@
     "lint": "eslint",
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON packages/measure-core/*.test.ts",
     "elevations": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-elevations.ts",
-    "drawings": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-drawings.ts"
+    "drawings": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-drawings.ts",
+    "generator": "node scripts/build-generator.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.4",

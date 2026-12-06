@@ -1,0 +1,86 @@
+/**
+ * The bundle has to run where there is no browser.
+ *
+ * measure-core is pure arithmetic on numbers and strings, which is
+ * what lets the whole pipeline run on a timer with nobody's tab
+ * open. That is a property, not a promise: one `new TextEncoder()`
+ * or one `btoa` added without thinking puts the drawing back in the
+ * browser, and the failure would not show up here -- it would show
+ * up as jobs quietly not being drawn on a Saturday.
+ *
+ * So the bundle is executed in a context with the browser taken
+ * away: no window, no document, no fetch, no TextEncoder, no
+ * Buffer. Roughly what Apps Script gives you.
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { existsSync, readFileSync } from "node:fs";
+
+const BUNDLE = "apps-script-generator.js";
+
+/** The globals Apps Script's V8 actually has, and nothing else. */
+function bareEngine() {
+  return vm.createContext({
+    Uint8Array, Array, Object, String, Number, Math, JSON, Date,
+    RegExp, Error, isNaN, parseFloat, parseInt, Map, Set, Symbol,
+  });
+}
+
+test("the generator bundle runs with no browser at all", (t) => {
+  if (!existsSync(BUNDLE)) {
+    t.skip("bundle not built; run `npm run generator`");
+    return;
+  }
+  const ctx = bareEngine();
+  vm.runInContext(readFileSync(BUNDLE, "utf8"), ctx);
+
+  const out = vm.runInContext(
+    `TMGEN.packFromEmail({
+      jobId: "AA11BB22",
+      client: "R. Whitfield",
+      address: "14 Alma Terrace, Farnham GU9 7QR",
+      body: "single storey rear extension on a two-storey semi, approx 8.4 x 6.2"
+    })`,
+    ctx,
+  );
+
+  assert.equal(out.ok, true, out.error ?? "");
+  assert.equal(out.passed, true, out.failures.join(" | "));
+
+  // The files worth writing to Drive unattended, and not the SVG
+  // previews, which are for the dashboard and treble the size.
+  const names = out.files.map((f: { name: string }) => f.name);
+  assert.ok(names.includes("front-elevation.dxf"));
+  assert.ok(names.includes("drawing-pack.pdf"));
+  assert.ok(names.some((n: string) => /\.zip$/.test(n)));
+  assert.ok(!names.some((n: string) => /\.svg$/.test(n)), "an SVG got in");
+
+  // A figure read out of the sentence is recorded as read, so the
+  // row can say the drawing was never measured.
+  assert.ok(
+    out.assumptions.some((a: string) => /8\.4/.test(a)),
+    "the size was not reported as an assumption",
+  );
+});
+
+test("the base64 in the bundle is the base64 everyone else writes", (t) => {
+  if (!existsSync(BUNDLE)) {
+    t.skip("bundle not built");
+    return;
+  }
+  const ctx = bareEngine();
+  vm.runInContext(readFileSync(BUNDLE, "utf8"), ctx);
+  // Written by hand because neither btoa nor Buffer is there. The
+  // padding is the part that is easy to get wrong, so all three
+  // lengths are checked.
+  for (const s of ["a", "ab", "abc", "abcd", "hello world"]) {
+    const bytes = [...s].map((c) => c.charCodeAt(0));
+    const got = vm.runInContext(
+      `TMGEN.bytesToBase64(new Uint8Array([${bytes}]))`,
+      ctx,
+    );
+    assert.equal(got, Buffer.from(s, "latin1").toString("base64"), s);
+  }
+});
