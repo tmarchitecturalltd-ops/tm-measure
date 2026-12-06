@@ -40,6 +40,13 @@ export type ElevSheetInfo = {
   scale?: string;
   practice?: string;
   contact?: string;
+  /**
+   * Set when the figures were assumed rather than measured.
+   *
+   * The title block is where a checker looks to find out what a
+   * sheet is, so it is where a sheet has to admit it is a guess.
+   */
+  provisional?: boolean;
 };
 
 const pair = (code: number, value: string | number) => code + "\n" + value;
@@ -171,6 +178,18 @@ export function titleBlockRows(
     ],
     ["DATE", info.date ?? new Date().toISOString().slice(0, 10)],
   ];
+  /*
+   * A row of its own, not a suffix on the title.
+   *
+   * "PROPOSED ELEVATIONS (PRELIMINARY)" reads as a drawing stage
+   * -- which every drawing has, and which nobody stops at. Its own
+   * field, in the block a checker reads to find out what the sheet
+   * is, says the thing that actually matters: the numbers on it
+   * came from a sentence in an email and not from a tape.
+   */
+  if (info.provisional) {
+    fields.push(["STATUS", "PRELIMINARY - DIMENSIONS ASSUMED"]);
+  }
   /*
    * Two bands at the bottom — practice, then number and revision —
    * and one row per field above them. It was sized for two fewer

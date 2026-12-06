@@ -292,6 +292,19 @@ export function triggerFromEmail(
         drawingNumber: settings.numberBase ?? `TM-${job.jobId.slice(0, 6)}`,
         revision: settings.revision ?? "P1",
         paper: settings.paper ?? "A3",
+        /*
+         * Any size nobody gave us makes the whole sheet
+         * preliminary.
+         *
+         * Not "some of it is assumed" -- a drawing is one piece of
+         * paper and it is either dimensioned from a survey or it
+         * is not. A plan at the wrong width is wrong everywhere on
+         * it, so a single unmeasured figure condemns the sheet,
+         * and the stamp comes off when the figure is corrected on
+         * the dashboard rather than when somebody decides it looks
+         * about right.
+         */
+        provisional: read.widthM === undefined || read.depthM === undefined,
       },
     },
   };
@@ -358,6 +371,11 @@ export function triggerFromSubmission(
         drawingNumber: settings.numberBase ?? `TM-${(sub.jobId ?? sub.submissionId).slice(0, 6)}`,
         revision: settings.revision ?? "P1",
         paper: settings.paper ?? "A3",
+        /* A surveyor's submission carries its own sizes, so this
+         * is normally false -- which is the point of the flag: it
+         * distinguishes a measured job from a parsed one, and the
+         * app is the only path that actually measures anything. */
+        provisional: sub.widthM === undefined || sub.depthM === undefined,
       },
     },
   };

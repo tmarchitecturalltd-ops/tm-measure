@@ -361,7 +361,9 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
     });
     if (brief.extension) plans.push(proposedExtension(plans[0], brief.extension));
 
-    const dxfs = plans.map((p) => floorPlanDxf(p));
+    const dxfs = plans.map((p) =>
+      floorPlanDxf(p, { provisional: brief.info.provisional === true }),
+    );
     // One scale across the set, so the plans can be compared.
     const viewExtent = commonExtent(dxfs);
     const items = plans.map((p, i) => ({

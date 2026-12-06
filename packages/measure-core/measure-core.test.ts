@@ -7690,3 +7690,72 @@ test("a hipped roof seen from the eaves side is a trapezoid", () => {
   const span = Math.abs(ridgeLine!.x2 - ridgeLine!.x1);
   assert.ok(span > 4100 && span < 4300, "ridge spans " + span);
 });
+
+/* ────────────────────────────────────────────────────────────────
+ * A drawing that admits it is a guess
+ * ──────────────────────────────────────────────────────────────── */
+
+test("an email with no sizes in it produces a stamped pack", () => {
+  const trigger = triggerFromEmail({
+    jobId: "P0001A",
+    client: "A. Holloway",
+    address: "Rose Cottage, Church Lane",
+    body: "Hi, could you give me a price for drawings for a side extension? Thanks",
+  });
+  assert.equal(trigger.brief.info.provisional, true);
+
+  const pack = buildDrawingPack(trigger.brief);
+  const elevation = pack.files.find((f) => f.name === "front-elevation.dxf")!;
+  const plan = pack.files.find((f) => /ground-floor-plan\.dxf/.test(f.name))!;
+  const sheet = pack.files.find((f) => /elevations-sheet\.dxf/.test(f.name))!;
+
+  // On the view, under its title, at the title's own size.
+  assert.match(elevation.body, /PRELIMINARY - DIMENSIONS ASSUMED, NOT SURVEYED/);
+  // On the plan, where the invented rooms are.
+  assert.match(plan.body, /PRELIMINARY - ROOM LAYOUT INDICATIVE/);
+  // And in the block a checker reads to find out what the sheet is.
+  assert.match(sheet.body, /PRELIMINARY - DIMENSIONS ASSUMED/);
+});
+
+test("a measured job carries no stamp at all", () => {
+  const trigger = triggerFromSubmission({
+    submissionId: "s-1",
+    jobId: "P0002B",
+    address: "22 Orchard Close",
+    widthM: 9,
+    depthM: 6.5,
+    storeys: 2,
+    storeyHeightM: 2.5,
+    pitchDeg: 35,
+    roof: "gable",
+  });
+  assert.equal(trigger.brief.info.provisional, false);
+
+  const pack = buildDrawingPack(trigger.brief);
+  /*
+   * The stamp has to be worth something, which means it has to be
+   * absent from the drawings that earned it. A warning on every
+   * sheet is wallpaper.
+   */
+  for (const f of pack.files.filter((x) => x.kind === "dxf")) {
+    assert.ok(!/PRELIMINARY/.test(f.body), `${f.name} was stamped`);
+  }
+});
+
+test("sizes read out of a sentence are still not a survey", () => {
+  /*
+   * "approx 8.4 x 6.2" is a figure, not a measurement. It is good
+   * enough to draw from and not good enough to build from, and the
+   * sheet should say which of those it is.
+   */
+  const trigger = triggerFromEmail({
+    jobId: "P0003C",
+    client: "R. Whitfield",
+    address: "14 Alma Terrace",
+    body: "single storey rear extension on a two-storey semi, approx 8.4 x 6.2",
+  });
+  // Parsed, so not flagged by the width rule -- but still an
+  // assumption on the row, which is where the nuance belongs.
+  assert.equal(trigger.brief.info.provisional, false);
+  assert.ok(trigger.assumptions.some((a) => /read from the message/.test(a)));
+});

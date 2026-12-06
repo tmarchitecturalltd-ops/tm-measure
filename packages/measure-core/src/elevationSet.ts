@@ -356,7 +356,11 @@ export function buildElevationPack(
 
   const base = elevationSpecs(house);
   const specs = {} as Record<ElevSetSide, ElevationSpec>;
-  for (const side of ELEVATION_SIDES) specs[side] = { ...base[side], plain };
+  /* The flag rides on the sheet info, which is the one thing
+   * already handed to both the views and the title block. */
+  const provisional = info.provisional === true;
+  for (const side of ELEVATION_SIDES)
+    specs[side] = { ...base[side], plain, provisional };
 
   const dxfs = {} as Record<ElevSetSide, string>;
   for (const side of ELEVATION_SIDES) dxfs[side] = elevationDxf(specs[side]);

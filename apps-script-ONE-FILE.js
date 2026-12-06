@@ -3827,6 +3827,16 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     }
     const title = spec.orientation ? `${spec.name} (${spec.orientation})` : spec.name;
     out.push(text3("A-ELEV-ANNO", [0, -1.75], 200, title.toUpperCase()));
+    if (spec.provisional) {
+      out.push(
+        text3(
+          "A-ELEV-ANNO",
+          [0, -2.55],
+          200,
+          "PRELIMINARY - DIMENSIONS ASSUMED, NOT SURVEYED"
+        )
+      );
+    }
     if (spec.scaleNote !== false && figures) {
       out.push(text3("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, (_m = spec.scaleNote) != null ? _m : "1:100 @ A3"));
     }
@@ -3962,6 +3972,9 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       ],
       ["DATE", (_d = info.date) != null ? _d : (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)]
     ];
+    if (info.provisional) {
+      fields.push(["STATUS", "PRELIMINARY - DIMENSIONS ASSUMED"]);
+    }
     const H = rowH * (fields.length + 3);
     const y0 = bottom;
     rows.push(
@@ -4278,7 +4291,9 @@ ${count}`,
     const plain = style === "plain";
     const base = elevationSpecs(house);
     const specs = {};
-    for (const side of ELEVATION_SIDES) specs[side] = { ...base[side], plain };
+    const provisional = info.provisional === true;
+    for (const side of ELEVATION_SIDES)
+      specs[side] = { ...base[side], plain, provisional };
     const dxfs = {};
     for (const side of ELEVATION_SIDES) dxfs[side] = elevationDxf(specs[side]);
     const viewExtent = commonExtent(ELEVATION_SIDES.map((s) => dxfs[s]));
@@ -5162,6 +5177,16 @@ ${count}`,
     );
     const titleZ = dimZ + 1.9;
     out.push(text2("A-ANNO-TEXT", { x: 0, z: titleZ }, T(260), plan.name.toUpperCase()));
+    if (opts.provisional) {
+      out.push(
+        text2(
+          "A-ANNO-TEXT",
+          { x: 0, z: titleZ + 0.95 },
+          T(260),
+          "PRELIMINARY - ROOM LAYOUT INDICATIVE, NOT SURVEYED"
+        )
+      );
+    }
     if (opts.scaleNote !== false) {
       out.push(
         text2("A-ANNO-DIMS", { x: 0, z: titleZ + 0.45 }, T(MIN_TEXT2 + 20), (_e = opts.scaleNote) != null ? _e : "1:100 @ A3")
@@ -5811,7 +5836,9 @@ ${xref}
         stairAt: brief.house.stairAt
       });
       if (brief.extension) plans.push(proposedExtension(plans[0], brief.extension));
-      const dxfs = plans.map((p) => floorPlanDxf(p));
+      const dxfs = plans.map(
+        (p) => floorPlanDxf(p, { provisional: brief.info.provisional === true })
+      );
       const viewExtent = commonExtent(dxfs);
       const items = plans.map((p, i) => ({
         name: p.name,
@@ -6038,7 +6065,20 @@ ${xref}
           project: job.address || job.client || "Untitled site",
           drawingNumber: (_l = settings.numberBase) != null ? _l : `TM-${job.jobId.slice(0, 6)}`,
           revision: (_m = settings.revision) != null ? _m : "P1",
-          paper: (_n = settings.paper) != null ? _n : "A3"
+          paper: (_n = settings.paper) != null ? _n : "A3",
+          /*
+           * Any size nobody gave us makes the whole sheet
+           * preliminary.
+           *
+           * Not "some of it is assumed" -- a drawing is one piece of
+           * paper and it is either dimensioned from a survey or it
+           * is not. A plan at the wrong width is wrong everywhere on
+           * it, so a single unmeasured figure condemns the sheet,
+           * and the stamp comes off when the figure is corrected on
+           * the dashboard rather than when somebody decides it looks
+           * about right.
+           */
+          provisional: read.widthM === void 0 || read.depthM === void 0
         }
       }
     };
@@ -6099,7 +6139,12 @@ ${xref}
           project: sub.address || sub.jobId || "Untitled site",
           drawingNumber: (_m = settings.numberBase) != null ? _m : `TM-${((_l = sub.jobId) != null ? _l : sub.submissionId).slice(0, 6)}`,
           revision: (_n = settings.revision) != null ? _n : "P1",
-          paper: (_o = settings.paper) != null ? _o : "A3"
+          paper: (_o = settings.paper) != null ? _o : "A3",
+          /* A surveyor's submission carries its own sizes, so this
+           * is normally false -- which is the point of the flag: it
+           * distinguishes a measured job from a parsed one, and the
+           * app is the only path that actually measures anything. */
+          provisional: sub.widthM === void 0 || sub.depthM === void 0
         }
       }
     };

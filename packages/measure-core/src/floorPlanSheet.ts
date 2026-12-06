@@ -486,6 +486,8 @@ function drawFittings(name: string, x0: number, z0: number, x1: number, z1: numb
 export type PlanViewOptions = {
   /** False on a combined sheet, where the title block says it. */
   scaleNote?: string | false;
+  /** Nobody measured this building; see ElevationSpec.provisional. */
+  provisional?: boolean;
   /** Labels scale up when several plans share a sheet. */
   textScale?: number;
 };
@@ -746,6 +748,16 @@ export function buildFloorPlanView(
 
   const titleZ = dimZ + 1.9;
   out.push(text("A-ANNO-TEXT", { x: 0, z: titleZ }, T(260), plan.name.toUpperCase()));
+  if (opts.provisional) {
+    out.push(
+      text(
+        "A-ANNO-TEXT",
+        { x: 0, z: titleZ + 0.95 },
+        T(260),
+        "PRELIMINARY - ROOM LAYOUT INDICATIVE, NOT SURVEYED",
+      ),
+    );
+  }
   if (opts.scaleNote !== false) {
     out.push(
       text("A-ANNO-DIMS", { x: 0, z: titleZ + 0.45 }, T(MIN_TEXT + 20), opts.scaleNote ?? "1:100 @ A3"),

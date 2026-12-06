@@ -143,6 +143,20 @@ export type ElevationSpec = {
    */
   roofView?: "gable-end" | "eaves-side";
   /**
+   * Nobody measured this building.
+   *
+   * ── Why it has to be on the drawing ──────────────────────────
+   *
+   * A pack drawn from an email with no figures in it is a complete
+   * set of elevations and plans at a plausible size, and it looks
+   * exactly like one drawn from a survey. The job row says the
+   * width was a default; the sheet does not, and the sheet is the
+   * thing that gets attached to an email. A note in a database
+   * about a document that has left the building is not a warning,
+   * it is an archaeological record.
+   */
+  provisional?: boolean;
+  /**
    * The span the roof pitches over, where it is not this face.
    *
    * On the eaves side the ridge height follows from the depth of
@@ -1708,6 +1722,19 @@ export function buildElevationView(spec: ElevationSpec): {
     ? `${spec.name} (${spec.orientation})`
     : spec.name;
   out.push(text("A-ELEV-ANNO", [0, -1.75], 200, title.toUpperCase()));
+  /* Under the title, where the title is read, and at the title's
+   * own size rather than as a footnote -- a warning set smaller
+   * than the thing it qualifies is a warning nobody reads. */
+  if (spec.provisional) {
+    out.push(
+      text(
+        "A-ELEV-ANNO",
+        [0, -2.55],
+        200,
+        "PRELIMINARY - DIMENSIONS ASSUMED, NOT SURVEYED",
+      ),
+    );
+  }
   /*
    * The scale note, unless the sheet is going to say it.
    *
