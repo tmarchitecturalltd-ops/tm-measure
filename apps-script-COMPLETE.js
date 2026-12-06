@@ -2064,6 +2064,61 @@ function drawPack_(job, folder) {
   }
 }
 
+/**
+ * Draw the jobs that have not been drawn.
+ *
+ * The sweep draws a job as it arrives, which leaves two kinds of
+ * job undrawn: the ones that came in before any of this existed,
+ * and the ones a run ran out of time for. Both sit on the sheet as
+ * "new", so they are easy to find and easy to finish. Safe to run
+ * as often as you like -- a job that has been drawn is no longer
+ * "new" and is skipped.
+ *
+ * Worth having on its own trigger, every hour or so, as the thing
+ * that catches whatever the fast path missed.
+ */
+function drawPendingJobs() {
+  const sheet = jobsSheet_();
+  if (sheet.getLastRow() < 2) return { ok: true, drawn: 0 };
+  const startedAt = Date.now();
+  const root = findOrCreateFolder_(DriveApp.getRootFolder(), JOBS.folderName);
+  const jobs = listJobs_();
+  let drawn = 0;
+
+  for (const job of jobs) {
+    if (job.status !== 'new') continue;
+    // Four minutes, for the reason given in the sweep.
+    if (Date.now() - startedAt > 4 * 60 * 1000) break;
+    try {
+      const folder = findOrCreateFolder_(
+        root,
+        job.jobId + ' ' + (job.address || job.client || ''),
+      );
+      const out = drawPack_(
+        { jobId: job.jobId, client: job.client, address: job.address, body: job.address },
+        folder,
+      );
+      if (!out.saved.length) continue;
+      const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1).getValues();
+      for (let i = 0; i < rows.length; i += 1) {
+        if (String(rows[i][0]) !== String(job.jobId)) continue;
+        const at = i + 2;
+        const existing = String(sheet.getRange(at, 7).getValue() || '');
+        sheet.getRange(at, 7).setValue(
+          (existing ? existing + '\n' : '') + out.saved.join('\n'),
+        );
+        sheet.getRange(at, 8).setValue(out.status);
+        sheet.getRange(at, 9).setValue(out.notes);
+        break;
+      }
+      drawn += 1;
+    } catch (err) {
+      console.error('Could not draw ' + job.jobId + ': ' + err);
+    }
+  }
+  return { ok: true, drawn: drawn };
+}
+
 function mimeFor_(name) {
   if (/\.pdf$/i.test(name)) return 'application/pdf';
   if (/\.zip$/i.test(name)) return 'application/zip';
@@ -2142,6 +2197,19 @@ function ingestLabelledEmails() {
   const root = findOrCreateFolder_(DriveApp.getRootFolder(), JOBS.folderName);
 
   let created = 0;
+  /*
+   * Apps Script stops a run at six minutes, without warning and
+   * without finishing what it was doing. Reading an email and
+   * writing a row is fast; drawing a pack is not, and twenty-five
+   * threads each wanting a set of elevations is well past the
+   * limit. After four minutes the sweep keeps importing -- that is
+   * the part that must not be lost -- and stops drawing. The jobs
+   * it skipped are plain "new" rows, and the next run, or Charlie
+   * on the dashboard, draws them.
+   */
+  const startedAt = Date.now();
+  const DRAW_BUDGET_MS = 4 * 60 * 1000;
+
   const threads = queue.getThreads(0, 25);
   for (const thread of threads) {
     try {
@@ -2186,20 +2254,6 @@ function ingestLabelledEmails() {
       const email = (from.match(/<([^>]+)>/) || [null, from])[1];
       const name = from.replace(/<[^>]*>/, '').replace(/"/g, '').trim() || email;
 
-      /* A first issue, drawn now rather than when someone opens a
-       * tab. Failures are recorded on the row, not thrown: a job
-       * that could not be drawn is still a job. */
-      const drawn = drawPack_(
-        {
-          jobId: id,
-          client: name,
-          address: addressFromSubject_(thread.getFirstMessageSubject()),
-          body: first.getPlainBody(),
-        },
-        folder,
-      );
-      for (const f of drawn.saved) saved.push(f);
-
       sheet.appendRow([
         id,
         new Date(),
@@ -2208,14 +2262,52 @@ function ingestLabelledEmails() {
         addressFromSubject_(thread.getFirstMessageSubject()),
         thread.getPermalink(),
         saved.join('\n'),
-        drawn.status,
-        drawn.notes,
+        'new',
+        '',
         links.join('\n'),
       ]);
       created += 1;
 
       thread.addLabel(done);
       thread.removeLabel(queue);
+
+      /*
+       * Draw it -- after the job exists, and never before.
+       *
+       * This ran before the row was written, which meant a drawing
+       * that failed took the whole job with it: the first real
+       * thread through left a Drive folder with the attachments in
+       * it, no row in the sheet, and nothing to tell anyone the
+       * email had ever arrived. The job is the record; the drawing
+       * is a convenience on top of it, and a convenience must not
+       * be able to destroy the record.
+       *
+       * So the row is written and the thread relabelled first, and
+       * the drawing updates the row afterwards. If this throws, the
+       * outer catch logs it and the job is still there, as "new",
+       * which is exactly what it would have been before any of this
+       * existed.
+       */
+      const drawn =
+        Date.now() - startedAt > DRAW_BUDGET_MS
+          ? { saved: [], status: 'new', notes: 'Not drawn: the sweep ran out of time. It will be drawn on the next run.' }
+          : drawPack_(
+              {
+                jobId: id,
+                client: name,
+                address: addressFromSubject_(thread.getFirstMessageSubject()),
+                body: first.getPlainBody(),
+              },
+              folder,
+            );
+      if (drawn.saved.length || drawn.notes) {
+        const row = sheet.getLastRow();
+        if (drawn.saved.length) {
+          sheet.getRange(row, 7).setValue(saved.concat(drawn.saved).join('\n'));
+        }
+        sheet.getRange(row, 8).setValue(drawn.status);
+        sheet.getRange(row, 9).setValue(drawn.notes);
+      }
     } catch (err) {
       // One bad thread must not stop the rest. It keeps its queue
       // label, so the next run tries again.
