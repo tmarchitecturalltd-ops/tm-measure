@@ -73,3 +73,6 @@ gcloud-service-account*.json
 # Generated App Store screenshots (regenerate with store-assets/screenshots/capture.mjs)
 store-assets/screenshots/out/
 store-assets/screenshots/fonts/*.woff2
+
+# Per-machine: which Apps Script project to push to.
+.clasp.json

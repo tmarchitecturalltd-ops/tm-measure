@@ -17,7 +17,8 @@
     "elevations": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-elevations.ts",
     "drawings": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-drawings.ts",
     "generator": "node scripts/build-generator.mjs",
-    "appsscript": "node scripts/build-generator.mjs && node scripts/build-apps-script.mjs"
+    "appsscript": "node scripts/build-generator.mjs && node scripts/build-apps-script.mjs",
+    "push": "npm run appsscript && npx @google/clasp push --force"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.4",
