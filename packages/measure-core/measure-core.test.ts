@@ -7622,3 +7622,43 @@ test("equally plausible files keep the order they arrived in", () => {
   const ranked = traceCandidates([{ name: "a.pdf" }, { name: "b.pdf" }]);
   assert.deepEqual(ranked.map((f) => f.name), ["a.pdf", "b.pdf"]);
 });
+
+test("a hipped roof seen from the eaves side is a trapezoid", () => {
+  const spec = garageFrontElevation({
+    widthM: 9.6,
+    depthM: 6,
+    doorCount: 3,
+    doorHeightM: 2.25,
+  });
+  const { rows } = buildElevationView(spec);
+  const dxf = String(elevationDxf(spec));
+  const lines = [...dxf.matchAll(
+    /0\nLINE\n[\s\S]*?\n8\n([^\n]+)\n[\s\S]*?10\n([-\d.]+)\n20\n([-\d.]+)\n30\n[-\d.]+\n11\n([-\d.]+)\n21\n([-\d.]+)/g,
+  )].map((m) => ({
+    layer: m[1],
+    x1: +m[2], y1: +m[3], x2: +m[4], y2: +m[5],
+  }));
+  assert.ok(rows.length > 0);
+
+  const eaves = spec.eavesM * 1000;
+  const ridge = spec.ridgeM * 1000;
+
+  // No vertical line between eaves and ridge: a hip has no verge,
+  // and the pair that used to be there turned the roof into a box.
+  const verges = lines.filter(
+    (l) =>
+      Math.abs(l.x1 - l.x2) < 1 &&
+      Math.abs(Math.min(l.y1, l.y2) - eaves) < 60 &&
+      Math.abs(Math.max(l.y1, l.y2) - ridge) < 150,
+  );
+  assert.equal(verges.length, 0);
+
+  // The ridge is shorter than the eaves, by half the depth at each
+  // end: a 6 m deep roof insets 3 m.
+  const ridgeLine = lines.find(
+    (l) => Math.abs(l.y1 - ridge) < 1 && Math.abs(l.y2 - ridge) < 1,
+  );
+  assert.ok(ridgeLine, "a ridge line");
+  const span = Math.abs(ridgeLine!.x2 - ridgeLine!.x1);
+  assert.ok(span > 4100 && span < 4300, "ridge spans " + span);
+});

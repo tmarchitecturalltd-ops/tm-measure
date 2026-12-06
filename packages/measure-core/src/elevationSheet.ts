@@ -876,6 +876,38 @@ export function buildElevationView(spec: ElevationSpec): {
   const plain = detail !== "detailed";
   const simpleRoof = spec.simpleRoof ?? plain;
 
+  /*
+   * ── Where the ridge actually starts and stops ────────────────
+   *
+   * A hipped roof seen from the eaves side is a trapezoid: the
+   * eaves run the full width, the ridge is shorter, and the two
+   * are joined by the hips. The code drew the ridge full width
+   * and closed each end with a vertical verge, which is a gable's
+   * outline, and then drew the hips inside it -- so a triple
+   * garage came out as a rectangle with two diagonals ruled
+   * across it. Square, as Harry put it.
+   *
+   * The inset is not a proportion of the width. A hip rises at the
+   * roof pitch over a horizontal run of half the building's depth,
+   * so the run is fixed by the depth and the pitch and nothing
+   * else; on a 9.6 m wide, 6 m deep garage that is 2.22 m, and on
+   * a narrow one it would be the same 2.22 m. Capped at 45% of the
+   * width only so the two hips cannot cross on a building deeper
+   * than it is wide, which is a pyramid roof and wants its own
+   * drawing rather than a wrong one.
+   */
+  const hipped = spec.roof === "hipped" && ridge > spec.eavesM;
+  const hipInset =
+    hipped && view === "eaves-side"
+      ? Math.min(
+          (ridge - spec.eavesM) / Math.tan((pitch * Math.PI) / 180),
+          (W + 2 * o) * 0.45,
+        )
+      : 0;
+  /** The ends of the ridge line, which on a gable are the verges. */
+  const ridgeL = -o + hipInset;
+  const ridgeR = W + o - hipInset;
+
   if (spec.roof !== "flat" && spec.roof !== "mono" && view === "eaves-side") {
     /*
      * The eaves side: the slope seen face-on, not a second gable.
@@ -888,25 +920,27 @@ export function buildElevationView(spec: ElevationSpec): {
      */
     out.push(
       line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]),
-      line("A-ELEV-WALL", [-o, ridge], [W + o, ridge]),
-      // Verge at each end, raking back to the ridge.
-      line("A-ELEV-WALL", [-o, spec.eavesM], [-o, ridge]),
-      line("A-ELEV-WALL", [W + o, spec.eavesM], [W + o, ridge]),
+      line("A-ELEV-WALL", [ridgeL, ridge], [ridgeR, ridge]),
       ...(simpleRoof
         ? []
         : tileHatch(
             [-o, spec.eavesM],
             [W + o, spec.eavesM],
-            [-o, ridge],
-            [W + o, ridge],
+            [ridgeL, ridge],
+            [ridgeR, ridge],
           )),
     );
-    if (spec.roof === "hipped") {
-      // The hips come forward at each end of the ridge.
-      const inset = Math.min(W * 0.2, (ridge - spec.eavesM) / Math.tan((pitch * Math.PI) / 180));
+    if (hipped) {
+      // The hips close the ends. No verge: there is no gable here.
       out.push(
-        line("A-ELEV-ROOF", [-o, spec.eavesM], [inset, ridge]),
-        line("A-ELEV-ROOF", [W + o, spec.eavesM], [W - inset, ridge]),
+        line("A-ELEV-WALL", [-o, spec.eavesM], [ridgeL, ridge]),
+        line("A-ELEV-WALL", [W + o, spec.eavesM], [ridgeR, ridge]),
+      );
+    } else {
+      // A gable seen side-on: the verge closes each end vertically.
+      out.push(
+        line("A-ELEV-WALL", [-o, spec.eavesM], [-o, ridge]),
+        line("A-ELEV-WALL", [W + o, spec.eavesM], [W + o, ridge]),
       );
     }
   } else if (spec.roof === "gable") {
@@ -987,13 +1021,21 @@ export function buildElevationView(spec: ElevationSpec): {
          * single line at the apex is the edge of the roof and
          * a cap is a tile sitting over it.
          */
+        /* The cap runs the ridge, not the building. On a hip the
+         * two stop short of the ends, and the verge boards are
+         * left off entirely -- a hipped roof has no verge, and
+         * drawing one is what made the ends look vertical. */
         out.push(
-          line("A-ELEV-ROOF", [-o, ridge - mm(100)], [W + o, ridge - mm(100)]),
-          line("A-ELEV-ROOF", [-o - 0.05, ridge + mm(60)], [W + o + 0.05, ridge + mm(60)]),
-          line("A-ELEV-ROOF", [-o - 0.05, ridge], [-o - 0.05, ridge + mm(60)]),
-          line("A-ELEV-ROOF", [W + o + 0.05, ridge], [W + o + 0.05, ridge + mm(60)]),
-          line("A-ELEV-ROOF", [-o + 0.1, spec.eavesM], [-o + 0.1, ridge]),
-          line("A-ELEV-ROOF", [W + o - 0.1, spec.eavesM], [W + o - 0.1, ridge]),
+          line("A-ELEV-ROOF", [ridgeL, ridge - mm(100)], [ridgeR, ridge - mm(100)]),
+          line("A-ELEV-ROOF", [ridgeL - 0.05, ridge + mm(60)], [ridgeR + 0.05, ridge + mm(60)]),
+          line("A-ELEV-ROOF", [ridgeL - 0.05, ridge], [ridgeL - 0.05, ridge + mm(60)]),
+          line("A-ELEV-ROOF", [ridgeR + 0.05, ridge], [ridgeR + 0.05, ridge + mm(60)]),
+          ...(hipped
+            ? []
+            : [
+                line("A-ELEV-ROOF", [-o + 0.1, spec.eavesM], [-o + 0.1, ridge]),
+                line("A-ELEV-ROOF", [W + o - 0.1, spec.eavesM], [W + o - 0.1, ridge]),
+              ]),
         );
       } else if (spec.roof === "gable") {
         out.push(
