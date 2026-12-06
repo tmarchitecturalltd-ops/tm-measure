@@ -744,16 +744,37 @@ export function buildFloorPlanView(
       text("A-ANNO-DIMS", { x: 0, z: titleZ + 0.45 }, T(MIN_TEXT + 20), opts.scaleNote ?? "1:100 @ A3"),
     );
   }
+  /*
+   * The same rule the elevations carry: SCALE over a round
+   * length that fits the building, with the figure under it.
+   * A plan and an elevation of one job used to carry two
+   * different conventions, which is one thing too many for a
+   * reader to have to notice.
+   */
   const barZ = titleZ + 1.0;
-  out.push(line("A-ANNO-DIMS", { x: 0, z: barZ }, { x: 5, z: barZ }));
-  for (let i = 0; i <= 5; i += 1) {
-    const tall = i % 5 === 0;
+  const bar = [1, 2, 5, 10, 20, 50].reduce(
+    (best, m) => (m <= Math.max(1, W) ? m : best),
+    1,
+  );
+  const step = bar >= 20 ? 5 : 1;
+  const charT = (MIN_TEXT / 1000) * 0.59 * tScale;
+  out.push(
+    text("A-ANNO-TEXT", { x: bar / 2 - 2.5 * charT, z: barZ - 0.45 }, T(MIN_TEXT), "SCALE"),
+    line("A-ANNO-DIMS", { x: 0, z: barZ }, { x: bar, z: barZ }),
+  );
+  for (let i = 0; i <= bar; i += step) {
+    const tall = i % (step * 5) === 0;
     out.push(
-      line("A-ANNO-DIMS", { x: i, z: barZ - (tall ? 0.18 : 0.1) }, { x: i, z: barZ + (tall ? 0.18 : 0.1) }),
-      text("A-ANNO-DIMS", { x: i - 0.08, z: barZ - 0.3 }, T(MIN_TEXT), `${i}`),
+      line("A-ANNO-DIMS", { x: i, z: barZ - (tall ? 0.2 : 0.11) }, { x: i, z: barZ + (tall ? 0.2 : 0.11) }),
     );
   }
-  out.push(text("A-ANNO-DIMS", { x: 5.3, z: barZ }, T(MIN_TEXT), "metres"));
+  out.push(
+    line("A-ANNO-DIMS", { x: 0, z: barZ }, { x: 0.3, z: barZ - 0.13 }),
+    line("A-ANNO-DIMS", { x: 0, z: barZ }, { x: 0.3, z: barZ + 0.13 }),
+    line("A-ANNO-DIMS", { x: bar, z: barZ }, { x: bar - 0.3, z: barZ - 0.13 }),
+    line("A-ANNO-DIMS", { x: bar, z: barZ }, { x: bar - 0.3, z: barZ + 0.13 }),
+    text("A-ANNO-DIMS", { x: bar / 2 - 2.5 * charT, z: barZ + 0.5 }, T(MIN_TEXT), `${bar * 1000}`),
+  );
 
   return {
     rows: out,

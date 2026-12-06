@@ -1637,74 +1637,49 @@ export function buildElevationView(spec: ElevationSpec): {
    * exactly the use the mode is unsuited to.
    */
   const by = -2.7;
-  if (plain) {
-    /*
-     * The bar the practice's own drawings carry: SCALE over a
-     * ten-metre rule with the length in millimetres under it,
-     * ticked every metre.
-     *
-     * It came off entirely in the first pass, on the reasoning
-     * that a drawing without dimensions should not invite
-     * scaling. That was wrong about these drawings: a plain
-     * elevation with no figures on it is exactly the one a
-     * reader has to scale, so the bar is the only way to get a
-     * size off it.
-     */
-    /*
-     * ── The bar is as long as the building, near enough ──────
-     *
-     * It was ten metres whatever was drawn, so a 9.6 m garage
-     * carried a rule longer than itself and a 4 m outbuilding
-     * one two and a half times its width — and the label said
-     * 10000 either way, which is a figure about the bar rather
-     * than about the drawing.
-     *
-     * The bar is now the largest round length that fits the
-     * building, from a set of round numbers a reader expects
-     * to see, and the label is that length.
-     */
-    const bar = [1, 2, 5, 10, 20, 50].reduce(
-      (best, m) => (m <= Math.max(1, W) ? m : best),
-      1,
-    );
-    const mid = bar / 2;
-    // A tick a metre, or every five once the rule is long.
-    const step = bar >= 20 ? 5 : 1;
+  /*
+   * ── One bar, whatever the drawing says elsewhere ───────────
+   *
+   * The annotated drawing carried a five-metre rule numbered
+   * every metre with "metres" beside it; the plain one carried
+   * the practice's rule, SCALE over a round length with the
+   * figure under it. Two conventions on two drawings of the
+   * same building, and a reader comparing them had to notice
+   * which was which before trusting either.
+   *
+   * It is the practice's rule now, on all three presets. The
+   * length still follows the building — the largest round
+   * length that fits it — so what changes between drawings is
+   * the number, which is the thing it is supposed to tell you.
+   */
+  const bar = [1, 2, 5, 10, 20, 50].reduce(
+    (best, m) => (m <= Math.max(1, W) ? m : best),
+    1,
+  );
+  const mid = bar / 2;
+  const step = bar >= 20 ? 5 : 1;
+  out.push(
+    text("A-ELEV-ANNO", [mid - 2.5 * (MIN_TEXT / 1000) * 0.59, by + 0.5], MIN_TEXT, "SCALE"),
+    line("A-ELEV-DIMS", [0, by], [bar, by]),
+  );
+  for (let i = 0; i <= bar; i += step) {
+    const tall = i % (step * 5) === 0;
     out.push(
-      text("A-ELEV-ANNO", [mid - 2.5 * (MIN_TEXT / 1000) * 0.59, by + 0.5], MIN_TEXT, "SCALE"),
-      line("A-ELEV-DIMS", [0, by], [bar, by]),
+      line("A-ELEV-DIMS", [i, by - (tall ? 0.2 : 0.11)], [i, by + (tall ? 0.2 : 0.11)]),
     );
-    for (let i = 0; i <= bar; i += step) {
-      const tall = i % (step * 5) === 0;
-      out.push(
-        line("A-ELEV-DIMS", [i, by - (tall ? 0.2 : 0.11)], [i, by + (tall ? 0.2 : 0.11)]),
-      );
-    }
-    // Arrowheads at each end, as a drawn rule has.
-    out.push(
-      line("A-ELEV-DIMS", [0, by], [0.3, by + 0.13]),
-      line("A-ELEV-DIMS", [0, by], [0.3, by - 0.13]),
-      line("A-ELEV-DIMS", [bar, by], [bar - 0.3, by + 0.13]),
-      line("A-ELEV-DIMS", [bar, by], [bar - 0.3, by - 0.13]),
-      text(
-        "A-ELEV-DIMS",
-        [mid - 2.5 * (MIN_TEXT / 1000) * 0.59, by - 0.52],
-        MIN_TEXT,
-        `${bar * 1000}`,
-      ),
-    );
-  } else {
-    out.push(line("A-ELEV-DIMS", [0, by], [5, by]));
-    for (let i = 0; i <= 5; i += 1) {
-      const tall = i % 5 === 0;
-      out.push(
-        line("A-ELEV-DIMS", [i, by - (tall ? 0.18 : 0.1)], [i, by + (tall ? 0.18 : 0.1)]),
-      );
-      // Every metre numbered, so the bar can be read, not just seen.
-      out.push(text("A-ELEV-DIMS", [i - 0.08, by + 0.3], MIN_TEXT, `${i}`));
-    }
   }
-  if (!plain) out.push(text("A-ELEV-DIMS", [5.3, by - 0.05], MIN_TEXT, "metres"));
+  out.push(
+    line("A-ELEV-DIMS", [0, by], [0.3, by + 0.13]),
+    line("A-ELEV-DIMS", [0, by], [0.3, by - 0.13]),
+    line("A-ELEV-DIMS", [bar, by], [bar - 0.3, by + 0.13]),
+    line("A-ELEV-DIMS", [bar, by], [bar - 0.3, by - 0.13]),
+    text(
+      "A-ELEV-DIMS",
+      [mid - 2.5 * (MIN_TEXT / 1000) * 0.59, by - 0.52],
+      MIN_TEXT,
+      `${bar * 1000}`,
+    ),
+  );
 
   return {
     rows: out,

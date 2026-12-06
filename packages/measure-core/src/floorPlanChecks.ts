@@ -200,16 +200,27 @@ function checkNorthAndScale(plans: FloorPlan[], dxfs: string[]): CheckResult {
     if (!texts.some((t) => t.value === "N")) {
       problems.push(`${plan.name}: no north point`);
     }
+    /*
+     * The same rule the elevations carry, checked the same way:
+     * one bar of a round length, labelled SCALE, with a figure
+     * that agrees with what it measures.
+     */
+    const ROUND = [1000, 2000, 5000, 10000, 20000, 50000];
     const bars = lines.filter(
-      (l) => l.layer === "A-ANNO-DIMS" && l.y1 === l.y2 && Math.abs(l.x2 - l.x1) === 5000,
+      (l) =>
+        l.layer === "A-ANNO-DIMS" &&
+        l.y1 === l.y2 &&
+        ROUND.includes(Math.round(Math.abs(l.x2 - l.x1))),
     );
     if (bars.length !== 1) {
       problems.push(`${plan.name}: ${bars.length} scale bars, expected 1`);
-    }
-    for (const want of ["0", "1", "2", "3", "4", "5"]) {
-      if (!texts.some((t) => t.value === want)) {
-        problems.push(`${plan.name}: the scale bar is missing its "${want}"`);
-        break;
+    } else {
+      const barMm = Math.round(Math.abs(bars[0].x2 - bars[0].x1));
+      if (!texts.some((t) => t.value === "SCALE")) {
+        problems.push(`${plan.name}: the bar is not labelled SCALE`);
+      }
+      if (!texts.some((t) => t.value === String(barMm))) {
+        problems.push(`${plan.name}: the bar measures ${barMm} and nothing says so`);
       }
     }
   });

@@ -58,6 +58,25 @@ export type DrawingBrief = {
   /** A rear extension, which adds a proposed plan to the set. */
   extension?: ExtensionSpec;
   info: ElevSheetInfo;
+  /**
+   * Drawing numbers, one per sheet.
+   *
+   * ── Why a pack cannot have one number ─────────────────────
+   *
+   * Two sheets issued under the same number cannot be referred
+   * to separately, which is the whole job a drawing number
+   * does: "TM-224-00 rev P2" has to mean one piece of paper.
+   * The pack was putting the same code on the elevations and
+   * the plans, so an email asking for a revision to one of
+   * them was ambiguous.
+   *
+   * The number given is treated as the job's base and the
+   * sheet code is added to it — TM-224 becomes TM-224-EL-01 on
+   * the elevations and TM-224-FP-01 on the plans. A number
+   * that already carries a sheet code is left alone, and
+   * either sheet can be named outright.
+   */
+  numbers?: { elevations?: string; plans?: string };
 };
 
 export type PackFile = {
@@ -82,6 +101,25 @@ export type DrawingPack = {
   report: CheckReport;
   files: PackFile[];
 };
+
+/**
+ * The number a given sheet is issued under.
+ *
+ * Strips a trailing sheet code off the base first, so entering
+ * "TM-224-EL-01" and asking for the plans gives TM-224-FP-01
+ * rather than TM-224-EL-01-FP-01.
+ */
+export function sheetNumber(
+  base: string | undefined,
+  code: "EL" | "FP",
+  sequence = 1,
+): string {
+  const root = (base ?? "TM-000")
+    .trim()
+    .replace(/[-_\s]*(EL|FP|GA|SE)[-_\s]*\d*$/i, "")
+    .replace(/[-_\s]+$/, "");
+  return `${root || "TM-000"}-${code}-${String(sequence).padStart(2, "0")}`;
+}
 
 const slug = (s: string) =>
   s
@@ -126,9 +164,16 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
      * are concerned, since neither carries the measuring they
      * check for.
      */
-    const built = buildElevationPack(brief.house, brief.info, {
-      style: detail === "detailed" ? "annotated" : "plain",
-    });
+    const built = buildElevationPack(
+      brief.house,
+      {
+        ...brief.info,
+        drawingNumber:
+          brief.numbers?.elevations ?? sheetNumber(brief.info.drawingNumber, "EL"),
+        title: brief.info.title ?? "PROPOSED ELEVATIONS",
+      },
+      { style: detail === "detailed" ? "annotated" : "plain" },
+    );
 
     const sides = {} as Record<ElevSetSide, { dxf: string; svg: string }>;
     for (const side of ELEVATION_SIDES) {
@@ -200,7 +245,15 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
 
     const sheetDxf = buildPlanSheet(plans, {
       ...brief.info,
-      title: brief.info.title ?? "PROPOSED FLOOR PLANS",
+      drawingNumber: brief.numbers?.plans ?? sheetNumber(brief.info.drawingNumber, "FP"),
+      /*
+       * A pack's two sheets are not both "elevations". When the
+       * brief names a title it is taken as the elevations' one,
+       * since that is what the field is labelled on the page.
+       */
+      title: /PLAN/i.test(brief.info.title ?? "")
+        ? brief.info.title
+        : "PROPOSED FLOOR PLANS",
     });
     const sheet = {
       dxf: sheetDxf,

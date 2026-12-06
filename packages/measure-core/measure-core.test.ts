@@ -81,7 +81,12 @@ import {
 import { buildElevationSheet, titleBlockRows } from "./src/elevationTitleBlock.ts";
 import { commonExtent } from "./src/dxfPreview.ts";
 import { checkElevations, reportLines } from "./src/elevationChecks.ts";
-import { buildDrawingPack, headlineSvg, packSummary } from "./src/drawingPack.ts";
+import {
+  buildDrawingPack,
+  headlineSvg,
+  packSummary,
+  sheetNumber,
+} from "./src/drawingPack.ts";
 import {
   housePlans,
   proposedExtension,
@@ -4185,7 +4190,10 @@ test("the title carries the orientation, the scale and a bar", () => {
   const texts = textsOf(rows).join(" | ");
   assert.match(texts, /FRONT ELEVATION \(SOUTH-WEST\)/);
   assert.match(texts, /1:100 @ A3/);
-  assert.match(texts, /metres/);
+  // The practice's rule, on every preset: SCALE over a round
+  // length with the figure under it.
+  assert.match(texts, /SCALE/);
+  assert.match(texts, /\b8000\b/);
 });
 
 test("materials are named by leader rather than left to guesswork", () => {
@@ -4373,11 +4381,16 @@ test("the printed horizontal chain always sums to the overall", () => {
   }
 });
 
-test("the scale bar is a true 5 m with a tick every metre", () => {
+test("the scale bar is one rule, labelled with what it measures", () => {
+  /*
+   * The annotated drawing used to carry a five-metre rule
+   * numbered every metre and the plain one the practice's rule
+   * with a figure under it — two conventions on two drawings of
+   * the same building. One rule now, on every preset.
+   */
   const { rows } = buildElevationView(SPEC);
-  const numbered = textsOf(rows).filter((t) => /^[0-5]$/.test(t));
-  assert.deepEqual(numbered, ["0", "1", "2", "3", "4", "5"]);
-  // The bar itself spans exactly 5000 mm at the drawing's own scale.
+  const texts = textsOf(rows);
+  assert.ok(texts.includes("SCALE"));
   const bar = rows.filter((r) => {
     const p = r.split("\n");
     if (!r.startsWith("0\nLINE")) return false;
@@ -4385,9 +4398,21 @@ test("the scale bar is a true 5 m with a tick every metre", () => {
     const y2 = Number(p[p.indexOf("21") + 1]);
     const x0 = Number(p[p.indexOf("10") + 1]);
     const x1 = Number(p[p.indexOf("11") + 1]);
-    return y === y2 && Math.abs(x1 - x0) === 5000;
+    return (
+      y === y2 &&
+      y < -2000 &&
+      [1000, 2000, 5000, 10000, 20000, 50000].includes(Math.abs(x1 - x0))
+    );
   });
-  assert.equal(bar.length, 1, "exactly one 5 m bar");
+  assert.equal(bar.length, 1, "exactly one bar");
+  const p = bar[0].split("\n");
+  const len = Math.abs(
+    Number(p[p.indexOf("11") + 1]) - Number(p[p.indexOf("10") + 1]),
+  );
+  // An 8 m building takes the 5 m rule, and says so.
+  assert.equal(len, 5000);
+  assert.ok(texts.includes("5000"), texts.join(" | "));
+  assert.ok(!texts.includes("metres"), "the old label should be gone");
 });
 
 test("the vertical chain sums to the overall height", () => {
@@ -4619,11 +4644,12 @@ test("each side gets exactly one scale bar", () => {
       const y2 = Number(p[p.indexOf("21") + 1]);
       const x0 = Number(p[p.indexOf("10") + 1]);
       const x1 = Number(p[p.indexOf("11") + 1]);
-      return y === y2 && Math.abs(x1 - x0) === 5000;
+      return y === y2 && y < -2000 && Math.abs(x1 - x0) === 5000;
     });
     assert.equal(bars.length, 1, `${side}: ${bars.length} scale bars`);
-    const numerals = textsOf(rows).filter((t) => /^[0-5]$/.test(t));
-    assert.deepEqual(numerals, ["0", "1", "2", "3", "4", "5"], `${side}: bar numerals`);
+    const texts = textsOf(rows);
+    assert.ok(texts.includes("SCALE"), `${side}: the bar is not labelled`);
+    assert.ok(texts.includes("5000"), `${side}: the bar has no figure`);
   }
 });
 
@@ -6725,5 +6751,117 @@ test("the title block is the same on views and on sheets", () => {
     assert.match(joined, /1:100 @ A1/);
     assert.match(joined, /TM Architectural Designs Ltd/);
     assert.match(joined, /inquiries@tmdesignsltd\.com/);
+  }
+});
+
+test("each sheet in a pack has its own drawing number", () => {
+  /*
+   * Two sheets under one number cannot be referred to
+   * separately, which is the whole job a number does: "rev P2
+   * of TM-224-00" has to mean one piece of paper.
+   */
+  const pack = buildDrawingPack({
+    type: "full",
+    house: BRIEF_HOUSE,
+    info: { ...BRIEF_INFO, drawingNumber: "TM-224" },
+  });
+  /*
+   * The number is the value under the DRAWING NUMBER label, so
+   * it is found by position rather than by assuming it starts
+   * "TM-" — an override of "A-100" is just as valid.
+   */
+  const numberOn = (dxf: string) => {
+    const texts = parseDxf(dxf).texts;
+    const label = texts.find((t) => t.value === "DRAWING NUMBER")!;
+    return texts
+      // The value sits a row under its label; a row is 1500.
+      .filter((t) => t.y < label.y && t.y > label.y - 1200 && Math.abs(t.x - label.x) < 200)
+      .map((t) => t.value)[0];
+  };
+  assert.equal(numberOn(pack.elevations!.sheet.dxf), "TM-224-EL-01");
+  assert.equal(numberOn(pack.plans!.sheet.dxf), "TM-224-FP-01");
+
+  // A base that already carries a sheet code is not doubled up.
+  assert.equal(sheetNumber("TM-224-EL-01", "FP"), "TM-224-FP-01");
+  assert.equal(sheetNumber("TM-224", "EL"), "TM-224-EL-01");
+  assert.equal(sheetNumber(undefined, "EL"), "TM-000-EL-01");
+  assert.equal(sheetNumber("TM-224", "FP", 2), "TM-224-FP-02");
+
+  // Either sheet can be named outright.
+  const named = buildDrawingPack({
+    type: "full",
+    house: BRIEF_HOUSE,
+    info: BRIEF_INFO,
+    numbers: { elevations: "A-100", plans: "A-200" },
+  });
+  assert.equal(numberOn(named.elevations!.sheet.dxf), "A-100");
+  assert.equal(numberOn(named.plans!.sheet.dxf), "A-200");
+
+  // And the two sheets are titled for what they are.
+  const title = (dxf: string) =>
+    parseDxf(dxf).texts.map((t) => t.value).find((v) => /ELEVATIONS|PLANS$/.test(v));
+  assert.match(title(pack.elevations!.sheet.dxf)!, /ELEVATIONS/);
+  assert.match(title(pack.plans!.sheet.dxf)!, /PLANS/);
+});
+
+test("everything else in the title block stays the same across sheets", () => {
+  const pack = buildDrawingPack({
+    type: "full",
+    house: BRIEF_HOUSE,
+    info: { ...BRIEF_INFO, drawingNumber: "TM-224" },
+  });
+  for (const dxf of [pack.elevations!.sheet.dxf, pack.plans!.sheet.dxf]) {
+    const joined = parseDxf(dxf).texts.map((t) => t.value).join(" | ");
+    assert.match(joined, /14 Alma Terrace, Farnham/);
+    assert.match(joined, /1:100 @ A1/);
+    assert.match(joined, /2026-12-05/);
+    assert.match(joined, /\| P2 \|/);
+    assert.match(joined, /TM Architectural Designs Ltd/);
+    assert.match(joined, /inquiries@tmdesignsltd\.com/);
+  }
+});
+
+test("one scale-bar convention across every drawing in a pack", () => {
+  /*
+   * A plan and an elevation of one job used to carry two
+   * different rules — a numbered five-metre one and the
+   * practice's labelled one — and a reader comparing them had
+   * to notice which was which before trusting either.
+   */
+  const ROUND = [1000, 2000, 5000, 10000, 20000, 50000];
+  for (const detail of ["plain", "modern", "detailed"] as const) {
+    const pack = buildDrawingPack({
+      type: "full",
+      detailLevel: detail,
+      house: BRIEF_HOUSE,
+      extension: { depthM: 3.5 },
+      info: BRIEF_INFO,
+    });
+    const drawings = [
+      ...Object.values(pack.elevations!.sides).map((v) => v.dxf),
+      ...pack.plans!.items.map((p) => p.dxf),
+    ];
+    for (const dxf of drawings) {
+      const { lines, texts } = parseDxf(dxf);
+      /*
+       * The bar is on the dimension layer, below the title.
+       * Matching on length alone counted a dimension line of a
+       * round length as a second bar.
+       */
+      const bars = lines.filter(
+        (l) =>
+          /-DIMS$/.test(l.layer) &&
+          l.y1 === l.y2 &&
+          l.y1 < -2000 &&
+          ROUND.includes(Math.round(Math.abs(l.x2 - l.x1))),
+      );
+      assert.equal(bars.length, 1, `${detail}: ${bars.length} bars on a drawing`);
+      const len = Math.round(Math.abs(bars[0].x2 - bars[0].x1));
+      const values = texts.map((t) => t.value);
+      assert.ok(values.includes("SCALE"), `${detail}: a bar with no SCALE on it`);
+      assert.ok(values.includes(String(len)), `${detail}: a ${len} bar saying otherwise`);
+      // The old convention is gone from both generators.
+      assert.ok(!values.includes("metres"), `${detail}: the old label survived`);
+    }
   }
 });

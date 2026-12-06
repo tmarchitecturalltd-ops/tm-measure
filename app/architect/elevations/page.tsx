@@ -236,9 +236,26 @@ export default function DrawingsPage() {
           img.onerror = () => reject(new Error("Could not rasterise the drawing."));
           img.src = url;
         });
+        /*
+         * ── Sized from the drawing, not from a guess ─────────
+         *
+         * The canvas was a fixed 3000 x 2000. A sheet that is
+         * not three by two came out stretched, and on a wide
+         * one the title block landed on so few pixels that the
+         * email address closed up when the letters were only a
+         * pixel or two apart. Taking the aspect from the
+         * drawing and giving the long edge 4800 pixels puts
+         * roughly twice the resolution on the block, which is
+         * where the smallest text on the sheet lives.
+         */
+        const box = /viewBox="([^"]+)"/.exec(svg);
+        const aspect = box
+          ? Number(box[1].split(" ")[2]) / Number(box[1].split(" ")[3])
+          : 1.5;
+        const long = 4800;
         const canvas = document.createElement("canvas");
-        canvas.width = 3000;
-        canvas.height = 2000;
+        canvas.width = aspect >= 1 ? long : Math.round(long * aspect);
+        canvas.height = aspect >= 1 ? Math.round(long / aspect) : long;
         const ctx = canvas.getContext("2d");
         if (!ctx) throw new Error("No canvas available in this browser.");
         ctx.fillStyle = "#ffffff";

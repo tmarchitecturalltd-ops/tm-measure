@@ -200,8 +200,14 @@ export function titleBlockRows(
     ),
     text(
       "A-ELEV-TITLE",
-      [x0 + pad, y0 + pad + 170],
-      360,
+      /*
+       * The smallest string on the sheet, so it gets the most
+       * room. At 360 it survived a vector print and closed up
+       * on a downsampled raster; 420 with the pen following
+       * the letter keeps it open at either.
+       */
+      [x0 + pad, y0 + pad + 180],
+      420,
       info.contact ?? "inquiries@tmdesignsltd.com",
     ),
   );

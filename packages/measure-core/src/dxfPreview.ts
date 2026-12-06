@@ -371,8 +371,27 @@ export function dxfToSvg(dxf: string, opts: DxfSvgOptions = {}): string {
     );
   }
 
+  /*
+   * ── The box follows the drawing's shape ────────────────────
+   *
+   * width and height were taken as given, so a portrait sheet
+   * asked for in a 1700 x 1200 box was letterboxed: the drawing
+   * sat in the middle with empty margins either side, and a
+   * raster of it spent most of its pixels on the margins. On a
+   * full sheet that is the difference between a readable title
+   * block and an email address that closes up.
+   *
+   * The requested box is now a bound rather than a shape — the
+   * largest box of the drawing's own aspect that fits inside
+   * it — so nothing gets bigger than asked for and no pixels
+   * are spent on nothing.
+   */
+  const aspect = w / h;
+  const boxW = Math.min(width, height * aspect);
+  const boxH = boxW / aspect;
+
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX.toFixed(1)} ${(-(minY + h)).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${boxW.toFixed(0)}" height="${boxH.toFixed(0)}" viewBox="${minX.toFixed(1)} ${(-(minY + h)).toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}">`,
     `<rect x="${minX.toFixed(1)}" y="${(-(minY + h)).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="${bg}"/>`,
     `<g>`,
     ...body,
