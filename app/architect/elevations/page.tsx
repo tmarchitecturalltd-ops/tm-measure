@@ -28,6 +28,9 @@ import {
   ELEVATION_SIDES,
   buildDrawingPack,
   packSummary,
+  withFrontGable,
+  withOutrigger,
+  withSideExtension,
   reportLines,
   type DetailLevel,
   type DrawingBrief,
@@ -62,6 +65,31 @@ const DETAILS: { id: DetailLevel; label: string; note: string }[] = [
   { id: "detailed", label: "Detailed", note: "Levels, chains and callouts to build from" },
 ];
 
+/**
+ * The shapes this office actually draws.
+ *
+ * ── Why a picker and not a block editor ──────────────────────────
+ *
+ * The massing model takes any list of rectangles, which is the
+ * right thing for the model and the wrong thing to put in front of
+ * somebody with a drawing to get out. Four named forms cover
+ * nearly every job here, each wants two or three numbers, and a
+ * general footprint editor would be a worse CAD package bolted
+ * onto a tool whose point is not having to open CAD.
+ *
+ * Anything stranger than these is a job for the tracer, or for
+ * drawing by hand. Saying so is better than a blank canvas that
+ * implies otherwise.
+ */
+const FORMS = [
+  { id: "box", label: "Simple", note: "One rectangle: the width and depth above" },
+  { id: "outrigger", label: "Rear outrigger", note: "Back-addition down one flank" },
+  { id: "front-gable", label: "Front gable", note: "A bay breaking the front plane" },
+  { id: "side-extension", label: "Side extension", note: "A wing on a flank, set back" },
+] as const;
+
+type FormId = (typeof FORMS)[number]["id"];
+
 export default function DrawingsPage() {
   const [type, setType] = useState<DrawingType>("full");
   const [detail, setDetail] = useState<DetailLevel>("plain");
@@ -75,6 +103,20 @@ export default function DrawingsPage() {
     frontFaces: "S",
   });
   const [extensionDepth, setExtensionDepth] = useState(0);
+  const [form, setForm] = useState<FormId>("box");
+  /* One bag of numbers for all four forms. They do not overlap
+   * enough to be worth four states, and keeping the figures when
+   * you switch back and forth is the behaviour anyone expects. */
+  const [shape, setShape] = useState({
+    wingWidthM: 2.8,
+    wingDepthM: 4,
+    wingStoreys: 2,
+    side: "left" as "left" | "right",
+    projectionM: 1.2,
+    offsetM: 0.6,
+    setBackM: 1,
+    wingEavesM: 4.6,
+  });
 
   /*
    * Which drawings to issue.
@@ -206,10 +248,86 @@ export default function DrawingsPage() {
       }
       await new Promise((r) => setTimeout(r, 0));
 
+      /*
+       * The footprint, where the form is not a plain box.
+       *
+       * Worked out here rather than held in state so it cannot
+       * drift from the width and depth above: those are the main
+       * range, and every form is built around them.
+       */
+      const blocks =
+        form === "outrigger"
+          ? withOutrigger(
+              { widthM: house.widthM, depthM: house.depthM, storeys: house.storeys },
+              {
+                widthM: shape.wingWidthM,
+                depthM: shape.wingDepthM,
+                storeys: shape.wingStoreys,
+                side: shape.side,
+              },
+            )
+          : form === "front-gable"
+            ? withFrontGable(
+                { widthM: house.widthM, depthM: house.depthM, storeys: house.storeys },
+                {
+                  widthM: shape.wingWidthM,
+                  projectionM: shape.projectionM,
+                  offsetM: shape.offsetM,
+                  storeys: shape.wingStoreys,
+                },
+              )
+            : form === "side-extension"
+              ? withSideExtension(
+                  { widthM: house.widthM, depthM: house.depthM, storeys: house.storeys },
+                  {
+                    widthM: shape.wingWidthM,
+                    setBackM: shape.setBackM,
+                    depthM: shape.wingDepthM,
+                    storeys: shape.wingStoreys,
+                    side: shape.side,
+                    eavesM: shape.wingEavesM,
+                  },
+                )
+              : undefined;
+
+      /*
+       * ── The extension, when the house is not a box ───────────
+       *
+       * The elevations take the footprint where there is one and
+       * the extension special case where there is not, and never
+       * both -- otherwise it would be drawn twice. But the floor
+       * plans always draw it, so choosing a form while a rear
+       * extension was set would have put it on the plans and
+       * taken it off the elevations: exactly the disagreement
+       * between sheets this work has been about.
+       *
+       * So where there is a footprint, the extension joins it as
+       * another block. Off the back of the main range, which is
+       * where a rear extension goes whatever else the house has
+       * on it.
+       */
+      const footprint =
+        blocks && extensionDepth > 0
+          ? [
+              ...blocks,
+              {
+                id: "rear-extension",
+                x0: 0,
+                z0: house.depthM,
+                x1: house.widthM,
+                z1: house.depthM + extensionDepth,
+                storeys: 1,
+                eavesM: 2.7,
+                roof: "flat" as const,
+                label: "PROPOSED EXTENSION",
+              },
+            ]
+          : blocks;
+
       const brief: DrawingBrief = {
         type,
         detailLevel: detail,
-        house,
+        house: footprint ? { ...house, blocks: footprint } : house,
         extension: extensionDepth > 0 ? { depthM: extensionDepth } : undefined,
         info: { ...info, project: info.project.trim() || "Untitled site" },
         only:
@@ -240,7 +358,7 @@ export default function DrawingsPage() {
         summary: packSummary(built),
         passed: built.report.passed,
         savedToJob: false,
-        params: { ...house, extensionDepth, paper: info.paper, revision: info.revision },
+        params: { ...house, extensionDepth, form, ...shape, paper: info.paper, revision: info.revision },
         files: built.files.map((f) => ({ name: f.name, kind: f.kind, body: f.body })),
       };
       setRunId(id);
@@ -250,7 +368,7 @@ export default function DrawingsPage() {
       setError(e instanceof Error ? e.message : "Could not produce the drawings.");
       setState("error");
     }
-  }, [type, detail, house, extensionDepth, info, jobId]);
+  }, [type, detail, house, extensionDepth, form, shape, info, jobId]);
 
   const download = useCallback((name: string, body: BlobPart, mime: string) => {
     const a = document.createElement("a");
@@ -597,6 +715,147 @@ export default function DrawingsPage() {
                 ))}
               </select>
             </label>
+            {/*
+              * The form, beside the figures that describe it.
+              *
+              * Not in a panel of its own: the width and depth above
+              * are the main range of whatever this is, and putting
+              * the shape somewhere else invites them to be read as
+              * belonging to different things.
+              */}
+            <label className="block">
+              <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                Form
+              </span>
+              <select
+                value={form}
+                onChange={(e) => setForm(e.target.value as FormId)}
+                className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+              >
+                {FORMS.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+              <span className="mt-1 block text-xs text-on-surface-variant">
+                {FORMS.find((f) => f.id === form)!.note}
+              </span>
+            </label>
+
+            {form !== "box" && (
+              <>
+                <label className="block">
+                  <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                    {form === "front-gable" ? "Bay width" : "Wing width"}
+                  </span>
+                  <input
+                    type="number"
+                    step={0.1}
+                    value={shape.wingWidthM}
+                    onChange={(e) => setShape((v) => ({ ...v, wingWidthM: Number(e.target.value) }))}
+                    className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                    {form === "front-gable" ? "Projection" : "Wing depth"}
+                  </span>
+                  <input
+                    type="number"
+                    step={0.1}
+                    value={form === "front-gable" ? shape.projectionM : shape.wingDepthM}
+                    onChange={(e) =>
+                      setShape((v) =>
+                        form === "front-gable"
+                          ? { ...v, projectionM: Number(e.target.value) }
+                          : { ...v, wingDepthM: Number(e.target.value) },
+                      )
+                    }
+                    className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                    Wing storeys
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={3}
+                    value={shape.wingStoreys}
+                    onChange={(e) => setShape((v) => ({ ...v, wingStoreys: Number(e.target.value) }))}
+                    className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2"
+                  />
+                </label>
+                {form === "front-gable" ? (
+                  <label className="block">
+                    <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                      From the west corner
+                    </span>
+                    <input
+                      type="number"
+                      step={0.1}
+                      value={shape.offsetM}
+                      onChange={(e) => setShape((v) => ({ ...v, offsetM: Number(e.target.value) }))}
+                      className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2"
+                    />
+                  </label>
+                ) : (
+                  <label className="block">
+                    <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                      Which flank
+                    </span>
+                    <select
+                      value={shape.side}
+                      onChange={(e) =>
+                        setShape((v) => ({ ...v, side: e.target.value as "left" | "right" }))
+                      }
+                      className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm outline-none ring-primary/40 focus:ring-2"
+                    >
+                      <option value="left">Left (west)</option>
+                      <option value="right">Right (east)</option>
+                    </select>
+                  </label>
+                )}
+                {form === "side-extension" && (
+                  <>
+                    <label className="block">
+                      <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                        Set back from the front
+                      </span>
+                      <input
+                        type="number"
+                        step={0.1}
+                        value={shape.setBackM}
+                        onChange={(e) => setShape((v) => ({ ...v, setBackM: Number(e.target.value) }))}
+                        className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                        Its eaves height
+                      </span>
+                      <input
+                        type="number"
+                        step={0.1}
+                        value={shape.wingEavesM}
+                        onChange={(e) => setShape((v) => ({ ...v, wingEavesM: Number(e.target.value) }))}
+                        className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2"
+                      />
+                      {/* Below the main eaves is the whole point: a
+                          wing level with the original reads as a
+                          wider house, which is what the design
+                          guidance exists to prevent. */}
+                      <span className="mt-1 block text-xs text-on-surface-variant">
+                        Keep it below the main eaves
+                      </span>
+                    </label>
+                  </>
+                )}
+              </>
+            )}
+
             {(type === "plans" || type === "full") && (
               <label className="block">
                 <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
