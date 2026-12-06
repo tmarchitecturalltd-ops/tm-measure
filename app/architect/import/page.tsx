@@ -727,6 +727,26 @@ export default function ImportPage() {
               onPick={(name) => void openJob(job, name)}
             />
           )}
+          {/*
+           * The way out, from here too.
+           *
+           * "Enter measurements" was only on the panel for a job
+           * with nothing to trace, so opening a PDF to check it --
+           * which is exactly what you do before deciding a job has
+           * no plan on it -- took the button away. The answer to
+           * "this sheet is no good either" has to be reachable from
+           * the sheet you are looking at.
+           */}
+          {job && (
+            <div className="mb-3 flex flex-wrap items-center gap-3">
+              <a
+                href={`/architect/elevations?job=${encodeURIComponent(job.jobId)}`}
+                className="text-sm font-bold text-primary underline"
+              >
+                No plan here — enter measurements →
+              </a>
+            </div>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <label className={label + " mb-0"}>Sheet</label>
             <select
