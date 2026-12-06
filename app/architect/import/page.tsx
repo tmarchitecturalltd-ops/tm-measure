@@ -48,7 +48,9 @@ import {
   routeJob,
   traceCandidates,
   wallsToMetres,
+  blocksFromRooms,
   roomsFromWalls,
+  turnFootprint,
   buildDetailedPlanDxf,
   type PdfPage,
   type Calibration,
@@ -308,6 +310,30 @@ export default function ImportPage() {
     () => (walls.length ? roomsFromWalls(walls) : []),
     [walls],
   );
+
+  /*
+   * ── The shape, not just the rooms ────────────────────────────
+   *
+   * This page has always produced a floor plan and stopped there,
+   * so the one kind of job that arrives knowing the building's
+   * real shape was the one that threw it away: the elevations
+   * drew a box around a traced L.
+   *
+   * The footprint is the union of the rooms, cut into rectangles
+   * along the coordinates its own corners sit on. Which way it
+   * faces is a question no plan can answer -- north could be any
+   * direction and the drawing could be any way up -- so there is
+   * a button to turn it rather than a guess. An earlier version
+   * guessed, by turning anything deeper than it was wide, which
+   * put the front door of every terrace on the party wall.
+   */
+  const [turns, setTurns] = useState(0);
+  const footprint = useMemo(() => {
+    if (!rooms.length) return [];
+    let blocks = blocksFromRooms(rooms, { storeys });
+    for (let i = 0; i < turns % 4; i += 1) blocks = turnFootprint(blocks);
+    return blocks;
+  }, [rooms, storeys, turns]);
 
   /** Everything in metres, for drawing both the PDF and the walls. */
   const view = useMemo(() => {
@@ -808,6 +834,48 @@ export default function ImportPage() {
             >
               Design an extension &rarr;
             </a>
+            {footprint.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTurns((t) => t + 1)}
+                  className="rounded-lg border border-outline-variant/50 px-4 py-2 text-sm font-bold text-primary"
+                >
+                  Turn a quarter
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    /* Handed over in storage rather than in the URL:
+                     * a footprint is a list of rectangles, and a
+                     * query string long enough to hold one is a
+                     * query string something will truncate. */
+                    window.localStorage.setItem(
+                      "tm.architect.footprint",
+                      JSON.stringify({
+                        at: new Date().toISOString(),
+                        from: job?.address || job?.client || "an imported plan",
+                        blocks: footprint,
+                      }),
+                    );
+                    window.location.href = job
+                      ? `/architect/elevations?job=${encodeURIComponent(job.jobId)}`
+                      : "/architect/elevations";
+                  }}
+                  className="rounded-lg bg-primary px-4 py-2 text-sm font-bold text-on-primary"
+                >
+                  Draw this shape &rarr;
+                </button>
+                <span className="self-center text-xs text-on-surface-variant">
+                  {footprint.length === 1
+                    ? "One block"
+                    : `${footprint.length} blocks`}
+                  {" · "}
+                  {Math.max(...footprint.map((b) => b.x1)).toFixed(1)} ×{" "}
+                  {Math.max(...footprint.map((b) => b.z1)).toFixed(1)} m
+                </span>
+              </>
+            )}
           </div>
 
           <p className="mt-2 text-xs text-on-surface-variant">

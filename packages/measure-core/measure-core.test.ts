@@ -18,6 +18,11 @@ import assert from "node:assert/strict";
 
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 import {
+  blocksFromFloors,
+  blocksFromRooms,
+  turnFootprint,
+} from "./src/footprint.ts";
+import {
   principal,
   project,
   ridgeOf,
@@ -8248,4 +8253,137 @@ test("a side extension sets back and keeps its ridge down", () => {
    */
   assert.ok(wing.ridgeM < main.ridgeM, `wing ${wing.ridgeM} vs main ${main.ridgeM}`);
   assert.ok(wing.depthM > main.depthM, "the set-back did not put it behind");
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * A traced plan, as blocks
+ * ──────────────────────────────────────────────────────────────── */
+
+/** A rectangle as the room extractor would hand it over. */
+const rect = (x0: number, z0: number, x1: number, z1: number) => ({
+  outline: [
+    { x: x0, z: z0 },
+    { x: x1, z: z0 },
+    { x: x1, z: z1 },
+    { x: x0, z: z1 },
+  ],
+});
+
+test("a box of rooms comes back as one block", () => {
+  /*
+   * Four rooms in a rectangle are one building. Returning four
+   * blocks would be arithmetically true and useless: the
+   * elevations would draw four overlapping houses.
+   */
+  const blocks = blocksFromRooms([
+    rect(0, 0, 4, 3),
+    rect(4, 0, 8, 3),
+    rect(0, 3, 4, 6),
+    rect(4, 3, 8, 6),
+  ]);
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].x1 - blocks[0].x0, 8);
+  assert.equal(blocks[0].z1 - blocks[0].z0, 6);
+});
+
+test("an L comes back as two", () => {
+  // A main range with an outrigger behind its western end.
+  const blocks = blocksFromRooms([rect(0, 0, 8, 6), rect(0, 6, 3, 10)]);
+  assert.equal(blocks.length, 2);
+
+  /*
+   * Which two is not fixed, and should not be. An L tiles into
+   * rectangles more than one way -- a full-depth strip plus the
+   * rest, or a main range plus a wing -- and both draw the same
+   * building, because an elevation only ever sees the projection.
+   * Asserting one particular tiling would be testing the merge
+   * order rather than the answer.
+   *
+   * What has to be true is the area and the extent.
+   */
+  const area = blocks.reduce((a, b) => a + (b.x1 - b.x0) * (b.z1 - b.z0), 0);
+  assert.equal(area, 8 * 6 + 3 * 4);
+  assert.equal(Math.max(...blocks.map((b) => b.x1)), 8);
+  assert.equal(Math.max(...blocks.map((b) => b.z1)), 10);
+
+  // And nothing sticks out into the corner the L does not fill.
+  for (const b of blocks) {
+    if (b.z1 > 6) assert.ok(b.x1 <= 3, "a block reaches into the garden");
+  }
+});
+
+test("rooms a few millimetres out are the same wall", () => {
+  /*
+   * A traced plan is drawn by a person: two walls meant to line up
+   * will not. Left alone each near-miss splits the grid again and
+   * a house comes back as a row of slivers.
+   */
+  const blocks = blocksFromRooms([
+    rect(0, 0, 4.004, 3),
+    rect(3.997, 0, 8, 3),
+  ]);
+  assert.equal(blocks.length, 1);
+  assert.equal(+(blocks[0].x1 - blocks[0].x0).toFixed(2), 8);
+});
+
+test("a footprint is moved to the origin and left facing as traced", () => {
+  const blocks = blocksFromRooms([rect(12, 40, 16, 50)]);
+  assert.equal(Math.min(...blocks.map((b) => b.x0)), 0);
+  assert.equal(Math.min(...blocks.map((b) => b.z0)), 0);
+  /*
+   * Still 4 wide by 10 deep. An earlier version turned anything
+   * deeper than it was wide, on the reasoning that a house has a
+   * frontage longer than its depth -- which is true of a detached
+   * house and false of a terrace, so it reliably put the front
+   * door of the commonest job on the party wall. A plan does not
+   * know which way it faces, and a guess made silently is worse
+   * than a question asked once.
+   */
+  assert.equal(blocks[0].x1 - blocks[0].x0, 4);
+  assert.equal(blocks[0].z1 - blocks[0].z0, 10);
+
+  // Turned by hand, it is 10 by 4.
+  const turned = turnFootprint(blocks);
+  assert.equal(turned[0].x1 - turned[0].x0, 10);
+  assert.equal(turned[0].z1 - turned[0].z0, 4);
+});
+
+test("a block with no floor above it is single storey", () => {
+  /*
+   * The difference between drawing an outrigger and drawing a
+   * flat-roofed extension, and the one thing a second traced
+   * floor is good for.
+   *
+   * The first version decomposed the ground floor and then asked
+   * of each rectangle whether anything stood above it. Wrong
+   * order, and an L showed it: the tiling runs a full-depth strip
+   * down one side, under both the two-storey part and the
+   * single-storey bit beyond, so asked whether it had a floor
+   * above the honest answer was "most of me" and the outrigger
+   * came back two storeys high.
+   */
+  const blocks = blocksFromFloors([
+    [rect(0, 0, 8, 6), rect(0, 6, 3, 10)],
+    [rect(0, 0, 8, 6)],
+  ]);
+
+  for (const b of blocks) {
+    const beyond = b.z0 >= 6 - 1e-6;
+    assert.equal(b.storeys, beyond ? 1 : 2, `block at z ${b.z0}-${b.z1}`);
+  }
+  assert.ok(blocks.some((b) => b.storeys === 1), "nothing came back single storey");
+  assert.ok(blocks.some((b) => b.storeys === 2), "nothing came back two storey");
+
+  // And no block straddles the change, which is the actual fix.
+  for (const b of blocks) {
+    assert.ok(
+      b.z1 <= 6 + 1e-6 || b.z0 >= 6 - 1e-6,
+      `a block spans the storey change at z ${b.z0}-${b.z1}`,
+    );
+  }
+});
+
+test("nothing traced is no blocks, not a guess", () => {
+  assert.deepEqual(blocksFromRooms([]), []);
+  assert.deepEqual(blocksFromRooms([{ outline: [{ x: 0, z: 0 }] }]), []);
 });

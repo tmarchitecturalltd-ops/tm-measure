@@ -31,6 +31,7 @@ import {
   withFrontGable,
   withOutrigger,
   withSideExtension,
+  type MassBlock,
   reportLines,
   type DetailLevel,
   type DrawingBrief,
@@ -88,7 +89,7 @@ const FORMS = [
   { id: "side-extension", label: "Side extension", note: "A wing on a flank, set back" },
 ] as const;
 
-type FormId = (typeof FORMS)[number]["id"];
+type FormId = (typeof FORMS)[number]["id"] | "traced";
 
 export default function DrawingsPage() {
   const [type, setType] = useState<DrawingType>("full");
@@ -104,6 +105,15 @@ export default function DrawingsPage() {
   });
   const [extensionDepth, setExtensionDepth] = useState(0);
   const [form, setForm] = useState<FormId>("box");
+  /*
+   * A footprint handed over by the importer.
+   *
+   * A fifth form, and not in the picker: it is not a shape you
+   * choose, it is one that arrived, and offering "Traced" on a
+   * page with nothing traced would be a dead option on every
+   * other visit.
+   */
+  const [traced, setTraced] = useState<{ from: string; blocks: MassBlock[] } | null>(null);
   /* One bag of numbers for all four forms. They do not overlap
    * enough to be worth four states, and keeping the figures when
    * you switch back and forth is the behaviour anyone expects. */
@@ -169,6 +179,23 @@ export default function DrawingsPage() {
      */
     const fromUrl = new URLSearchParams(window.location.search).get("job");
     if (fromUrl) setJobId(fromUrl);
+
+    /* Left by the import page. Read once and cleared, so a shape
+     * traced last week does not quietly attach itself to a job
+     * typed in today. */
+    try {
+      const raw = window.localStorage.getItem("tm.architect.footprint");
+      if (raw) {
+        window.localStorage.removeItem("tm.architect.footprint");
+        const parsed = JSON.parse(raw) as { from?: string; blocks?: MassBlock[] };
+        if (parsed.blocks?.length) {
+          setTraced({ from: parsed.from ?? "an imported plan", blocks: parsed.blocks });
+          setForm("traced");
+        }
+      }
+    } catch {
+      /* A corrupt hand-over is not worth failing the page for. */
+    }
   }, []);
 
   const post = useCallback(
@@ -256,7 +283,9 @@ export default function DrawingsPage() {
        * range, and every form is built around them.
        */
       const blocks =
-        form === "outrigger"
+        form === "traced"
+          ? traced?.blocks
+          : form === "outrigger"
           ? withOutrigger(
               { widthM: house.widthM, depthM: house.depthM, storeys: house.storeys },
               {
@@ -368,7 +397,7 @@ export default function DrawingsPage() {
       setError(e instanceof Error ? e.message : "Could not produce the drawings.");
       setState("error");
     }
-  }, [type, detail, house, extensionDepth, form, shape, info, jobId]);
+  }, [type, detail, house, extensionDepth, form, shape, traced, info, jobId]);
 
   const download = useCallback((name: string, body: BlobPart, mime: string) => {
     const a = document.createElement("a");
@@ -737,13 +766,16 @@ export default function DrawingsPage() {
                     {f.label}
                   </option>
                 ))}
+                {traced && <option value="traced">Traced</option>}
               </select>
               <span className="mt-1 block text-xs text-on-surface-variant">
-                {FORMS.find((f) => f.id === form)!.note}
+                {form === "traced"
+                  ? `${traced!.blocks.length === 1 ? "One block" : `${traced!.blocks.length} blocks`} from ${traced!.from}`
+                  : FORMS.find((f) => f.id === form)!.note}
               </span>
             </label>
 
-            {form !== "box" && (
+            {form !== "box" && form !== "traced" && (
               <>
                 <label className="block">
                   <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
