@@ -25,6 +25,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ELEVATION_SIDES,
   buildDrawingPack,
   packSummary,
   reportLines,
@@ -32,29 +33,22 @@ import {
   type DrawingBrief,
   type DrawingPack,
   type DrawingType,
+  type ElevSetSide,
   type ElevSheetInfo,
   type HouseElevations,
 } from "@tm-designs/measure-core";
+import {
+  listRuns,
+  markSaved,
+  saveRun,
+  type StoredRun,
+} from "@/lib/runStore";
 
 const ENDPOINT_KEY = "tm.architect.endpoint";
 const SECRET_KEY = "tm.architect.secret";
-const RUNS_KEY = "tm.architect.runs";
 
 /** A job as the Apps Script endpoint returns it. */
 type Job = { jobId: string; client: string; address: string; status: string };
-
-/** What a past run leaves behind, so it can be found again. */
-type RunRecord = {
-  at: string;
-  project: string;
-  jobId: string;
-  type: DrawingType;
-  detail: DetailLevel;
-  summary: string;
-  passed: boolean;
-  files: number;
-  savedToJob: boolean;
-};
 
 const TYPES: { id: DrawingType; label: string; note: string }[] = [
   { id: "elevations", label: "Elevations", note: "Four views and a sheet" },
@@ -81,6 +75,17 @@ export default function DrawingsPage() {
     frontFaces: "S",
   });
   const [extensionDepth, setExtensionDepth] = useState(0);
+
+  /*
+   * Which drawings to issue.
+   *
+   * The whole set is always generated and checked — half the
+   * gates are about the four elevations agreeing with each other
+   * and cannot run on one view — so this decides what comes out,
+   * not what gets drawn.
+   */
+  const [sides, setSides] = useState<ElevSetSide[]>([...ELEVATION_SIDES]);
+  const [wantSheets, setWantSheets] = useState(true);
   const [info, setInfo] = useState<ElevSheetInfo>({
     project: "",
     title: "PROPOSED ELEVATIONS",
@@ -93,6 +98,8 @@ export default function DrawingsPage() {
   const [error, setError] = useState("");
   const [pack, setPack] = useState<DrawingPack | null>(null);
   const [shown, setShown] = useState(0);
+  /** A sheet from a past run, shown instead of the current pack. */
+  const [previewed, setPreviewed] = useState<{ label: string; svg: string } | null>(null);
   const [zoom, setZoom] = useState(1);
 
   const [endpoint, setEndpoint] = useState("");
@@ -101,16 +108,13 @@ export default function DrawingsPage() {
   const [jobId, setJobId] = useState("");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [saveNote, setSaveNote] = useState("");
-  const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [runs, setRuns] = useState<StoredRun[]>([]);
+  const [runId, setRunId] = useState("");
 
   useEffect(() => {
     setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
     setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
-    try {
-      setRuns(JSON.parse(window.localStorage.getItem(RUNS_KEY) ?? "[]"));
-    } catch {
-      setRuns([]);
-    }
+    void listRuns().then(setRuns);
   }, []);
 
   const post = useCallback(
@@ -183,13 +187,26 @@ export default function DrawingsPage() {
         house,
         extension: extensionDepth > 0 ? { depthM: extensionDepth } : undefined,
         info: { ...info, project: info.project.trim() || "Untitled site" },
+        only:
+          sides.length === ELEVATION_SIDES.length && wantSheets
+            ? undefined
+            : { elevations: sides, sheets: wantSheets },
       };
       const built = buildDrawingPack(brief);
+      setPreviewed(null);
       setPack(built);
       setShown(0);
       setState("done");
 
-      const record: RunRecord = {
+      /*
+       * Kept with its drawings, not just its description.
+       *
+       * A list that says a pack was made and cannot produce it
+       * is a list of things to regenerate and wonder about.
+       */
+      const id = `${Date.now()}`;
+      const record: StoredRun = {
+        id,
         at: new Date().toISOString(),
         project: brief.info.project,
         jobId,
@@ -197,14 +214,13 @@ export default function DrawingsPage() {
         detail,
         summary: packSummary(built),
         passed: built.report.passed,
-        files: built.files.length,
         savedToJob: false,
+        params: { ...house, extensionDepth, paper: info.paper, revision: info.revision },
+        files: built.files.map((f) => ({ name: f.name, kind: f.kind, body: f.body })),
       };
-      setRuns((prev) => {
-        const next = [record, ...prev].slice(0, 20);
-        window.localStorage.setItem(RUNS_KEY, JSON.stringify(next));
-        return next;
-      });
+      setRunId(id);
+      await saveRun(record);
+      setRuns(await listRuns());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not produce the drawings.");
       setState("error");
@@ -304,16 +320,15 @@ export default function DrawingsPage() {
       }
       setSaveNote(`${pack.files.length} files saved to the job`);
       setSaveState("saved");
-      setRuns((prev) => {
-        const next = prev.map((r, i) => (i === 0 ? { ...r, savedToJob: true } : r));
-        window.localStorage.setItem(RUNS_KEY, JSON.stringify(next));
-        return next;
-      });
+      if (runId) {
+        await markSaved(runId);
+        setRuns(await listRuns());
+      }
     } catch (e) {
       setSaveNote(e instanceof Error ? e.message : "Could not save to the job.");
       setSaveState("error");
     }
-  }, [pack, jobId, post]);
+  }, [pack, jobId, post, runId]);
 
   /** Everything with a drawing in it, for the preview switcher. */
   const views = useMemo(() => {
@@ -452,6 +467,62 @@ export default function DrawingsPage() {
           <p className="mt-2 text-xs text-on-surface-variant">
             {DETAILS.find((d) => d.id === detail)?.note}
           </p>
+
+          {/* Which drawings come out. The set is always generated
+              and checked — the gates about the four agreeing
+              cannot run on one view — so this is about what is
+              issued, not what is drawn. */}
+          {(type === "elevations" || type === "full") && (
+            <>
+              <p className="font-label mb-2 mt-5 text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                Elevations to issue
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {ELEVATION_SIDES.map((sd) => {
+                  const on = sides.includes(sd);
+                  return (
+                    <button
+                      key={sd}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() =>
+                        setSides((prev) =>
+                          on ? prev.filter((x) => x !== sd) : [...prev, sd],
+                        )
+                      }
+                      className={`rounded-full px-4 py-1.5 text-xs font-bold uppercase tracking-widest ${
+                        on
+                          ? "bg-primary text-on-primary"
+                          : "border border-outline-variant/40 text-on-surface-variant"
+                      }`}
+                    >
+                      {sd}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setSides([...ELEVATION_SIDES])}
+                  className="rounded-full border border-outline-variant/40 px-4 py-1.5 text-xs font-bold uppercase tracking-widest text-on-surface-variant"
+                >
+                  All four
+                </button>
+                <label className="ml-2 flex items-center gap-2 text-xs text-on-surface-variant">
+                  <input
+                    type="checkbox"
+                    checked={wantSheets}
+                    onChange={(e) => setWantSheets(e.target.checked)}
+                  />
+                  Combined sheets
+                </label>
+              </div>
+              {sides.length === 0 && (
+                <p className="mt-2 text-xs text-error">
+                  Pick at least one elevation, or turn the sheets on.
+                </p>
+              )}
+            </>
+          )}
 
           {/* ── The building ──────────────────────────────────── */}
           <div className="mt-6 grid gap-4 border-t border-outline-variant/20 pt-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -639,6 +710,24 @@ export default function DrawingsPage() {
           </section>
         )}
 
+        {previewed && (
+          <section className="rounded-xl border border-outline-variant/30 bg-surface-container-low p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm font-bold">{previewed.label} — from an earlier run</p>
+              <button
+                type="button"
+                onClick={() => setPreviewed(null)}
+                className="rounded-full border border-outline-variant/40 px-4 py-1.5 text-xs font-bold uppercase tracking-widest"
+              >
+                Close
+              </button>
+            </div>
+            <div className="mt-4 overflow-auto rounded-lg border border-outline-variant/20 bg-white">
+              <div dangerouslySetInnerHTML={{ __html: previewed.svg }} />
+            </div>
+          </section>
+        )}
+
         {/* ── Preview and downloads ──────────────────────────── */}
         {pack && current && (
           <section className="rounded-xl border border-outline-variant/30 bg-surface-container-low p-5">
@@ -764,7 +853,7 @@ export default function DrawingsPage() {
             </p>
             <ul className="mt-3 space-y-2 text-xs">
               {runs.map((r) => (
-                <li key={r.at} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <li key={r.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                   <span className="tabular-nums text-on-surface-variant">
                     {new Date(r.at).toLocaleString()}
                   </span>
@@ -773,15 +862,40 @@ export default function DrawingsPage() {
                     {r.type} · {r.detail}
                   </span>
                   <span className={r.passed ? "text-primary" : "text-error"}>{r.summary}</span>
-                  {r.savedToJob && (
-                    <span className="text-primary">saved to the job</span>
-                  )}
+                  {r.savedToJob && <span className="text-primary">in Drive</span>}
+                  {/* The drawings themselves are kept, so a past
+                      run can be handed over without being made
+                      again and wondered about. */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      for (const f of r.files) download(f.name, f.body, mimeFor(f.kind));
+                    }}
+                    className="rounded-full border border-outline-variant/40 px-3 py-0.5 text-[10px] font-bold uppercase tracking-widest"
+                  >
+                    Download {r.files.length}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sheet =
+                        r.files.find((f) => /sheet\.svg$/.test(f.name)) ??
+                        r.files.find((f) => f.kind === "svg");
+                      if (sheet) {
+                        setPack(null);
+                        setPreviewed({ label: r.project, svg: sheet.body });
+                      }
+                    }}
+                    className="rounded-full border border-outline-variant/40 px-3 py-0.5 text-[10px] font-bold uppercase tracking-widest"
+                  >
+                    View
+                  </button>
                 </li>
               ))}
             </ul>
             <p className="mt-3 text-xs text-on-surface-variant">
-              A run saved to a job keeps its files in Drive; this list is a record of
-              what was produced, not the drawings themselves.
+              Kept on this machine, ten runs deep. The copy saved to a job lives in
+              Drive and is the one the next person will find.
             </p>
           </section>
         )}

@@ -349,7 +349,14 @@ function drawOpening(o: FpOpening, w: FpWall): Row[] {
 
 /* ── Stairs ─────────────────────────────────────────────────────── */
 
-function drawStairs(s: FloorPlan["stairs"][number]): Row[] {
+/*
+ * The flight's label scales with the rest of the drawing.
+ *
+ * It was fixed at the base size, so on a sheet where every other
+ * label grew a quarter the UP sat noticeably smaller — and it is
+ * the one that says whether the stair goes up or down.
+ */
+function drawStairs(s: FloorPlan["stairs"][number], tScale = 1): Row[] {
   const out: Row[] = [];
   const vertical = s.direction === "up-north" || s.direction === "up-south";
   const w = vertical ? s.widthM : s.lengthM;
@@ -418,7 +425,7 @@ function drawStairs(s: FloorPlan["stairs"][number]): Row[] {
       line("A-ANNO-HATC", tail, head),
       line("A-ANNO-HATC", head, { x: head.x - dir * 0.2, z: head.z - 0.11 }),
       line("A-ANNO-HATC", head, { x: head.x - dir * 0.2, z: head.z + 0.11 }),
-      text("A-ANNO-TEXT", { x: tail.x - dir * 0.34, z: cz - 0.1 }, MIN_TEXT, label),
+      text("A-ANNO-TEXT", { x: tail.x - dir * 0.34, z: cz - 0.1 }, MIN_TEXT * tScale, label),
     );
   }
   return out;
@@ -507,7 +514,7 @@ export function buildFloorPlanView(
     const w = plan.walls[o.wall];
     if (w) out.push(...drawOpening(o, w));
   }
-  for (const s of plan.stairs) out.push(...drawStairs(s));
+  for (const s of plan.stairs) out.push(...drawStairs(s, tScale));
 
   /*
    * Room names with their areas under them.

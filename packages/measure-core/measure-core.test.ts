@@ -80,7 +80,11 @@ import {
 } from "./src/elevationSet.ts";
 import { buildElevationSheet, titleBlockRows } from "./src/elevationTitleBlock.ts";
 import { commonExtent } from "./src/dxfPreview.ts";
-import { checkElevations, reportLines } from "./src/elevationChecks.ts";
+import {
+  checkElevations,
+  checkRasterLegibility,
+  reportLines,
+} from "./src/elevationChecks.ts";
 import {
   buildDrawingPack,
   headlineSvg,
@@ -6634,9 +6638,20 @@ test("a pack has one verdict over both sets of gates", () => {
   // Both families ran, and they are told apart in the report.
   assert.ok(full.report.results.some((r) => r.id.startsWith("Elevations:")));
   assert.ok(full.report.results.some((r) => r.id.startsWith("Plans:")));
+  /*
+   * Gates that belong to one family say which; the raster check
+   * is about the pack as a whole — it looks at every sheet — so
+   * it carries no prefix.
+   */
+  const PACK_WIDE = ["raster"];
   for (const r of full.report.results) {
+    if (PACK_WIDE.includes(r.id)) continue;
     assert.match(r.title, /^(Elevations|Plans) — /, `${r.id} is not attributed`);
   }
+  assert.ok(
+    full.report.results.some((r) => r.id === "raster"),
+    "the raster check did not run",
+  );
   // Ids stay unique once prefixed, so the dashboard can key on them.
   const ids = full.report.results.map((r) => r.id);
   assert.equal(new Set(ids).size, ids.length);
@@ -6863,5 +6878,107 @@ test("one scale-bar convention across every drawing in a pack", () => {
       // The old convention is gone from both generators.
       assert.ok(!values.includes("metres"), `${detail}: the old label survived`);
     }
+  }
+});
+
+test("asking for one view still checks all four", () => {
+  /*
+   * Half the elevation gates are about the set agreeing with
+   * itself — one ridge, one set of levels, one scale. Filtering
+   * before the checks would quietly skip them, so the set is
+   * always drawn and checked and the filter decides what is
+   * issued.
+   */
+  const one = buildDrawingPack({
+    type: "elevations",
+    house: BRIEF_HOUSE,
+    info: BRIEF_INFO,
+    only: { elevations: ["front"], sheets: false },
+  });
+  const all = buildDrawingPack({ type: "elevations", house: BRIEF_HOUSE, info: BRIEF_INFO });
+
+  // Same gates ran on both.
+  assert.deepEqual(
+    one.report.results.map((r) => r.id),
+    all.report.results.map((r) => r.id),
+  );
+  // But only the front elevation came out, with its report.
+  const drawings = one.files.filter((f) => f.kind !== "txt").map((f) => f.name);
+  assert.deepEqual(drawings.sort(), ["front-elevation.dxf", "front-elevation.svg"]);
+  assert.ok(one.files.some((f) => f.kind === "txt"), "the report should still come");
+  // And the bytes are the ones the full pack would have given.
+  for (const f of one.files.filter((x) => x.kind !== "txt")) {
+    assert.equal(f.body, all.files.find((x) => x.name === f.name)!.body);
+  }
+
+  // Sheets on their own, and plans picked by name.
+  const sheetsOnly = buildDrawingPack({
+    type: "elevations",
+    house: BRIEF_HOUSE,
+    info: BRIEF_INFO,
+    only: { elevations: [], sheets: true },
+  });
+  assert.deepEqual(
+    sheetsOnly.files.filter((f) => f.kind !== "txt").map((f) => f.name).sort(),
+    ["elevations-sheet.dxf", "elevations-sheet.svg"],
+  );
+  const groundOnly = buildDrawingPack({
+    type: "plans",
+    house: BRIEF_HOUSE,
+    extension: { depthM: 3.5 },
+    info: BRIEF_INFO,
+    only: { plans: ["ground"], sheets: false },
+  });
+  const names = groundOnly.files.filter((f) => f.kind !== "txt").map((f) => f.name);
+  assert.ok(names.every((n) => n.includes("ground")), names.join(", "));
+  assert.ok(names.some((n) => n.startsWith("proposed-ground")), "proposed is a ground plan");
+});
+
+test("the smallest text on a sheet survives being rasterised", () => {
+  /*
+   * Found by eye three times, from three causes. The SVG carries
+   * the pixel box and the units it covers, so this is arithmetic
+   * rather than a look at a PNG.
+   */
+  for (const type of ["elevations", "plans", "full"] as const) {
+    const pack = buildDrawingPack({
+      type,
+      house: BRIEF_HOUSE,
+      extension: { depthM: 3.5 },
+      info: BRIEF_INFO,
+    });
+    const raster = pack.report.results.find((r) => r.id === "raster")!;
+    assert.ok(raster, `${type}: the raster check did not run`);
+    assert.ok(raster.passed, raster.problems.join("\n"));
+  }
+
+  // It fails when the box is too small for the text in it.
+  const tiny = dxfToSvg(elevationDxf(elevationSpecs(HOUSE).front), {
+    width: 120,
+    height: 120,
+    theme: "paper",
+  });
+  const r = checkRasterLegibility([
+    { name: "tiny", svg: tiny, dxf: elevationDxf(elevationSpecs(HOUSE).front) },
+  ]);
+  assert.ok(!r.passed, "a 120 px sheet should fail");
+  assert.match(r.problems[0], /renders [\d.]+ px tall/);
+});
+
+test("a sheet's vector box is bound by the longest edge", () => {
+  /*
+   * The box used to be taken as a shape, so a portrait sheet
+   * asked for in a landscape box was letterboxed and a raster of
+   * it spent its pixels on margin.
+   */
+  const pack = buildDrawingPack({ type: "full", house: BRIEF_HOUSE, info: BRIEF_INFO });
+  for (const svg of [pack.elevations!.sheet.svg, pack.plans!.sheet.svg]) {
+    const w = Number(/<svg[^>]*\swidth="([\d.]+)"/.exec(svg)![1]);
+    const h = Number(/<svg[^>]*\sheight="([\d.]+)"/.exec(svg)![1]);
+    const [, , vw, vh] = /viewBox="([^"]+)"/.exec(svg)![1].split(" ").map(Number);
+    // The box matches the drawing's shape, within a pixel.
+    assert.ok(Math.abs(w / h - vw / vh) < 0.01, `box ${w}x${h} vs content ${vw}x${vh}`);
+    // And neither edge is over the budget.
+    assert.ok(Math.max(w, h) <= 3600 + 1, `${w}x${h} is over the bound`);
   }
 });

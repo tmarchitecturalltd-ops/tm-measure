@@ -45,7 +45,12 @@ import {
 } from "./floorPlanModel.ts";
 import { buildFloorPlanView, buildPlanSheet, floorPlanDxf } from "./floorPlanSheet.ts";
 import { checkFloorPlans } from "./floorPlanChecks.ts";
-import { reportLines, type CheckReport, type CheckResult } from "./elevationChecks.ts";
+import {
+  checkRasterLegibility,
+  reportLines,
+  type CheckReport,
+  type CheckResult,
+} from "./elevationChecks.ts";
 import { commonExtent, dxfToSvg } from "./dxfPreview.ts";
 
 export type DrawingType = "elevations" | "plans" | "full";
@@ -77,6 +82,26 @@ export type DrawingBrief = {
    * either sheet can be named outright.
    */
   numbers?: { elevations?: string; plans?: string };
+  /**
+   * Which drawings end up in the pack's files.
+   *
+   * ── Why everything is still generated ─────────────────────
+   *
+   * Asking for one elevation does not mean drawing one. Half
+   * the gates are about the four agreeing with each other —
+   * one ridge, one set of levels, one scale — and they cannot
+   * run on a single view. So the set is always produced and
+   * checked, and this decides what is offered to download.
+   *
+   * Omit it for everything, which is the normal case.
+   */
+  only?: {
+    elevations?: ElevSetSide[];
+    /** Plan names, or the name fragments "ground" / "proposed". */
+    plans?: string[];
+    /** False to leave the combined sheets out. */
+    sheets?: boolean;
+  };
 };
 
 export type PackFile = {
@@ -120,6 +145,22 @@ export function sheetNumber(
     .replace(/[-_\s]+$/, "");
   return `${root || "TM-000"}-${code}-${String(sequence).padStart(2, "0")}`;
 }
+
+/**
+ * ── How big the vector boxes are ──────────────────────────────────
+ *
+ * Square bounds rather than a landscape box, because the box is a
+ * limit on the longest edge now and a portrait sheet asked for in
+ * a wide one collapses: the four-view elevations sheet is taller
+ * than it is wide, and at 1700 x 1200 it came out 733 px across,
+ * which put the title block's contact line under five pixels tall
+ * on any raster of it.
+ *
+ * These cost nothing in the vector — two numbers in the header —
+ * and they set the resolution of every PNG made from it.
+ */
+const SHEET_BOX = { width: 3600, height: 3600 };
+const VIEW_BOX = { width: 1800, height: 1800 };
 
 const slug = (s: string) =>
   s
@@ -228,8 +269,7 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
       name: p.name,
       dxf: dxfs[i],
       svg: dxfToSvg(dxfs[i], {
-        width: 1200,
-        height: 900,
+        ...VIEW_BOX,
         theme: "paper",
         viewExtent,
       }),
@@ -257,7 +297,7 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
     });
     const sheet = {
       dxf: sheetDxf,
-      svg: dxfToSvg(sheetDxf, { width: 1800, height: 1100, theme: "paper" }),
+      svg: dxfToSvg(sheetDxf, { ...SHEET_BOX, theme: "paper" }),
     };
     files.push(
       { name: "floor-plans-sheet.dxf", kind: "dxf", body: sheet.dxf, label: "Floor plans sheet" },
@@ -268,7 +308,60 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
     parts.push({ prefix: "Plans", report: checkFloorPlans(plans, dxfs) });
   }
 
+  /*
+   * Checked on everything, issued as asked.
+   *
+   * The filter runs after the gates, never before: a pack where
+   * only the front elevation was wanted is still a pack whose
+   * four views have to agree, and dropping three of them before
+   * checking would quietly skip the gate that notices when they
+   * do not.
+   */
+  if (brief.only) {
+    const wantSides = brief.only.elevations;
+    const wantPlans = brief.only.plans?.map((p) => p.toLowerCase());
+    const wantSheets = brief.only.sheets ?? true;
+
+    pack.files = files.filter((f) => {
+      if (f.kind === "txt") return true;
+      const base = f.name.replace(/\.(dxf|svg)$/, "");
+      if (base.endsWith("-sheet")) return wantSheets;
+      if (base.endsWith("-elevation")) {
+        if (!wantSides) return true;
+        return wantSides.some((s) => base === `${s}-elevation`);
+      }
+      if (!wantPlans) return true;
+      return wantPlans.some((p) => base.includes(p));
+    });
+  }
+
+  /*
+   * Everything that will be looked at as a picture, checked as
+   * one. The sheets are where it matters — they carry the title
+   * block, and the title block carries the smallest text on the
+   * drawing.
+   */
+  const rasterSubjects: { name: string; svg: string; dxf: string }[] = [];
+  if (pack.elevations) {
+    rasterSubjects.push({
+      name: "elevations sheet",
+      svg: pack.elevations.sheet.svg,
+      dxf: pack.elevations.sheet.dxf,
+    });
+  }
+  if (pack.plans) {
+    rasterSubjects.push({
+      name: "plans sheet",
+      svg: pack.plans.sheet.svg,
+      dxf: pack.plans.sheet.dxf,
+    });
+  }
+  const raster = checkRasterLegibility(rasterSubjects);
+
   pack.report = merge(parts);
+  pack.report.results.push(raster);
+  if (!raster.passed) pack.report.failures.push(raster);
+  pack.report.passed = pack.report.failures.length === 0;
 
   /*
    * The report travels with the drawings.
@@ -277,7 +370,12 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
    * look at while working out why, and the report beside it says
    * plainly that it is not to be issued.
    */
-  files.push({
+  /*
+   * Pushed onto the filtered list, not the one it was built
+   * from: a pack asking for one view still gets its report,
+   * and the count in it is of the files actually issued.
+   */
+  pack.files.push({
     name: "check-report.txt",
     kind: "txt",
     label: "Validation report",
@@ -285,7 +383,7 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
       [
         brief.info.project || "Untitled site",
         `${brief.type} — ${detail}`,
-        `${files.length} drawing files`,
+        `${pack.files.length} drawing files`,
         "",
         ...reportLines(pack.report),
       ].join("\n") + "\n",

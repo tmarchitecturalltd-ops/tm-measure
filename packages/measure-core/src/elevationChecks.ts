@@ -371,6 +371,57 @@ function checkTitleBlock(sheet: CheckSubject | null): CheckResult {
 }
 
 /**
+ * The smallest text survives being rasterised.
+ *
+ * ── Why this is worth a gate ─────────────────────────────────────
+ *
+ * A sheet is vector and perfect, and then somebody drops the PNG
+ * into an email and the contact line under the practice name
+ * closes into a bar. That has now happened from three different
+ * causes: a pen that scaled with the sheet rather than the letter,
+ * an SVG box that letterboxed a portrait drawing so a raster spent
+ * its pixels on margin, and text sized as though it were ordinary
+ * when it is the smallest string on the page. Each was found by
+ * eye, which is not a method.
+ *
+ * It does not need rasterising to catch. The SVG carries both the
+ * pixel box and the drawing units it covers, so the pixel height
+ * of any piece of text is arithmetic — and a stroked letter needs
+ * about seven pixels before its counters start to fill in.
+ */
+export function checkRasterLegibility(
+  subjects: { name: string; svg: string; dxf: string }[],
+  minPx = 7,
+): CheckResult {
+  const problems: string[] = [];
+  for (const { name, svg, dxf } of subjects) {
+    const box = /viewBox="([^"]+)"/.exec(svg);
+    const wAttr = /<svg[^>]*\swidth="([\d.]+)"/.exec(svg);
+    if (!box || !wAttr) {
+      problems.push(`${name}: the SVG has no box to measure`);
+      continue;
+    }
+    const units = Number(box[1].split(" ")[2]);
+    const pxPerUnit = Number(wAttr[1]) / units;
+    const texts = parseDxf(dxf).texts;
+    if (!texts.length) continue;
+    const smallest = texts.reduce((a, b) => (a.h < b.h ? a : b));
+    const px = smallest.h * pxPerUnit;
+    if (px < minPx) {
+      problems.push(
+        `${name}: "${smallest.value}" renders ${px.toFixed(1)} px tall, under ${minPx}`,
+      );
+    }
+  }
+  return {
+    id: "raster",
+    title: "The smallest text survives being rasterised",
+    passed: !problems.length,
+    problems,
+  };
+}
+
+/**
  * Run every gate over a pack of drawings.
  *
  * `sheet` is optional because a single view can be checked on its

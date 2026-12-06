@@ -370,8 +370,10 @@ export function buildElevationPack(
       spec: specs[side],
       dxf: dxfs[side],
       svg: dxfToSvg(dxfs[side], {
-        width: 1400,
-        height: 900,
+        // Square bound: the box limits the longest edge, so a
+        // landscape one would squeeze a tall drawing.
+        width: 1800,
+        height: 1800,
         theme: "paper",
         viewExtent,
       }),
@@ -384,7 +386,7 @@ export function buildElevationPack(
   );
   const sheet = {
     dxf: sheetDxf,
-    svg: dxfToSvg(sheetDxf, { width: 1700, height: 1200, theme: "paper" }),
+    svg: dxfToSvg(sheetDxf, { width: 3600, height: 3600, theme: "paper" }),
   };
 
   const report = checkElevations(
