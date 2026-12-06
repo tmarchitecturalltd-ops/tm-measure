@@ -161,7 +161,20 @@ export default function DrawingsPage() {
      block wants and what somebody would otherwise retype. */
   useEffect(() => {
     const job = jobs.find((j) => j.jobId === jobId);
-    if (job?.address) setInfo((v) => ({ ...v, project: job.address }));
+    if (!job) return;
+    /*
+     * An address, a client, or the job number -- in that order,
+     * and never nothing.
+     *
+     * Sheets were going out with "Untitled site" in the title
+     * block because the fill only fired when the job had an
+     * address on it, and a job made from a subject line with no
+     * postcode in it often has not got one. A drawing number with
+     * no project against it is the one field on a title block that
+     * has to be right, since it is what the sheet is filed under.
+     */
+    const name = job.address || job.client || job.jobId;
+    if (name) setInfo((v) => ({ ...v, project: name }));
   }, [jobId, jobs]);
 
   const set = useCallback(

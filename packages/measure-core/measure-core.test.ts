@@ -5990,12 +5990,16 @@ test("plain mode drops everything that describes the building", () => {
       textsOf(plain.rows).some((t) => /^(1000|2000|5000|10000|20000|50000)$/.test(t)),
       `${side}: the bar has no length on it`,
     );
-    // Services.
+    /*
+     * Services: the names go, the pipes stay.
+     *
+     * This used to assert that A-ELEV-SERV was empty, which is
+     * how plain elevations came to be issued with no rainwater
+     * goods on them at all. A downpipe is part of the house. The
+     * three letters spelling RWP are lettering, and go with the
+     * rest of it.
+     */
     assert.ok(!/RWP|SVP|Boiler/.test(texts), `${side}: a service label survived`);
-    assert.ok(
-      !plain.rows.some((r) => r.includes("A-ELEV-SERV")),
-      `${side}: service geometry survived`,
-    );
     /*
      * The only thing left on the dimension layer is the scale
      * bar: no chain lines, no datum dashes, no tick marks from
@@ -6084,12 +6088,19 @@ test("the plain roof still reads as a roof", () => {
     }
     assert.ok(reach >= spec.widthM + o - 0.001, `${side}: the base stops at ${reach}`);
 
-    // ── A fascia under it, and no gutter.
+    /*
+     * ── A fascia under it, and a gutter hung off that ────────
+     *
+     * This asserted the gutter was gone, which is how the plain
+     * elevation came to be a house with no rainwater goods on it.
+     * A gutter is part of the building; the tile courses it used
+     * to leave with are draughting.
+     */
     const inEaves = horizontals.filter((l) => l.y0 < eaves - 0.001 && l.y0 > eaves - 0.35);
-    assert.equal(inEaves.length, 1, `${side}: ${inEaves.length} lines in the eaves zone`);
+    assert.equal(inEaves.length, 2, `${side}: ${inEaves.length} lines in the eaves zone`);
     assert.ok(
-      !horizontals.some((l) => Math.abs(l.y0 - (eaves - 0.265)) < 0.01),
-      `${side}: the gutter survived`,
+      horizontals.some((l) => Math.abs(l.y0 - (eaves - 0.245)) < 0.01),
+      `${side}: no gutter under the fascia`,
     );
 
     /*
@@ -6399,9 +6410,18 @@ test("detail level decides what the doors carry", () => {
   const plain = count("plain");
   const detailed = count("detailed");
 
-  // Modern is the barest, detailed the busiest.
-  assert.ok(modern < plain, `modern ${modern} vs plain ${plain}`);
-  assert.ok(plain < detailed, `plain ${plain} vs detailed ${detailed}`);
+  /*
+   * Plain is the barest, detailed the busiest, modern between.
+   *
+   * Modern used to come out below plain, because the one flag
+   * that stripped the draughting stripped the figured dimensions
+   * with it and plain kept a few stock details modern did not.
+   * Now the three levels add rather than swap: plain is the
+   * building, modern adds the figures, detailed adds the
+   * draughting.
+   */
+  assert.ok(plain < modern, `plain ${plain} vs modern ${modern}`);
+  assert.ok(modern < detailed, `modern ${modern} vs detailed ${detailed}`);
 
   // Modern keeps the opening and loses the planks and the arch.
   const m = buildElevationView(garageFrontElevation({ detailLevel: "modern" })).rows;
@@ -6410,6 +6430,14 @@ test("detail level decides what the doors carry", () => {
     rows.filter((r) => {
       if (!r.startsWith("0\nLINE")) return false;
       const p = r.split("\n");
+      /*
+       * Joinery only. Modern now carries the figured dimensions,
+       * and a datum line runs the width of the drawing -- through
+       * the doors along with everything else. Thirty of those
+       * counted as planks on the door face, which is a question
+       * about the dimension layer and not about the door.
+       */
+      if (/A-ELEV-(DIMS|ANNO)/.test(r)) return false;
       /*
        * Lines have a direction, so a full-width line drawn
        * right to left has its larger x first. Comparing the

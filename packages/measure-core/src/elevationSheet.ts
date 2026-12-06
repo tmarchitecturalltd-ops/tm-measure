@@ -874,6 +874,30 @@ export function buildElevationView(spec: ElevationSpec): {
   const detail =
     spec.detailLevel ?? (spec.plain === true ? "plain" : "detailed");
   const plain = detail !== "detailed";
+
+  /*
+   * ── Fabric, figures and draughting ───────────────────────────
+   *
+   * One flag used to decide everything, so "draw it plainly" also
+   * meant "leave the rainwater goods off". A house has gutters and
+   * downpipes whether or not the drawing is hatched; an elevation
+   * issued without them is not a plain drawing, it is a wrong one,
+   * and no LPA would take it. Three different questions were being
+   * answered by one boolean:
+   *
+   *   • fabric      -- gutters, fascia, downpipes. Parts of the
+   *                    building. Always drawn.
+   *   • figures     -- dimension chains, datums, levels, the scale
+   *                    bar. What makes it a drawing rather than a
+   *                    picture. Off only on the plainest setting,
+   *                    which exists for showing a client massing.
+   *   • draughting  -- tile courses, brick hatching, cill and
+   *                    lintel detail. Taste, and what Charlie
+   *                    meant by "the more modern the building the
+   *                    less details". Detailed only.
+   */
+  const rainwater = true;
+  const figures = detail !== "plain";
   const simpleRoof = spec.simpleRoof ?? plain;
 
   /*
@@ -999,10 +1023,26 @@ export function buildElevationView(spec: ElevationSpec): {
      */
     out.push(
       line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]),
-      // The fascia under the roof edge: one board, not a gutter.
+      // The fascia under the roof edge.
       line("A-ELEV-ROOF", [-o, spec.eavesM - mm(180)], [W + o, spec.eavesM - mm(180)]),
       line("A-ELEV-ROOF", [-o, spec.eavesM], [-o, spec.eavesM - mm(180)]),
       line("A-ELEV-ROOF", [W + o, spec.eavesM], [W + o, spec.eavesM - mm(180)]),
+      /*
+       * And the gutter hung off it.
+       *
+       * The comment here used to read "one board, not a gutter",
+       * which was the whole trouble: the house lost its rainwater
+       * goods because the drawing was being drawn plainly. One
+       * line below the fascia, closed at each end -- the profile
+       * without the section through it.
+       */
+      ...(rainwater
+        ? [
+            line("A-ELEV-ROOF", [-o, spec.eavesM - mm(245)], [W + o, spec.eavesM - mm(245)]),
+            line("A-ELEV-ROOF", [-o, spec.eavesM - mm(180)], [-o, spec.eavesM - mm(245)]),
+            line("A-ELEV-ROOF", [W + o, spec.eavesM - mm(180)], [W + o, spec.eavesM - mm(245)]),
+          ]
+        : []),
     );
     if (ridge > spec.eavesM) {
       if (view === "eaves-side") {
@@ -1224,11 +1264,12 @@ export function buildElevationView(spec: ElevationSpec): {
   /*
    * ── Rainwater goods and services ───────────────────────────
    *
-   * Off in plain mode with the gutters they hang from: a
-   * downpipe with no gutter at the top of it is a pipe to
-   * nowhere, and the point of the plain drawing is the massing.
+   * On at every level now. A downpipe with no gutter at the top
+   * of it is a pipe to nowhere, which is why these used to go off
+   * together -- but the answer was to keep the gutter, not to drop
+   * both. They are on the building.
    */
-  for (const x of plain ? [] : (spec.rwpAt ?? [])) {
+  for (const x of rainwater ? (spec.rwpAt ?? []) : []) {
     /*
      * ── A downpipe that cannot be read as a wall line ───────────
      *
@@ -1276,11 +1317,17 @@ export function buildElevationView(spec: ElevationSpec): {
      * A downpipe sits a few hundred millimetres in from the corner,
      * so a label always written to its right runs into the
      * brickwork on the right-hand pipe and is unreadable.
+     *
+     * The pipe itself is fabric and is drawn at every level; the
+     * three letters naming it are annotation, and go with the rest
+     * of the lettering when the drawing is meant to be plain.
      */
-    const nearRight = x > W / 2;
-    const lx = nearRight ? x - 0.62 : x + 0.22;
-    out.push(text("A-ELEV-ANNO", [lx, 0.6], MIN_TEXT, "RWP"));
-    labelHole(lx, 0.6, 3);
+    if (figures) {
+      const nearRight = x > W / 2;
+      const lx = nearRight ? x - 0.62 : x + 0.22;
+      out.push(text("A-ELEV-ANNO", [lx, 0.6], MIN_TEXT, "RWP"));
+      labelHole(lx, 0.6, 3);
+    }
   }
   if (spec.svpAt != null && !plain) {
     /*
@@ -1377,7 +1424,7 @@ export function buildElevationView(spec: ElevationSpec): {
    * and the view is not mostly empty paper.
    */
   let chainX = W + 0.6;
-  if (!plain) {
+  if (figures) {
     /*
      * ── Datum lines and level markers, right-hand side ─────────────
      *
@@ -1670,7 +1717,7 @@ export function buildElevationView(spec: ElevationSpec): {
    * contradiction on the face of the drawing — the sort a checker
    * has to stop and resolve.
    */
-  if (spec.scaleNote !== false && !plain) {
+  if (spec.scaleNote !== false && figures) {
     out.push(text("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, spec.scaleNote ?? "1:100 @ A3"));
   }
   /*
