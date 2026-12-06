@@ -7627,7 +7627,7 @@ test("a hipped roof seen from the eaves side is a trapezoid", () => {
   const spec = garageFrontElevation({
     widthM: 9.6,
     depthM: 6,
-    doorCount: 3,
+    doors: 3,
     doorHeightM: 2.25,
   });
   const { rows } = buildElevationView(spec);
@@ -7641,7 +7641,7 @@ test("a hipped roof seen from the eaves side is a trapezoid", () => {
   assert.ok(rows.length > 0);
 
   const eaves = spec.eavesM * 1000;
-  const ridge = spec.ridgeM * 1000;
+  const ridge = (spec.ridgeM ?? 0) * 1000;
 
   // No vertical line between eaves and ridge: a hip has no verge,
   // and the pair that used to be there turned the roof into a box.
