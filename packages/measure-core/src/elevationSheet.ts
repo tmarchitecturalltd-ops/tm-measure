@@ -176,7 +176,7 @@ export type ElevationSpec = {
    * rear extension, a side extension, an outrigger or a porch,
    * and it does not pretend to be a general massing model.
    */
-  wing?: {
+  wings?: {
     /** Across the face, in the same metres as the openings. */
     u0: number;
     u1: number;
@@ -195,7 +195,7 @@ export type ElevationSpec = {
     openings?: ElevSheetOpening[];
     /** PROPOSED, EXISTING … written under it when there is room. */
     label?: string;
-  };
+  }[];
   /**
    * The span the roof pitches over, where it is not this face.
    *
@@ -1253,11 +1253,11 @@ export function buildElevationView(spec: ElevationSpec): {
    * should show there is the junction, not a vanished window.
    * Removing it would hide a clash that someone needs to see.
    */
-  const hiddenByWing = (op: ElevSheetOpening): boolean => {
-    const w = spec.wing;
-    if (!w) return false;
-    return op.u0 >= w.u0 - 1e-6 && op.u1 <= w.u1 + 1e-6 && op.headM <= w.eavesM + 1e-6;
-  };
+  const hiddenByWing = (op: ElevSheetOpening): boolean =>
+    (spec.wings ?? []).some(
+      (w) =>
+        op.u0 >= w.u0 - 1e-6 && op.u1 <= w.u1 + 1e-6 && op.headM <= w.eavesM + 1e-6,
+    );
   for (const op of spec.openings) {
     if (hiddenByWing(op)) continue;
     out.push(...opening({ ...op, plain, detail }));
@@ -1280,8 +1280,15 @@ export function buildElevationView(spec: ElevationSpec): {
    * drawing that measures it twice invites the two figures to
    * disagree.
    */
-  const wing = spec.wing;
-  if (wing && wing.u1 > wing.u0 && wing.eavesM > 0) {
+  /*
+   * Several, because an articulated house shows more than one
+   * block on a face: an outrigger with a lean-to against it is
+   * two, and a front gable beside a bay is two more. They are
+   * drawn in the order given, which the projection sorts so the
+   * nearest comes last -- see massToElevations.
+   */
+  for (const wing of spec.wings ?? []) {
+    if (!(wing.u1 > wing.u0 && wing.eavesM > 0)) continue;
     const wEaves = wing.eavesM;
     const wRidge = wing.ridgeM ?? wEaves;
     const wRoof = wing.roof ?? (wRidge > wEaves ? "gable" : "flat");
@@ -1467,10 +1474,9 @@ export function buildElevationView(spec: ElevationSpec): {
      * The shoe turns out over whatever it lands on, so that is
      * drawn at the same level rather than at the ground.
      */
-    const onWing =
-      spec.wing && x > spec.wing.u0 - 0.1 && x < spec.wing.u1 + 0.1
-        ? spec.wing.eavesM
-        : 0;
+    const onWing = (spec.wings ?? [])
+      .filter((w) => x > w.u0 - 0.1 && x < w.u1 + 0.1)
+      .reduce((h, w) => Math.max(h, w.eavesM), 0);
     const foot = onWing > 0 ? onWing + 0.12 : 0.3;
     const bore = mm(68);
     out.push(

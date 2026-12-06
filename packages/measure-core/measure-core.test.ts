@@ -17,6 +17,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
+import {
+  principal,
+  project,
+  ridgeOf,
+  viewDepth,
+  viewWidth,
+  wingsFor,
+  withFrontGable,
+  withOutrigger,
+  withSideExtension,
+} from "./src/massing.ts";
 
 import {
   projectTapToFloor,
@@ -7837,20 +7848,20 @@ test("the extension lands on the right faces, and not on the front", () => {
   const specs = elevationSpecs({ ...HOUSE, extension: { depthM: 3.5, widthM: 6, offsetM: 1.2, roof: "lean-to" } });
 
   // Hidden behind the house.
-  assert.equal(specs.front.wing, undefined);
+  assert.equal(specs.front.wings?.length ?? 0, 0);
 
   // Across the back, at its own width -- and mirrored, because a
   // rear elevation is drawn looking at the back of the house, so
   // the offset from the west wall is on the right of the sheet.
-  const rear = specs.rear.wing!;
+  const rear = specs.rear.wings![0];
   assert.ok(rear, "no wing on the rear");
   assert.equal(+(rear.u1 - rear.u0).toFixed(2), 6);
   assert.equal(+rear.u0.toFixed(2), +(HOUSE.widthM - 1.2 - 6).toFixed(2));
 
   // Along the flanks: the last 3.5 m of the view, at opposite
   // ends, because the two sides are mirror images of each other.
-  const left = specs.left.wing!;
-  const right = specs.right.wing!;
+  const left = specs.left.wings![0];
+  const right = specs.right.wings![0];
   assert.equal(+(left.u1 - left.u0).toFixed(2), 3.5);
   assert.equal(+left.u1.toFixed(2), HOUSE.depthM);
   assert.equal(+right.u0.toFixed(2), 0);
@@ -7927,7 +7938,7 @@ test("a downpipe does not run through the extension", () => {
     extension: { depthM: 3.5, widthM: 8.4, offsetM: 0 },
   });
   const { rows } = buildElevationView({ ...specs.rear, plain: true });
-  const wingEaves = specs.rear.wing!.eavesM * 1000;
+  const wingEaves = specs.rear.wings![0].eavesM * 1000;
 
   const verticals = rows
     .filter((r) => r.startsWith("0\nLINE") && r.includes("A-ELEV-SERV"))
@@ -8042,4 +8053,169 @@ test("both states are checked, and the pack fails if either does", () => {
   }
   const ids = pack.report.results.map((r) => r.id);
   assert.equal(new Set(ids).size, ids.length, "two checks share an id");
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * Massing: a building as blocks
+ *
+ * Every mirroring question here comes back to one paragraph in
+ * massing.ts -- x across the front from the west corner, z away
+ * from the viewer -- and every mistake I made came from not
+ * keeping it in front of me.
+ * ──────────────────────────────────────────────────────────────── */
+
+const SEMI = {
+  storeyHeightM: 2.5,
+  pitchDeg: 35,
+  blocks: withOutrigger(
+    { widthM: 6, depthM: 7, storeys: 2 },
+    { widthM: 2.8, depthM: 4, storeys: 2, side: "left" as const },
+  ),
+};
+
+test("an outrigger is an L, the right way round", () => {
+  const [main, out] = SEMI.blocks;
+  assert.equal(main.x1 - main.x0, 6);
+  // Behind the main range, not beside it.
+  assert.equal(out.z0, main.z1);
+  // Down the west flank, which is x = 0.
+  assert.equal(out.x0, 0);
+  assert.equal(out.x1, 2.8);
+});
+
+test("the front sees only the front block", () => {
+  const seen = project(SEMI, "front", viewWidth(SEMI));
+  const p = principal(seen)!;
+  assert.equal(p.id, "main");
+  // The outrigger is directly behind the main range and no wider,
+  // so from the front it is hidden by it -- it projects onto the
+  // same strip of the view at a lower height.
+  const wing = seen.find((s) => s.id === "outrigger")!;
+  assert.ok(wing.u0 >= p.u0 && wing.u1 <= p.u1);
+  assert.ok(wing.depthM > p.depthM, "the outrigger is drawn in front");
+});
+
+test("the rear is mirrored, so a west outrigger is on the right", () => {
+  const seen = project(SEMI, "rear", viewWidth(SEMI));
+  const wing = seen.find((s) => s.id === "outrigger")!;
+  /*
+   * The one everybody gets wrong. Standing behind the house, the
+   * west end of the plan is on your right, so an outrigger at
+   * x 0–2.8 of a 6 m frontage appears at 3.2–6 on the sheet.
+   */
+  assert.equal(+wing.u0.toFixed(2), 3.2);
+  assert.equal(+wing.u1.toFixed(2), 6);
+  // And it is nearer the viewer than the main range.
+  assert.ok(wing.depthM < seen.find((s) => s.id === "main")!.depthM);
+});
+
+test("a flank sees the outrigger along its length", () => {
+  const depth = viewDepth(SEMI);
+  assert.equal(depth, 11);
+  const left = project(SEMI, "left", depth);
+  const wing = left.find((s) => s.id === "outrigger")!;
+  /*
+   * Looking at the west flank the front of the house is on the
+   * right, so the outrigger -- which is at the back -- is at the
+   * left-hand end of the view.
+   */
+  assert.equal(+wing.u0.toFixed(2), 0);
+  assert.equal(+wing.u1.toFixed(2), 4);
+  // And on this flank it is the nearest thing to the viewer.
+  assert.equal(wing.depthM, 0);
+
+  // The east flank sees it at the other end, and further away.
+  const right = project(SEMI, "right", depth);
+  const far = right.find((s) => s.id === "outrigger")!;
+  assert.equal(+far.u0.toFixed(2), 7);
+  assert.ok(far.depthM > 0, "the outrigger is against the east flank");
+});
+
+test("a roof rises over the span it crosses, not the one it runs along", () => {
+  /*
+   * A long narrow outrigger roofed along its length spans its
+   * width. Taking the length instead puts the ridge metres too
+   * high, and the drawing grows a tower.
+   */
+  const along = ridgeOf(
+    { id: "o", x0: 0, z0: 0, x1: 2.8, z1: 8, storeys: 2, ridgeAxis: "z" },
+    5.4,
+    35,
+  );
+  const across = ridgeOf(
+    { id: "o", x0: 0, z0: 0, x1: 2.8, z1: 8, storeys: 2, ridgeAxis: "x" },
+    5.4,
+    35,
+  );
+  assert.ok(along < across, `along ${along} should be below across ${across}`);
+  assert.equal(+along.toFixed(2), +(5.4 + 1.4 * Math.tan((35 * Math.PI) / 180)).toFixed(2));
+});
+
+test("the principal block is the tallest, not the nearest", () => {
+  /*
+   * A porch stands in front of a house and the house is still
+   * what you are drawing: the openings, the datums and the
+   * dimension chain belong to it.
+   */
+  const withPorch = {
+    ...SEMI,
+    blocks: [
+      ...SEMI.blocks,
+      { id: "porch", x0: 2.4, z0: -1.2, x1: 4, z1: 0, storeys: 1, roof: "flat" as const },
+    ],
+  };
+  const seen = project(withPorch, "front", viewWidth(withPorch));
+  assert.equal(principal(seen)!.id, "main");
+  assert.equal(seen[seen.length - 1].id, "porch", "the porch is not in front");
+});
+
+test("every block except the principal becomes a wing", () => {
+  const seen = project(SEMI, "rear", viewWidth(SEMI));
+  const wings = wingsFor(seen, principal(seen)!.id);
+  assert.equal(wings.length, 1);
+  assert.equal(+wings[0].u0.toFixed(2), 3.2);
+});
+
+test("a front gable stands in front of the house", () => {
+  const mass = {
+    storeyHeightM: 2.5,
+    pitchDeg: 35,
+    blocks: withFrontGable(
+      { widthM: 8, depthM: 7, storeys: 2 },
+      { widthM: 3, projectionM: 1.2, offsetM: 0.6 },
+    ),
+  };
+  const seen = project(mass, "front", viewWidth(mass));
+  const bay = seen.find((s) => s.id === "front-gable")!;
+  const main = seen.find((s) => s.id === "main")!;
+  // In front of the front wall, so nearer the viewer and drawn last.
+  assert.ok(bay.depthM < main.depthM);
+  assert.equal(seen[seen.length - 1].id, "front-gable");
+  // The house is still what the elevation is of.
+  assert.equal(principal(seen)!.id, "main");
+});
+
+test("a side extension sets back and keeps its ridge down", () => {
+  const mass = {
+    storeyHeightM: 2.5,
+    pitchDeg: 35,
+    blocks: withSideExtension(
+      { widthM: 8, depthM: 7, storeys: 2 },
+      { widthM: 3, setBackM: 1, eavesM: 4.6 },
+    ),
+  };
+  const [, ext] = mass.blocks;
+  assert.equal(ext.z0, 1, "no set-back");
+  assert.equal(ext.x0, 8, "not on the flank");
+
+  const seen = project(mass, "front", viewWidth(mass));
+  const wing = seen.find((s) => s.id === "side-extension")!;
+  const main = seen.find((s) => s.id === "main")!;
+  /*
+   * Below the house. A ridge level with or above the original is
+   * what the design guidance exists to prevent, and it is the
+   * difference between a subordinate wing and a wider house.
+   */
+  assert.ok(wing.ridgeM < main.ridgeM, `wing ${wing.ridgeM} vs main ${main.ridgeM}`);
+  assert.ok(wing.depthM > main.depthM, "the set-back did not put it behind");
 });

@@ -926,7 +926,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     return ((_b = spec.simpleRoof) != null ? _b : detail !== "detailed") ? 0.3 : 0.2;
   }
   function buildElevationView(spec) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r;
     const out = [];
     const tScale = (_a = spec.textScale) != null ? _a : 1;
     const charW = CHAR_W * tScale;
@@ -1088,19 +1088,20 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       }
     }
     const hiddenByWing = (op) => {
-      const w = spec.wing;
-      if (!w) return false;
-      return op.u0 >= w.u0 - 1e-6 && op.u1 <= w.u1 + 1e-6 && op.headM <= w.eavesM + 1e-6;
+      var _a2;
+      return ((_a2 = spec.wings) != null ? _a2 : []).some(
+        (w) => op.u0 >= w.u0 - 1e-6 && op.u1 <= w.u1 + 1e-6 && op.headM <= w.eavesM + 1e-6
+      );
     };
     for (const op of spec.openings) {
       if (hiddenByWing(op)) continue;
       out.push(...opening({ ...op, plain, detail }));
     }
-    const wing = spec.wing;
-    if (wing && wing.u1 > wing.u0 && wing.eavesM > 0) {
+    for (const wing of (_h = spec.wings) != null ? _h : []) {
+      if (!(wing.u1 > wing.u0 && wing.eavesM > 0)) continue;
       const wEaves = wing.eavesM;
-      const wRidge = (_h = wing.ridgeM) != null ? _h : wEaves;
-      const wRoof = (_i = wing.roof) != null ? _i : wRidge > wEaves ? "gable" : "flat";
+      const wRidge = (_i = wing.ridgeM) != null ? _i : wEaves;
+      const wRoof = (_j = wing.roof) != null ? _j : wRidge > wEaves ? "gable" : "flat";
       const wo = 0.15;
       out.push(
         // Returns to the ground, and the face between them.
@@ -1138,7 +1139,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
           )
         );
       }
-      for (const op of (_j = wing.openings) != null ? _j : []) {
+      for (const op of (_k = wing.openings) != null ? _k : []) {
         out.push(...opening({ ...op, plain, detail }));
       }
       if (wing.label) {
@@ -1187,9 +1188,9 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         y1: y + 0.16
       });
     };
-    for (const x of rainwater ? (_k = spec.rwpAt) != null ? _k : [] : []) {
+    for (const x of rainwater ? (_l = spec.rwpAt) != null ? _l : [] : []) {
       const top = spec.eavesM - mm(330);
-      const onWing = spec.wing && x > spec.wing.u0 - 0.1 && x < spec.wing.u1 + 0.1 ? spec.wing.eavesM : 0;
+      const onWing = ((_m = spec.wings) != null ? _m : []).filter((w) => x > w.u0 - 0.1 && x < w.u1 + 0.1).reduce((h, w) => Math.max(h, w.eavesM), 0);
       const foot = onWing > 0 ? onWing + 0.12 : 0.3;
       const bore = mm(68);
       out.push(
@@ -1325,7 +1326,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
           text3("A-ELEV-DIMS", [px + run + 0.2, py + rise / 2], MIN_TEXT + 40, `${pitch.toFixed(0)}\xB0`)
         );
       }
-      const m = (_l = spec.materials) != null ? _l : {};
+      const m = (_n = spec.materials) != null ? _n : {};
       const CHAR = charW;
       const leader = (from, to, label, side) => {
         const shoulder = side === "right" ? 0.45 : -0.45;
@@ -1340,13 +1341,13 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       leader(
         [W * 0.3, (spec.eavesM + ridge) / 2],
         [-1.4, ridge + 0.3],
-        (_m = m.roof) != null ? _m : "Interlocking concrete roof tiles",
+        (_o = m.roof) != null ? _o : "Interlocking concrete roof tiles",
         "left"
       );
       leader(
         [W * 0.06, spec.eavesM * 0.62],
         [-1.4, spec.eavesM * 0.78],
-        (_n = m.walls) != null ? _n : "Facing brickwork to match existing",
+        (_p = m.walls) != null ? _p : "Facing brickwork to match existing",
         "left"
       );
       if (pitch > 0.5 && view === "eaves-side") {
@@ -1368,7 +1369,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         leader(
           [lowest.u0 + 0.1, (lowest.sillM + lowest.headM) / 2],
           [-1.4, lowest.sillM - 0.25],
-          (_o = m.windows) != null ? _o : "White uPVC double-glazed casement windows",
+          (_q = m.windows) != null ? _q : "White uPVC double-glazed casement windows",
           "left"
         );
       }
@@ -1429,7 +1430,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       );
     }
     if (spec.scaleNote !== false && figures) {
-      out.push(text3("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, (_p = spec.scaleNote) != null ? _p : "1:100 @ A3"));
+      out.push(text3("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, (_r = spec.scaleNote) != null ? _r : "1:100 @ A3"));
     }
     const by = -2.7;
     const bar = [1, 2, 5, 10, 20, 50].reduce(
@@ -1700,6 +1701,101 @@ ${count}`,
     ].join("\n") + "\n";
   }
 
+  // packages/measure-core/src/massing.ts
+  function eavesOf(b, storeyHeightM, fflM) {
+    var _a;
+    return (_a = b.eavesM) != null ? _a : fflM + storeyHeightM * Math.max(1, b.storeys);
+  }
+  function ridgeOf(b, eaves, pitchDeg) {
+    var _a, _b;
+    const roof = (_a = b.roof) != null ? _a : "gable";
+    if (roof === "flat") return eaves;
+    const w = Math.abs(b.x1 - b.x0);
+    const d = Math.abs(b.z1 - b.z0);
+    const axis = (_b = b.ridgeAxis) != null ? _b : w >= d ? "x" : "z";
+    const span = axis === "x" ? d : w;
+    if (roof === "lean-to") return eaves + span * Math.tan(pitchDeg * Math.PI / 180) * 0.5;
+    return eaves + span / 2 * Math.tan(pitchDeg * Math.PI / 180);
+  }
+  function project(mass, side, viewWidthM) {
+    var _a, _b, _c, _d, _e;
+    const storeyHeightM = (_a = mass.storeyHeightM) != null ? _a : 2.5;
+    const pitchDeg = (_b = mass.pitchDeg) != null ? _b : 35;
+    const dpcM = (_c = mass.dpcM) != null ? _c : 0.25;
+    const fflM = dpcM + ((_d = mass.fflAboveDpcM) != null ? _d : 0.15);
+    const out = [];
+    for (const b of mass.blocks) {
+      const x0 = Math.min(b.x0, b.x1);
+      const x1 = Math.max(b.x0, b.x1);
+      const z0 = Math.min(b.z0, b.z1);
+      const z1 = Math.max(b.z0, b.z1);
+      let u0;
+      let u1;
+      let depth;
+      if (side === "front") {
+        u0 = x0;
+        u1 = x1;
+        depth = z0;
+      } else if (side === "rear") {
+        u0 = viewWidthM - x1;
+        u1 = viewWidthM - x0;
+        depth = viewDepth(mass) - z1;
+      } else if (side === "left") {
+        u0 = viewWidthM - z1;
+        u1 = viewWidthM - z0;
+        depth = x0;
+      } else {
+        u0 = z0;
+        u1 = z1;
+        depth = viewWidth(mass) - x1;
+      }
+      const eaves = eavesOf(b, storeyHeightM, fflM);
+      out.push({
+        id: b.id,
+        u0,
+        u1,
+        eavesM: eaves,
+        ridgeM: ridgeOf(b, eaves, pitchDeg),
+        roof: (_e = b.roof) != null ? _e : "gable",
+        depthM: depth,
+        label: b.label
+      });
+    }
+    return out.sort((a, b) => b.depthM - a.depthM);
+  }
+  function viewWidth(mass) {
+    if (!mass.blocks.length) return 0;
+    return Math.max(...mass.blocks.map((b) => Math.max(b.x0, b.x1))) - Math.min(...mass.blocks.map((b) => Math.min(b.x0, b.x1)));
+  }
+  function viewDepth(mass) {
+    if (!mass.blocks.length) return 0;
+    return Math.max(...mass.blocks.map((b) => Math.max(b.z0, b.z1))) - Math.min(...mass.blocks.map((b) => Math.min(b.z0, b.z1)));
+  }
+  function principal(seen) {
+    let best;
+    for (const p of seen) {
+      if (!best) {
+        best = p;
+        continue;
+      }
+      if (p.ridgeM > best.ridgeM + 1e-6) best = p;
+      else if (Math.abs(p.ridgeM - best.ridgeM) < 1e-6 && p.u1 - p.u0 > best.u1 - best.u0) {
+        best = p;
+      }
+    }
+    return best;
+  }
+  function wingsFor(seen, principalId) {
+    return seen.filter((p) => p.id !== principalId).map((p) => ({
+      u0: p.u0,
+      u1: p.u1,
+      eavesM: p.eavesM,
+      ridgeM: p.ridgeM,
+      roof: p.roof === "flat" ? "flat" : p.roof === "lean-to" ? "lean-to-left" : "gable",
+      label: p.label
+    }));
+  }
+
   // packages/measure-core/src/elevationSet.ts
   var ELEVATION_SIDES = ["front", "rear", "left", "right"];
   var COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
@@ -1780,18 +1876,18 @@ ${count}`,
   function wingFor(side, house, viewWidthM) {
     var _a, _b, _c, _d;
     const ext = house.extension;
-    if (!ext || ext.depthM <= 0) return void 0;
+    if (!ext || ext.depthM <= 0) return [];
     const eaves = (_a = ext.eavesM) != null ? _a : 2.7;
     const roof = (_b = ext.roof) != null ? _b : "flat";
     const width = Math.min((_c = ext.widthM) != null ? _c : house.widthM, house.widthM);
     const offset = Math.max(0, Math.min((_d = ext.offsetM) != null ? _d : 0, house.widthM - width));
-    if (side === "front") return void 0;
+    if (side === "front") return [];
     if (side === "rear") {
       const u02 = house.widthM - offset - width;
       const doorW = Math.min(3.6, Math.max(1.8, width - 1.6));
       const centre = u02 + width / 2;
       const head = Math.min(eaves - 0.35, 2.1 + 0.4);
-      return {
+      return [{
         u0: u02,
         u1: u02 + width,
         eavesM: eaves,
@@ -1808,12 +1904,12 @@ ${count}`,
           }
         ],
         label: "PROPOSED EXTENSION"
-      };
+      }];
     }
     const depth = Math.min(ext.depthM, viewWidthM);
     const atRearEnd = side === "left";
     const u0 = atRearEnd ? viewWidthM - depth : 0;
-    return {
+    return [{
       u0,
       u1: u0 + depth,
       eavesM: eaves,
@@ -1821,20 +1917,30 @@ ${count}`,
       // Falling away from the house, whichever end the house is.
       roof: roof === "lean-to" ? atRearEnd ? "lean-to-left" : "lean-to-right" : "flat",
       label: "PROPOSED EXTENSION"
-    };
+    }];
   }
   function elevationSpecs(house) {
-    var _a, _b, _c, _d, _e, _f;
-    const storeyHeightM = (_a = house.storeyHeightM) != null ? _a : 2.5;
-    const pitchDeg = (_b = house.pitchDeg) != null ? _b : 35;
-    const roof = (_c = house.roof) != null ? _c : "gable";
-    const dpcM = (_d = house.dpcM) != null ? _d : 0.25;
-    const groundFflM = dpcM + ((_e = house.fflAboveDpcM) != null ? _e : 0.15);
+    var _a, _b, _c, _d, _e, _f, _g;
+    const mass = ((_a = house.blocks) == null ? void 0 : _a.length) ? {
+      blocks: house.blocks,
+      storeyHeightM: house.storeyHeightM,
+      pitchDeg: house.pitchDeg,
+      dpcM: house.dpcM,
+      fflAboveDpcM: house.fflAboveDpcM
+    } : void 0;
+    if (mass) {
+      house = { ...house, widthM: viewWidth(mass), depthM: viewDepth(mass) };
+    }
+    const storeyHeightM = (_b = house.storeyHeightM) != null ? _b : 2.5;
+    const pitchDeg = (_c = house.pitchDeg) != null ? _c : 35;
+    const roof = (_d = house.roof) != null ? _d : "gable";
+    const dpcM = (_e = house.dpcM) != null ? _e : 0.25;
+    const groundFflM = dpcM + ((_f = house.fflAboveDpcM) != null ? _f : 0.15);
     const eavesM = groundFflM + storeyHeightM * house.storeys;
     const ridgeAlongWidth = house.widthM >= house.depthM;
     const spanM = ridgeAlongWidth ? house.depthM : house.widthM;
     const ridgeM = roof === "flat" || roof === "mono" ? eavesM : eavesM + spanM / 2 * Math.tan(pitchDeg * Math.PI / 180);
-    const front = (_f = house.frontFaces) != null ? _f : "S";
+    const front = (_g = house.frontFaces) != null ? _g : "S";
     const base = {
       dpcM,
       groundFflM,
@@ -1885,7 +1991,18 @@ ${count}`,
         svpAt: side === "left" ? pier : void 0,
         flueAt: side === "front" ? pier : void 0,
         canopy: side === "front",
-        wing: wingFor(side, house, widthM),
+        /*
+         * From the footprint where there is one, and from the
+         * extension special case where there is not. The two are
+         * not combined: a brief that describes its building as
+         * blocks should describe the extension as a block too, and
+         * letting both run would draw it twice.
+         */
+        wings: mass ? (() => {
+          const seen = project(mass, side, widthM);
+          const main = principal(seen);
+          return main ? wingsFor(seen, main.id) : [];
+        })() : wingFor(side, house, widthM),
         // Every house this practice draws has a stack on the ridge.
         chimney: true
       };

@@ -41,5 +41,6 @@ export * from "./pdfSheet";
 export * from "./drawingPack";
 export * from "./jobIntake";
 export * from "./zipPack";
+export * from "./massing";
 export * from "./jobTriage";
 export * from "./priorCustomers";

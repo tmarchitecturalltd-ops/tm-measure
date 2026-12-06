@@ -39,6 +39,15 @@ import {
   type ElevationSpec,
   type ElevSheetOpening,
 } from "./elevationSheet.ts";
+import {
+  principal,
+  project,
+  viewDepth,
+  viewWidth,
+  wingsFor,
+  type BuildingMass,
+  type MassBlock,
+} from "./massing.ts";
 
 export type ElevSetSide = "front" | "rear" | "left" | "right";
 
@@ -59,6 +68,16 @@ export type HouseElevations = {
   /** Which way the front faces, for the orientation in each title. */
   frontFaces?: "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
   materials?: ElevationSpec["materials"];
+  /**
+   * The building as blocks, when it is not a box.
+   *
+   * Given, the width and depth above are ignored and taken from
+   * the footprint instead -- two descriptions of one building are
+   * two things that can disagree, and the shape is the one that
+   * knows. An outrigger, a projecting gable, a side extension and
+   * a step in a flank are all just blocks.
+   */
+  blocks?: MassBlock[];
   /**
    * A single-storey rear extension, as the elevations see it.
    *
@@ -251,16 +270,16 @@ function wingFor(
   side: ElevSetSide,
   house: HouseElevations,
   viewWidthM: number,
-): ElevationSpec["wing"] | undefined {
+): NonNullable<ElevationSpec["wings"]> {
   const ext = house.extension;
-  if (!ext || ext.depthM <= 0) return undefined;
+  if (!ext || ext.depthM <= 0) return [];
 
   const eaves = ext.eavesM ?? 2.7;
   const roof = ext.roof ?? "flat";
   const width = Math.min(ext.widthM ?? house.widthM, house.widthM);
   const offset = Math.max(0, Math.min(ext.offsetM ?? 0, house.widthM - width));
 
-  if (side === "front") return undefined;
+  if (side === "front") return [];
 
   if (side === "rear") {
     /* The rear face is drawn looking at the back of the house, so
@@ -280,7 +299,7 @@ function wingFor(
     const doorW = Math.min(3.6, Math.max(1.8, width - 1.6));
     const centre = u0 + width / 2;
     const head = Math.min(eaves - 0.35, 2.1 + 0.4);
-    return {
+    return [{
       u0,
       u1: u0 + width,
       eavesM: eaves,
@@ -297,7 +316,7 @@ function wingFor(
         },
       ],
       label: "PROPOSED EXTENSION",
-    };
+    }];
   }
 
   // A flank. The house is `depthM` deep and the extension stands
@@ -305,7 +324,7 @@ function wingFor(
   const depth = Math.min(ext.depthM, viewWidthM);
   const atRearEnd = side === "left";
   const u0 = atRearEnd ? viewWidthM - depth : 0;
-  return {
+  return [{
     u0,
     u1: u0 + depth,
     eavesM: eaves,
@@ -318,10 +337,34 @@ function wingFor(
           : "lean-to-right"
         : "flat",
     label: "PROPOSED EXTENSION",
-  };
+  }];
 }
 
 export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, ElevationSpec> {
+  /*
+   * ── A footprint, when there is one ───────────────────────────
+   *
+   * The width and depth below describe a box. Where the brief
+   * carries blocks they describe the actual building, so they
+   * win: an articulated house has no single width, and taking
+   * the one in the brief would draw a box the right size around
+   * the wrong shape. The rest of this function is unchanged,
+   * because what it does -- levels, openings, services, the roof
+   * on the principal block -- is the same question either way.
+   */
+  const mass: BuildingMass | undefined = house.blocks?.length
+    ? {
+        blocks: house.blocks,
+        storeyHeightM: house.storeyHeightM,
+        pitchDeg: house.pitchDeg,
+        dpcM: house.dpcM,
+        fflAboveDpcM: house.fflAboveDpcM,
+      }
+    : undefined;
+  if (mass) {
+    house = { ...house, widthM: viewWidth(mass), depthM: viewDepth(mass) };
+  }
+
   const storeyHeightM = house.storeyHeightM ?? 2.5;
   const pitchDeg = house.pitchDeg ?? 35;
   const roof = house.roof ?? "gable";
@@ -394,7 +437,20 @@ export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, Elev
       svpAt: side === "left" ? pier : undefined,
       flueAt: side === "front" ? pier : undefined,
       canopy: side === "front",
-      wing: wingFor(side, house, widthM),
+      /*
+       * From the footprint where there is one, and from the
+       * extension special case where there is not. The two are
+       * not combined: a brief that describes its building as
+       * blocks should describe the extension as a block too, and
+       * letting both run would draw it twice.
+       */
+      wings: mass
+        ? (() => {
+            const seen = project(mass, side, widthM);
+            const main = principal(seen);
+            return main ? wingsFor(seen, main.id) : [];
+          })()
+        : wingFor(side, house, widthM),
       // Every house this practice draws has a stack on the ridge.
       chimney: true,
     };
