@@ -6114,12 +6114,32 @@ test("the plain roof still reads as a roof", () => {
      * A gutter is part of the building; the tile courses it used
      * to leave with are draughting.
      */
-    const inEaves = horizontals.filter((l) => l.y0 < eaves - 0.001 && l.y0 > eaves - 0.35);
-    assert.equal(inEaves.length, 2, `${side}: ${inEaves.length} lines in the eaves zone`);
-    assert.ok(
-      horizontals.some((l) => Math.abs(l.y0 - (eaves - 0.245)) < 0.01),
-      `${side}: no gutter under the fascia`,
+    /*
+     * And only on the eaves side. These were ruled the full width
+     * of every face, gable ends included, where there is no
+     * gutter to draw: a gable end shows brickwork up to the rake
+     * with the eaves appearing as a short return at each bottom
+     * corner. Two horizontals across that face are a different
+     * building.
+     */
+    const eavesSide = spec.roofView === "eaves-side";
+    const across = horizontals.filter(
+      (l) =>
+        l.y0 < eaves - 0.001 &&
+        l.y0 > eaves - 0.35 &&
+        Math.abs(l.x1 - l.x0) > spec.widthM * 0.5,
     );
+    assert.equal(
+      across.length,
+      eavesSide ? 2 : 0,
+      `${side}: ${across.length} lines across the eaves zone`,
+    );
+    if (eavesSide) {
+      assert.ok(
+        horizontals.some((l) => Math.abs(l.y0 - (eaves - 0.245)) < 0.01),
+        `${side}: no gutter under the fascia`,
+      );
+    }
 
     /*
      * ── The ridge, and a verge board following the slope ─────
@@ -6525,17 +6545,41 @@ test("the garage's corners are closed at every detail level", () => {
     };
     const lines = rows.filter((r) => r.startsWith("0\nLINE")).map(seg);
 
-    // The wall stands on the ground and reaches the eaves at
-    // both ends, with no stray stub past the corner.
+    /*
+     * The wall stands on the ground and runs up to the underside
+     * of the eaves at both ends, with no stray stub past the
+     * corner.
+     *
+     * Not to the eaves line itself, which is what this used to
+     * ask. On the eaves side the fascia and the gutter hang in
+     * front of the wall, so a corner drawn to eaves level is a
+     * line running up through both of them -- Charlie's "walls
+     * extend into fascia". It stops where it goes behind the
+     * gutter, and the gutter closes the drawing above it.
+     */
+    const eavesSide = (spec.roofView ?? "gable-end") === "eaves-side";
+    const top = eavesSide ? spec.eavesM - 0.245 : spec.eavesM;
     for (const x of [0, spec.widthM]) {
       const post = lines.filter(
         (l) =>
           Math.abs(l.x0 - x) < 0.001 &&
           Math.abs(l.x1 - x) < 0.001 &&
           Math.min(l.y0, l.y1) < 0.01 &&
-          Math.max(l.y0, l.y1) > spec.eavesM - 0.01,
+          Math.max(l.y0, l.y1) > top - 0.01,
       );
       assert.ok(post.length >= 1, `${level}: the wall is open at x=${x}`);
+      // And nothing of it survives above that, which is the fault.
+      const through = lines.filter(
+        (l) =>
+          Math.abs(l.x0 - x) < 0.001 &&
+          Math.abs(l.x1 - x) < 0.001 &&
+          Math.max(l.y0, l.y1) > top + 0.02,
+      );
+      assert.equal(
+        through.length,
+        0,
+        `${level}: the wall runs into the fascia at x=${x}`,
+      );
     }
 
     // The roof base runs unbroken from overhang to overhang.
@@ -8459,4 +8503,63 @@ test("a sheet carrying two scales settles neither", () => {
     scaleFromText({ lines: [], paths: [], texts: [{ at: { x: 0, y: 0 }, value: "1:37" }] }),
     null,
   );
+});
+
+test("the ridge cap sits on the ridge rather than over the end of it", () => {
+  /*
+   * Charlie: "ridge floating". It was: the cap's top line ran
+   * from -350 to 8750 while the ridge it stands on ran from -300
+   * to 8700, so the box never closed and the whole thing read as
+   * hanging above the roof.
+   *
+   * A ridge tile does oversail a little in life. It does not
+   * oversail the verge it dies into, and at 1:100 fifty
+   * millimetres is half a line width: all cost, no information.
+   */
+  const spec = { ...elevationSpecs(HOUSE).front, plain: true };
+  const { rows } = buildElevationView(spec);
+  const lines = rows
+    .filter((r) => r.startsWith("0\nLINE"))
+    .map((r) => {
+      const p = r.split("\n");
+      return {
+        x0: Number(p[p.indexOf("10") + 1]),
+        y0: Number(p[p.indexOf("20") + 1]),
+        x1: Number(p[p.indexOf("11") + 1]),
+        y1: Number(p[p.indexOf("21") + 1]),
+      };
+    });
+  const ridge = Math.round((spec.ridgeM ?? 0) * 1000);
+
+  const atRidge = lines.filter(
+    (l) => Math.abs(l.y0 - ridge) < 1 && Math.abs(l.y1 - ridge) < 1,
+  );
+  const cap = lines.filter(
+    (l) => Math.abs(l.y0 - (ridge + 60)) < 1 && Math.abs(l.y1 - (ridge + 60)) < 1,
+  );
+  assert.ok(atRidge.length && cap.length, "no ridge, or no cap on it");
+
+  const span = (l: { x0: number; x1: number }) => [
+    Math.min(l.x0, l.x1),
+    Math.max(l.x0, l.x1),
+  ];
+  const [r0, r1] = span(atRidge[0]);
+  const [c0, c1] = span(cap[0]);
+  assert.ok(
+    c0 >= r0 - 1 && c1 <= r1 + 1,
+    `the cap (${c0}–${c1}) oversails the ridge (${r0}–${r1})`,
+  );
+
+  // And the box is closed: a return at each end of the cap.
+  for (const x of [c0, c1]) {
+    assert.ok(
+      lines.some(
+        (l) =>
+          Math.abs(l.x0 - x) < 1 &&
+          Math.abs(l.x1 - x) < 1 &&
+          Math.abs(Math.min(l.y0, l.y1) - ridge) < 1,
+      ),
+      `the cap is open at x=${x}`,
+    );
+  }
 });

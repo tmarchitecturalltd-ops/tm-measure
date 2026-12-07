@@ -926,7 +926,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     return ((_b = spec.simpleRoof) != null ? _b : detail !== "detailed") ? 0.3 : 0.2;
   }
   function buildElevationView(spec) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s;
     const out = [];
     const tScale = (_a = spec.textScale) != null ? _a : 1;
     const charW = CHAR_W * tScale;
@@ -935,17 +935,19 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     const span = (_b = spec.spanM) != null ? _b : W;
     const pitch = (_c = spec.pitchDeg) != null ? _c : spec.ridgeM && spec.ridgeM > spec.eavesM ? Math.atan((spec.ridgeM - spec.eavesM) * 2 / span) * 180 / Math.PI : 0;
     const ridge = (_d = spec.ridgeM) != null ? _d : spec.roof === "flat" || spec.roof === "mono" ? spec.eavesM : spec.eavesM + span / 2 * Math.tan(pitch * Math.PI / 180);
+    const eavesSide = ((_e = spec.roofView) != null ? _e : "gable-end") === "eaves-side";
+    const wallTopM = eavesSide ? spec.eavesM - mm(245) : spec.eavesM;
     out.push(
-      line("A-ELEV-WALL", [0, 0], [0, spec.eavesM]),
-      line("A-ELEV-WALL", [W, 0], [W, spec.eavesM])
+      line("A-ELEV-WALL", [0, 0], [0, wallTopM]),
+      line("A-ELEV-WALL", [W, 0], [W, wallTopM])
     );
     const o = simpleRoofOverhang(spec);
-    const view = (_e = spec.roofView) != null ? _e : "gable-end";
-    const detail = (_f = spec.detailLevel) != null ? _f : spec.plain === true ? "plain" : "detailed";
+    const view = (_f = spec.roofView) != null ? _f : "gable-end";
+    const detail = (_g = spec.detailLevel) != null ? _g : spec.plain === true ? "plain" : "detailed";
     const plain = detail !== "detailed";
     const rainwater = true;
     const figures = detail !== "plain";
-    const simpleRoof = (_g = spec.simpleRoof) != null ? _g : plain;
+    const simpleRoof = (_h = spec.simpleRoof) != null ? _h : plain;
     const hipped = spec.roof === "hipped" && ridge > spec.eavesM;
     const hipInset = hipped && view === "eaves-side" ? Math.min(
       (ridge - spec.eavesM) / Math.tan(pitch * Math.PI / 180),
@@ -998,14 +1000,18 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       out.push(line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]));
     }
     if (simpleRoof) {
+      const across = eavesSide ? [
+        line("A-ELEV-ROOF", [-o, spec.eavesM - mm(180)], [W + o, spec.eavesM - mm(180)])
+      ] : [];
       out.push(
         line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]),
-        // The fascia under the roof edge.
-        line("A-ELEV-ROOF", [-o, spec.eavesM - mm(180)], [W + o, spec.eavesM - mm(180)]),
+        ...across,
         line("A-ELEV-ROOF", [-o, spec.eavesM], [-o, spec.eavesM - mm(180)]),
         line("A-ELEV-ROOF", [W + o, spec.eavesM], [W + o, spec.eavesM - mm(180)]),
         ...rainwater ? [
-          line("A-ELEV-ROOF", [-o, spec.eavesM - mm(245)], [W + o, spec.eavesM - mm(245)]),
+          ...eavesSide ? [
+            line("A-ELEV-ROOF", [-o, spec.eavesM - mm(245)], [W + o, spec.eavesM - mm(245)])
+          ] : [],
           line("A-ELEV-ROOF", [-o, spec.eavesM - mm(180)], [-o, spec.eavesM - mm(245)]),
           line("A-ELEV-ROOF", [W + o, spec.eavesM - mm(180)], [W + o, spec.eavesM - mm(245)])
         ] : []
@@ -1014,9 +1020,9 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         if (view === "eaves-side") {
           out.push(
             line("A-ELEV-ROOF", [ridgeL, ridge - mm(100)], [ridgeR, ridge - mm(100)]),
-            line("A-ELEV-ROOF", [ridgeL - 0.05, ridge + mm(60)], [ridgeR + 0.05, ridge + mm(60)]),
-            line("A-ELEV-ROOF", [ridgeL - 0.05, ridge], [ridgeL - 0.05, ridge + mm(60)]),
-            line("A-ELEV-ROOF", [ridgeR + 0.05, ridge], [ridgeR + 0.05, ridge + mm(60)]),
+            line("A-ELEV-ROOF", [ridgeL, ridge + mm(60)], [ridgeR, ridge + mm(60)]),
+            line("A-ELEV-ROOF", [ridgeL, ridge], [ridgeL, ridge + mm(60)]),
+            line("A-ELEV-ROOF", [ridgeR, ridge], [ridgeR, ridge + mm(60)]),
             ...hipped ? [] : [
               line("A-ELEV-ROOF", [-o + 0.1, spec.eavesM], [-o + 0.1, ridge]),
               line("A-ELEV-ROOF", [W + o - 0.1, spec.eavesM], [W + o - 0.1, ridge])
@@ -1097,11 +1103,11 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       if (hiddenByWing(op)) continue;
       out.push(...opening({ ...op, plain, detail }));
     }
-    for (const wing of (_h = spec.wings) != null ? _h : []) {
+    for (const wing of (_i = spec.wings) != null ? _i : []) {
       if (!(wing.u1 > wing.u0 && wing.eavesM > 0)) continue;
       const wEaves = wing.eavesM;
-      const wRidge = (_i = wing.ridgeM) != null ? _i : wEaves;
-      const wRoof = (_j = wing.roof) != null ? _j : wRidge > wEaves ? "gable" : "flat";
+      const wRidge = (_j = wing.ridgeM) != null ? _j : wEaves;
+      const wRoof = (_k = wing.roof) != null ? _k : wRidge > wEaves ? "gable" : "flat";
       const wo = 0.15;
       out.push(
         // Returns to the ground, and the face between them.
@@ -1139,7 +1145,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
           )
         );
       }
-      for (const op of (_k = wing.openings) != null ? _k : []) {
+      for (const op of (_l = wing.openings) != null ? _l : []) {
         out.push(...opening({ ...op, plain, detail }));
       }
       if (wing.label) {
@@ -1188,9 +1194,9 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         y1: y + 0.16
       });
     };
-    for (const x of rainwater ? (_l = spec.rwpAt) != null ? _l : [] : []) {
+    for (const x of rainwater ? (_m = spec.rwpAt) != null ? _m : [] : []) {
       const top = spec.eavesM - mm(330);
-      const onWing = ((_m = spec.wings) != null ? _m : []).filter((w) => x > w.u0 - 0.1 && x < w.u1 + 0.1).reduce((h, w) => Math.max(h, w.eavesM), 0);
+      const onWing = ((_n = spec.wings) != null ? _n : []).filter((w) => x > w.u0 - 0.1 && x < w.u1 + 0.1).reduce((h, w) => Math.max(h, w.eavesM), 0);
       const foot = onWing > 0 ? onWing + 0.12 : 0.3;
       const bore = mm(68);
       out.push(
@@ -1326,7 +1332,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
           text3("A-ELEV-DIMS", [px + run + 0.2, py + rise / 2], MIN_TEXT + 40, `${pitch.toFixed(0)}\xB0`)
         );
       }
-      const m = (_n = spec.materials) != null ? _n : {};
+      const m = (_o = spec.materials) != null ? _o : {};
       const CHAR = charW;
       const leader = (from, to, label, side) => {
         const shoulder = side === "right" ? 0.45 : -0.45;
@@ -1341,13 +1347,13 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       leader(
         [W * 0.3, (spec.eavesM + ridge) / 2],
         [-1.4, ridge + 0.3],
-        (_o = m.roof) != null ? _o : "Interlocking concrete roof tiles",
+        (_p = m.roof) != null ? _p : "Interlocking concrete roof tiles",
         "left"
       );
       leader(
         [W * 0.06, spec.eavesM * 0.62],
         [-1.4, spec.eavesM * 0.78],
-        (_p = m.walls) != null ? _p : "Facing brickwork to match existing",
+        (_q = m.walls) != null ? _q : "Facing brickwork to match existing",
         "left"
       );
       if (pitch > 0.5 && view === "eaves-side") {
@@ -1369,7 +1375,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         leader(
           [lowest.u0 + 0.1, (lowest.sillM + lowest.headM) / 2],
           [-1.4, lowest.sillM - 0.25],
-          (_q = m.windows) != null ? _q : "White uPVC double-glazed casement windows",
+          (_r = m.windows) != null ? _r : "White uPVC double-glazed casement windows",
           "left"
         );
       }
@@ -1430,7 +1436,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       );
     }
     if (spec.scaleNote !== false && figures) {
-      out.push(text3("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, (_r = spec.scaleNote) != null ? _r : "1:100 @ A3"));
+      out.push(text3("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, (_s = spec.scaleNote) != null ? _s : "1:100 @ A3"));
     }
     const by = -2.7;
     const bar = [1, 2, 5, 10, 20, 50].reduce(

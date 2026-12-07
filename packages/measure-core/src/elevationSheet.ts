@@ -917,9 +917,38 @@ export function buildElevationView(spec: ElevationSpec): {
       : spec.eavesM + (span / 2) * Math.tan((pitch * Math.PI) / 180));
 
   // ── Silhouette, heavy ──────────────────────────────────────────
+  /*
+   * ── Where a wall stops ───────────────────────────────────────
+   *
+   * At the eaves, which is the wall plate -- and the fascia and
+   * the gutter hang in front of it, below that line. Drawn to the
+   * eaves, the corner of the building was a line running straight
+   * up through both of them to the roof edge, which is what
+   * Charlie meant by the walls extending into the fascia. In a
+   * line drawing the gutter is simply in the way.
+   *
+   * On a gable end nothing crosses the face, so the wall does
+   * reach the eaves there and the rake takes over above it.
+   */
+  const eavesSide = (spec.roofView ?? "gable-end") === "eaves-side";
+  /*
+   * Exactly at the underside of the gutter, not near it. Stopping
+   * the wall twenty millimetres short left a hairline gap at the
+   * corner -- invisible at 1:100 and caught at once by the gate
+   * that asks whether the silhouette closes, which is the gate
+   * doing its job.
+   *
+   * One figure for every detail level, deliberately. The detailed
+   * gutter has a deeper profile, so matching it would move the
+   * wall between styles -- and the wall is the building, which
+   * does not change because the drawing is drawn more plainly.
+   * At 245 the corner is behind the gutter either way.
+   */
+  const wallTopM = eavesSide ? spec.eavesM - mm(245) : spec.eavesM;
+
   out.push(
-    line("A-ELEV-WALL", [0, 0], [0, spec.eavesM]),
-    line("A-ELEV-WALL", [W, 0], [W, spec.eavesM]),
+    line("A-ELEV-WALL", [0, 0], [0, wallTopM]),
+    line("A-ELEV-WALL", [W, 0], [W, wallTopM]),
   );
 
   // 300 at the eaves and verge, so the roof oversails visibly.
@@ -1075,10 +1104,30 @@ export function buildElevationView(spec: ElevationSpec): {
      * where it lands on the wall, the ridge, the chimney — and
      * loses the tile courses and the gutter profile.
      */
+    /*
+     * ── The eaves belong to the eaves side ───────────────────
+     *
+     * The fascia and the gutter were ruled the full width of
+     * every face, including the gable ends -- where there is no
+     * gutter to draw. A gable end shows brickwork up to the rake
+     * and a barge board along it, with the eaves appearing only
+     * as a short return at each bottom corner. Two horizontals
+     * across that face are a different building.
+     *
+     * The returns are kept at both ends on both views: on a
+     * gable end they are the ends of the gutter on the faces
+     * either side of you, seen edge-on, and leaving them out
+     * floats the roof off the wall.
+     */
+    const across: Row[] = eavesSide
+      ? [
+          line("A-ELEV-ROOF", [-o, spec.eavesM - mm(180)], [W + o, spec.eavesM - mm(180)]),
+        ]
+      : [];
     out.push(
       line("A-ELEV-WALL", [-o, spec.eavesM], [W + o, spec.eavesM]),
       // The fascia under the roof edge.
-      line("A-ELEV-ROOF", [-o, spec.eavesM - mm(180)], [W + o, spec.eavesM - mm(180)]),
+      ...across,
       line("A-ELEV-ROOF", [-o, spec.eavesM], [-o, spec.eavesM - mm(180)]),
       line("A-ELEV-ROOF", [W + o, spec.eavesM], [W + o, spec.eavesM - mm(180)]),
       /*
@@ -1092,7 +1141,11 @@ export function buildElevationView(spec: ElevationSpec): {
        */
       ...(rainwater
         ? [
-            line("A-ELEV-ROOF", [-o, spec.eavesM - mm(245)], [W + o, spec.eavesM - mm(245)]),
+            ...(eavesSide
+              ? [
+                  line("A-ELEV-ROOF", [-o, spec.eavesM - mm(245)], [W + o, spec.eavesM - mm(245)]),
+                ]
+              : []),
             line("A-ELEV-ROOF", [-o, spec.eavesM - mm(180)], [-o, spec.eavesM - mm(245)]),
             line("A-ELEV-ROOF", [W + o, spec.eavesM - mm(180)], [W + o, spec.eavesM - mm(245)]),
           ]
@@ -1119,11 +1172,24 @@ export function buildElevationView(spec: ElevationSpec): {
          * two stop short of the ends, and the verge boards are
          * left off entirely -- a hipped roof has no verge, and
          * drawing one is what made the ends look vertical. */
+        /*
+         * ── A cap that sits on the ridge ───────────────────────
+         *
+         * It was drawn 50 proud at each end, so its top line ran
+         * from -350 to 8750 while the ridge it stands on ran from
+         * -300 to 8700. The box never closed, and what Charlie
+         * saw was a ridge floating above the roof.
+         *
+         * A ridge tile does oversail a little in life. It does
+         * not oversail the verge it dies into, and at 1:100 fifty
+         * millimetres is half a line width -- all cost, no
+         * information.
+         */
         out.push(
           line("A-ELEV-ROOF", [ridgeL, ridge - mm(100)], [ridgeR, ridge - mm(100)]),
-          line("A-ELEV-ROOF", [ridgeL - 0.05, ridge + mm(60)], [ridgeR + 0.05, ridge + mm(60)]),
-          line("A-ELEV-ROOF", [ridgeL - 0.05, ridge], [ridgeL - 0.05, ridge + mm(60)]),
-          line("A-ELEV-ROOF", [ridgeR + 0.05, ridge], [ridgeR + 0.05, ridge + mm(60)]),
+          line("A-ELEV-ROOF", [ridgeL, ridge + mm(60)], [ridgeR, ridge + mm(60)]),
+          line("A-ELEV-ROOF", [ridgeL, ridge], [ridgeL, ridge + mm(60)]),
+          line("A-ELEV-ROOF", [ridgeR, ridge], [ridgeR, ridge + mm(60)]),
           ...(hipped
             ? []
             : [
