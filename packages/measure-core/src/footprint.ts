@@ -278,3 +278,62 @@ export function turnFootprint(blocks: MassBlock[]): MassBlock[] {
     })),
   );
 }
+
+/**
+ * Does this footprint look like a building?
+ *
+ * ── Why a drawing needs to be able to refuse ─────────────────────
+ *
+ * Running a real client's drawing set through this produced, on
+ * one sheet, a plausible 5.4 by 7.4 m house and, on another, a
+ * staircase of slivers: blocks 1.58 m wide, then 1.05, then 0.60,
+ * then 0.31, each the full depth of the plan. That is what a
+ * sloped or finely stepped room edge decomposes into, and it is
+ * arithmetically correct and architecturally meaningless.
+ *
+ * The failure matters more than the success. A footprint that is
+ * nearly right gets corrected; a footprint made of slivers gets
+ * drawn, and what comes out is a building-shaped object with the
+ * right overall size, which is exactly the kind of wrong that
+ * looks finished.
+ *
+ * So the footprint says whether it believes itself, and the page
+ * can offer it or not. The test is deliberately crude -- rooms are
+ * at least a bed wide and a building is not mostly edges -- because
+ * a subtle test would be one more thing to be confidently wrong.
+ */
+export function looksLikeABuilding(blocks: MassBlock[]): string | null {
+  if (!blocks.length) return "nothing was traced";
+
+  const w = Math.max(...blocks.map((b) => b.x1));
+  const d = Math.max(...blocks.map((b) => b.z1));
+  if (w < 2 || d < 2) return `only ${w.toFixed(1)} by ${d.toFixed(1)} m`;
+  if (w > 60 || d > 60) return `${w.toFixed(1)} by ${d.toFixed(1)} m, which is a street`;
+
+  /*
+   * Shape, not size. An absolute width is the obvious test and the
+   * wrong one: a 0.94 m return beside a stairwell is a real part
+   * of a real house, and a 1.58 m strip running the full depth of
+   * the plan is not, and no single width tells them apart.
+   *
+   * What does is how elongated they are. On the drawing that
+   * failed, every block was between a thirtieth and a fifth as
+   * wide as it was long; on the one that worked, between a quarter
+   * and two thirds. A building is made of rooms, and a room is not
+   * a ribbon.
+   */
+  const strips = blocks.filter((b) => {
+    const a = b.x1 - b.x0;
+    const c = b.z1 - b.z0;
+    return Math.min(a, c) / Math.max(a, c) < 0.2;
+  });
+  if (strips.length > blocks.length / 2) {
+    return `${strips.length} of ${blocks.length} blocks are strips, not rooms`;
+  }
+
+  /* A real plan tiles into a few rectangles. Ten means the edges
+   * are stepped or sloped and this is a decomposition of noise. */
+  if (blocks.length > 8) return `${blocks.length} blocks is not a shape`;
+
+  return null;
+}

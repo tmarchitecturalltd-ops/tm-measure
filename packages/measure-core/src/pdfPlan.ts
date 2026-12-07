@@ -219,6 +219,14 @@ export type Calibration = {
   /** Nearest conventional drawing scale, for display: 50 means 1:50. */
   nearestScale: number;
   confident: boolean;
+  /** How the figure was arrived at. */
+  source?: "stated" | "measured";
+  /**
+   * Set when the sheet's own scale note and the printed dimensions
+   * disagree, which usually means the drawing was reprinted at
+   * another size and still carries its original note.
+   */
+  disagrees?: boolean;
 };
 
 /**
@@ -238,7 +246,93 @@ export type Calibration = {
  * meaningless. Requiring agreement throws the nonsense away instead
  * of averaging it in.
  */
+/**
+ * The scale the drawing says it is.
+ *
+ * ── Why this comes first now ──────────────────────────────────────
+ *
+ * The scale used to be inferred: find the printed dimensions, match
+ * each to a line near it, and take the figure they agree on. That
+ * is clever, and on a real set of drawings it was confidently
+ * wrong. A client's drawing package for 65 Beverstone Road states
+ * "1:50" on every sheet; the inference read 29.6 points per metre
+ * on the existing ground floor, which is almost exactly half the
+ * truth, and reported itself confident with sixteen dimensions
+ * agreeing. Everything downstream inherited it, which is why that
+ * sheet found no rooms at all in a hundred and fifty-one walls.
+ *
+ * Sixteen dimensions agreeing on half the right answer is not a
+ * fluke to be tuned away: a dimension line spanning two bays, or a
+ * figure sitting between a pair of arrows, matches a segment of
+ * half its length just as neatly as the right one.
+ *
+ * Meanwhile the sheet says what it is, in words, in the title
+ * block. A PDF point is an absolute unit -- a seventy-second of an
+ * inch -- so a stated 1:50 is 56.69 points per metre exactly, with
+ * nothing to infer. The inference stays as a cross-check and for
+ * sheets that say nothing.
+ *
+ * It can still be wrong: a drawing printed "fit to A3" from an A1
+ * sheet carries its original scale note and is no longer at it. So
+ * the stated scale is checked against the inference, and where
+ * they disagree by more than a tenth the drawing is reported as
+ * uncertain rather than quietly believed.
+ */
+export function scaleFromText(page: PdfPage): number | null {
+  const scales: number[] = [];
+  for (const t of page.texts) {
+    /* "1:50", "1 : 100", "Scale 1:50". Not "1:50 / 1:100", which
+     * is a sheet carrying two scales and cannot settle either. */
+    const all = [...t.value.matchAll(/\b1\s*[:：]\s*(\d{1,4})\b/g)].map((m) =>
+      Number(m[1]),
+    );
+    if (all.length === 1) scales.push(all[0]);
+  }
+  if (!scales.length) return null;
+
+  /* The commonest, and on a tie the larger drawing -- a sheet
+   * mentioning both 1:50 and 1:100 is usually mostly the former
+   * with a location plan in the corner. */
+  const counts = new Map<number, number>();
+  for (const s of scales) counts.set(s, (counts.get(s) ?? 0) + 1);
+  let best = 0;
+  let bestN = 0;
+  for (const [s, n] of counts) {
+    if (n > bestN || (n === bestN && s < best)) {
+      best = s;
+      bestN = n;
+    }
+  }
+  if (![20, 25, 50, 100, 200, 500, 1250, 2500].includes(best)) return null;
+  // 1 m at 1:s is 1000/s mm, and a point is 25.4/72 mm.
+  return (1000 / best) * (72 / 25.4);
+}
+
 export function calibrateScale(page: PdfPage): Calibration | null {
+  const stated = scaleFromText(page);
+
+  /*
+   * A stated scale with nothing to check it against is still a
+   * scale. The inference gives up in three places below -- no
+   * dimension text, nothing near enough to match, no cluster --
+   * and a sheet with a clean title block and no figures printed on
+   * it hits all three, which is the case this was added for.
+   *
+   * It is tried first and overruled below only where the printed
+   * dimensions actually disagree with it.
+   */
+  const asStated = (): Calibration | null =>
+    stated
+      ? {
+          ptPerM: stated,
+          agreed: 0,
+          spread: 0,
+          nearestScale: Math.round(1000 / ((stated / 72) * 25.4)),
+          confident: true,
+          source: "stated",
+        }
+      : null;
+
   const labels: { at: PdfPt; metres: number }[] = [];
   for (const t of page.texts) {
     // "5.24 m", "13.19m", "5.24 m" with a trailing glyph for the arrow.
@@ -271,7 +365,7 @@ export function calibrateScale(page: PdfPage): Calibration | null {
       if (metres > 0.3 && metres < 60) labels.push({ at: t.at, metres });
     }
   }
-  if (labels.length < 1) return null;
+  if (labels.length < 1) return asStated();
 
   /*
    * Candidates: every line within reach of a label, not just the
@@ -291,7 +385,7 @@ export function calibrateScale(page: PdfPage): Calibration | null {
       fromLabel.push(li);
     }
   }
-  if (!candidates.length) return null;
+  if (!candidates.length) return asStated();
 
   // The densest cluster, within 4% -- tighter than drawing error,
   // looser than floating point.
@@ -306,7 +400,7 @@ export function calibrateScale(page: PdfPage): Calibration | null {
     if (j - i > best.count) best = { from: i, to: j, count: j - i };
   }
   const cluster = sorted.slice(best.from, best.to);
-  if (cluster.length < 2) return null;
+  if (cluster.length < 2) return asStated();
   /*
    * How many different dimensions agreed, not how many lines.
    *
@@ -328,12 +422,34 @@ export function calibrateScale(page: PdfPage): Calibration | null {
     Math.abs(s - scale) < Math.abs(b - scale) ? s : b,
   );
 
+  const measuredOk = distinctLabels >= 3 && cluster.length >= 4 && spread < 0.04;
+
+  if (stated) {
+    /* Within a tenth is agreement; beyond it one of the two is
+     * describing a different piece of paper. */
+    const disagrees = Math.abs(stated - ptPerM) / stated > 0.1;
+    return {
+      ptPerM: stated,
+      agreed: cluster.length,
+      spread,
+      nearestScale: Math.round(1000 / ((stated / 72) * 25.4)),
+      /* Believed unless the dimensions on the sheet say otherwise.
+       * A reprint at another size keeps its original scale note,
+       * and the figures printed on it are the ones that were
+       * measured from the building. */
+      confident: !disagrees,
+      source: "stated",
+      disagrees,
+    };
+  }
+
   return {
     ptPerM,
     agreed: cluster.length,
     spread,
     nearestScale,
-    confident: distinctLabels >= 3 && cluster.length >= 4 && spread < 0.04,
+    confident: measuredOk,
+    source: "measured",
   };
 }
 

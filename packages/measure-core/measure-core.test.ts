@@ -17,9 +17,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
+import { scaleFromText } from "./src/pdfPlan.ts";
 import {
   blocksFromFloors,
   blocksFromRooms,
+  looksLikeABuilding,
   turnFootprint,
 } from "./src/footprint.ts";
 import {
@@ -8386,4 +8388,75 @@ test("a block with no floor above it is single storey", () => {
 test("nothing traced is no blocks, not a guess", () => {
   assert.deepEqual(blocksFromRooms([]), []);
   assert.deepEqual(blocksFromRooms([{ outline: [{ x: 0, z: 0 }] }]), []);
+});
+
+test("a footprint made of slivers knows it is not a building", () => {
+  /*
+   * From a real client drawing: one sheet gave a plausible house
+   * and another a staircase of strips 1.58, 1.05, 0.60 and 0.31 m
+   * wide, each the full depth of the plan -- which is what a
+   * sloped room edge decomposes into. Arithmetically correct,
+   * architecturally meaningless, and the kind of wrong that looks
+   * finished once it has been drawn.
+   */
+  const slivers = [
+    { id: "a", x0: 0, z0: 0, x1: 1.58, z1: 9.6, storeys: 2 },
+    { id: "b", x0: 1.58, z0: 0, x1: 2.64, z1: 9.6, storeys: 2 },
+    { id: "c", x0: 2.64, z0: 0, x1: 3.24, z1: 9.6, storeys: 2 },
+    { id: "d", x0: 3.24, z0: 0, x1: 3.55, z1: 9.6, storeys: 2 },
+    { id: "e", x0: 3.55, z0: 0, x1: 5.4, z1: 9.6, storeys: 2 },
+  ];
+  assert.match(looksLikeABuilding(slivers)!, /strips, not rooms/);
+
+  // And the one that was a house passes.
+  const house = [
+    { id: "a", x0: 0, z0: 0, x1: 4.43, z1: 7.38, storeys: 2 },
+    { id: "b", x0: 4.43, z0: 0, x1: 5.37, z1: 3.71, storeys: 2 },
+    { id: "c", x0: 4.43, z0: 4.23, x1: 5.37, z1: 7.38, storeys: 2 },
+  ];
+  assert.equal(looksLikeABuilding(house), null);
+
+  assert.match(looksLikeABuilding([])!, /nothing was traced/);
+});
+
+test("a sheet that states its scale is believed over the inference", () => {
+  /*
+   * From 65 Beverstone Road, which is where this came from. The
+   * sheet says 1:50 in its title block; the dimension inference
+   * read 29.6 points per metre on the existing ground floor, which
+   * is almost exactly half, and called itself confident with
+   * sixteen dimensions agreeing. Sixteen agreeing on half the
+   * answer is not a fluke to tune away: a dimension spanning two
+   * bays matches a segment of half its length just as neatly as
+   * the right one does.
+   */
+  const page = {
+    lines: [],
+    paths: [],
+    texts: [
+      { at: { x: 40, y: 40 }, value: "Scale 1:50" },
+      { at: { x: 40, y: 60 }, value: "Existing ground floor plan" },
+    ],
+  };
+  // 1 m at 1:50 is 20 mm, and a point is 25.4/72 mm.
+  assert.equal(Math.round(scaleFromText(page)! * 10) / 10, 56.7);
+
+  const cal = calibrateScale(page)!;
+  assert.equal(cal.source, "stated");
+  assert.equal(cal.nearestScale, 50);
+  assert.equal(cal.confident, true);
+});
+
+test("a sheet carrying two scales settles neither", () => {
+  /* "1:50 / 1:100" is a sheet with a location plan in the corner,
+   * and it cannot say which of the two this drawing is at. */
+  assert.equal(
+    scaleFromText({ lines: [], paths: [], texts: [{ at: { x: 0, y: 0 }, value: "1:50 / 1:100" }] }),
+    null,
+  );
+  // And a scale nobody draws at is not a scale.
+  assert.equal(
+    scaleFromText({ lines: [], paths: [], texts: [{ at: { x: 0, y: 0 }, value: "1:37" }] }),
+    null,
+  );
 });

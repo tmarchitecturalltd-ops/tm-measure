@@ -49,6 +49,7 @@ import {
   traceCandidates,
   wallsToMetres,
   blocksFromRooms,
+  looksLikeABuilding,
   roomsFromWalls,
   turnFootprint,
   buildDetailedPlanDxf,
@@ -334,6 +335,12 @@ export default function ImportPage() {
     for (let i = 0; i < turns % 4; i += 1) blocks = turnFootprint(blocks);
     return blocks;
   }, [rooms, storeys, turns]);
+
+  /* Why this footprint should not be drawn, if it should not be. */
+  const footprintDoubt = useMemo(
+    () => (footprint.length ? looksLikeABuilding(footprint) : "nothing was traced"),
+    [footprint],
+  );
 
   /** Everything in metres, for drawing both the PDF and the walls. */
   const view = useMemo(() => {
@@ -845,6 +852,7 @@ export default function ImportPage() {
                 </button>
                 <button
                   type="button"
+                  disabled={!!footprintDoubt}
                   onClick={() => {
                     /* Handed over in storage rather than in the URL:
                      * a footprint is a list of rectangles, and a
@@ -862,7 +870,7 @@ export default function ImportPage() {
                       ? `/architect/elevations?job=${encodeURIComponent(job.jobId)}`
                       : "/architect/elevations";
                   }}
-                  className="rounded-lg bg-primary px-4 py-2 text-sm font-bold text-on-primary"
+                  className="rounded-lg bg-primary px-4 py-2 text-sm font-bold text-on-primary disabled:opacity-40"
                 >
                   Draw this shape &rarr;
                 </button>
@@ -873,6 +881,21 @@ export default function ImportPage() {
                   {" · "}
                   {Math.max(...footprint.map((b) => b.x1)).toFixed(1)} ×{" "}
                   {Math.max(...footprint.map((b) => b.z1)).toFixed(1)} m
+                  {/*
+                    * Said plainly rather than left as a disabled
+                    * button nobody can explain. A footprint that is
+                    * nearly right gets corrected; one made of strips
+                    * gets drawn, and what comes out is a
+                    * building-shaped object of the right overall
+                    * size, which is the kind of wrong that looks
+                    * finished.
+                    */}
+                  {footprintDoubt && (
+                    <span className="text-error">
+                      {" · not a shape worth drawing: "}
+                      {footprintDoubt}
+                    </span>
+                  )}
                 </span>
               </>
             )}

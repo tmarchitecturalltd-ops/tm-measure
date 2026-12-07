@@ -5,7 +5,7 @@
  * alongside apps-script-COMPLETE.js, as a second file.
  *
  * Exposes TMGEN.packFromEmail / packFromSubmission / packFromBrief.
- * Built 2026-12-06.
+ * Built 2026-12-07.
  */
 "use strict";
 var TMGEN = (() => {
