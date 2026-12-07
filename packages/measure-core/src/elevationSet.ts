@@ -79,6 +79,16 @@ export type HouseElevations = {
    */
   blocks?: MassBlock[];
   /**
+   * Openings read off a traced plan, per face.
+   *
+   * Given, they replace the evenly-spaced ones entirely rather
+   * than being added to them. Half a façade from a survey and
+   * half from a habit is worse than either: it looks measured
+   * throughout and is not, and nobody looking at it can tell
+   * which windows to believe.
+   */
+  faceOpenings?: Partial<Record<ElevSetSide, ElevSheetOpening[]>>;
+  /**
    * A single-storey rear extension, as the elevations see it.
    *
    * The same figures the plan model takes, because they describe
@@ -401,14 +411,18 @@ export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, Elev
     const widthM = isEnd ? house.depthM : house.widthM;
     const roofView: "gable-end" | "eaves-side" =
       ridgeAlongWidth === !isEnd ? "eaves-side" : "gable-end";
-    const openings = faceOpenings(
-      side,
-      widthM,
-      house.storeys,
-      storeyHeightM,
-      groundFflM,
-      eavesM,
-    );
+    const traced = house.faceOpenings?.[side];
+    const openings =
+      traced && traced.length
+        ? traced
+        : faceOpenings(
+            side,
+            widthM,
+            house.storeys,
+            storeyHeightM,
+            groundFflM,
+            eavesM,
+          );
     // Ground-floor openings are what a pipe has to miss.
     const atGround = openings.filter((o) => o.sillM < groundFflM + storeyHeightM);
     const pier = clearestPier(atGround, widthM);

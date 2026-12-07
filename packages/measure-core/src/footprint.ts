@@ -39,7 +39,7 @@
  * 5.997 become the same wall.
  */
 
-import type { MassBlock } from "./massing.ts";
+import type { MassBlock, MassSide } from "./massing.ts";
 
 export type FootprintRoom = {
   outline: { x: number; z: number }[];
@@ -684,4 +684,124 @@ export function largestPrintedDimensionM(texts: { value: string }[]): number | n
     if (metres > 1 && metres < 30 && metres > best) best = metres;
   }
   return best || null;
+}
+
+/* ── Openings, from the plan rather than from a habit ─────────────
+ *
+ * The elevations space windows evenly along a face: the right
+ * number, the right size, in the wrong places. On a proposed
+ * drawing that is honest enough -- nobody has decided yet, and
+ * they get moved. On an *existing* elevation it is a fiction, and
+ * a damaging one: the whole point of an existing drawing is that
+ * it is the house that is standing, and an officer comparing it
+ * with a photograph will find the windows in different places.
+ *
+ * A plan knows where they are. It does not know how high they
+ * are -- a plan is a horizontal cut and a sill height is not in
+ * it -- so the position and width come from the drawing and the
+ * heights from convention, which is the honest division. Said out
+ * loud here so that nobody later mistakes the sills for survey.
+ */
+
+export type PlanOpening = {
+  /** Both ends of the gap, in the footprint's coordinates. */
+  a: { x: number; z: number };
+  b: { x: number; z: number };
+  kind?: "door" | "window";
+};
+
+export type FaceOpening = {
+  u0: number;
+  u1: number;
+  sillM: number;
+  headM: number;
+  kind: "casement" | "door";
+};
+
+/**
+ * The openings that sit on one face of the building.
+ *
+ * `side` and the u axis follow the massing model exactly -- see
+ * the paragraph at the top of massing.ts -- because an opening
+ * placed by one convention and a wall drawn by another is a window
+ * in the wrong half of the house.
+ */
+export function faceOpeningsFromPlan(
+  blocks: MassBlock[],
+  openings: PlanOpening[],
+  side: MassSide,
+  opts: {
+    /** 0 is the ground floor. */
+    floor?: number;
+    storeyHeightM?: number;
+    fflM?: number;
+    /** How far off the face an opening may sit and still count. */
+    tolM?: number;
+  } = {},
+): FaceOpening[] {
+  if (!blocks.length || !openings.length) return [];
+  const floor = opts.floor ?? 0;
+  const storey = opts.storeyHeightM ?? 2.5;
+  const ffl = opts.fflM ?? 0.4;
+  const tol = opts.tolM ?? 0.45;
+
+  const w = Math.max(...blocks.map((b) => b.x1));
+  const d = Math.max(...blocks.map((b) => b.z1));
+  const minX = Math.min(...blocks.map((b) => b.x0));
+  const minZ = Math.min(...blocks.map((b) => b.z0));
+
+  const out: FaceOpening[] = [];
+  for (const o of openings) {
+    const horizontal = Math.abs(o.b.z - o.a.z) < Math.abs(o.b.x - o.a.x);
+    const midX = (o.a.x + o.b.x) / 2;
+    const midZ = (o.a.z + o.b.z) / 2;
+
+    let u0: number;
+    let u1: number;
+    if (side === "front" || side === "rear") {
+      // A front or rear opening lies along the face, so it runs
+      // across x, and sits at the near or far z.
+      if (!horizontal) continue;
+      const onFace =
+        side === "front"
+          ? Math.abs(midZ - minZ) < tol
+          : Math.abs(midZ - d) < tol;
+      if (!onFace) continue;
+      const lo = Math.min(o.a.x, o.b.x);
+      const hi = Math.max(o.a.x, o.b.x);
+      u0 = side === "front" ? lo : w - hi;
+      u1 = side === "front" ? hi : w - lo;
+    } else {
+      if (horizontal) continue;
+      const onFace =
+        side === "left"
+          ? Math.abs(midX - minX) < tol
+          : Math.abs(midX - w) < tol;
+      if (!onFace) continue;
+      const lo = Math.min(o.a.z, o.b.z);
+      const hi = Math.max(o.a.z, o.b.z);
+      // Looking at the west flank the front of the house is on the
+      // right; at the east flank it is on the left.
+      u0 = side === "left" ? d - hi : lo;
+      u1 = side === "left" ? d - lo : hi;
+    }
+
+    /*
+     * The heights are convention, not survey. A door reaches the
+     * floor and a window sits at 900, both heading at 2100 -- the
+     * figures this office draws when nobody has measured. A plan
+     * cannot tell you otherwise, and pretending it can is how a
+     * drawing comes to look measured when it is not.
+     */
+    const base = floor * storey + ffl;
+    const isDoor = o.kind === "door" || (floor === 0 && u1 - u0 > 1.6);
+    out.push({
+      u0,
+      u1,
+      sillM: isDoor ? base : base + 0.9,
+      headM: base + 2.1,
+      kind: isDoor ? "door" : "casement",
+    });
+  }
+  return out.sort((a, b) => a.u0 - b.u0);
 }

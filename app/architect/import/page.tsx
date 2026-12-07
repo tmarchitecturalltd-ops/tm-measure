@@ -50,6 +50,7 @@ import {
   wallsToMetres,
   blocksFromRooms,
   blocksFromWalls,
+  faceOpeningsFromPlan,
   largestPrintedDimensionM,
   looksLikeABuilding,
   roomsFromWalls,
@@ -351,6 +352,47 @@ export default function ImportPage() {
     for (let i = 0; i < turns % 4; i += 1) blocks = turnFootprint(blocks);
     return blocks;
   }, [walls, rooms, storeys, turns]);
+
+  /*
+   * Where the windows actually are.
+   *
+   * The elevations space them evenly, which is honest on a
+   * proposal and a fiction on an existing drawing -- the whole
+   * point of an existing elevation is that it is the house that is
+   * standing, and an officer comparing it with a photograph will
+   * find the windows somewhere else.
+   *
+   * The plan knows the positions and the widths. It does not know
+   * the heights: a plan is a horizontal cut and a sill is not in
+   * it, so those stay the practice's figures. Position measured,
+   * height assumed, and said so rather than blurred.
+   */
+  const tracedOpenings = useMemo(() => {
+    if (!footprint.length || !walls.length) return undefined;
+    const gaps = detectOpenings(walls);
+    if (!gaps.length) return undefined;
+    /* A detected opening is a centre, a width and the angle the
+     * wall runs at; the face matcher wants its two ends. */
+    const planOpenings = gaps.map((g) => {
+      const r = (g.angleDeg * Math.PI) / 180;
+      const hx = (Math.cos(r) * g.widthM) / 2;
+      const hz = (Math.sin(r) * g.widthM) / 2;
+      return {
+        a: { x: g.at.x - hx, z: g.at.z - hz },
+        b: { x: g.at.x + hx, z: g.at.z + hz },
+        kind: g.kind,
+      };
+    });
+    const per: Record<string, ReturnType<typeof faceOpeningsFromPlan>> = {};
+    for (const side of ["front", "rear", "left", "right"] as const) {
+      const found = faceOpeningsFromPlan(footprint, planOpenings, side, {
+        floor: 0,
+        fflM: 0.4,
+      });
+      if (found.length) per[side] = found;
+    }
+    return Object.keys(per).length ? per : undefined;
+  }, [footprint, walls]);
 
   /* What the sheet says it is, for comparison. Nothing in the
    * geometry can settle a disagreement between two plausible
@@ -888,6 +930,7 @@ export default function ImportPage() {
                         at: new Date().toISOString(),
                         from: job?.address || job?.client || "an imported plan",
                         blocks: footprint,
+                        faceOpenings: tracedOpenings,
                       }),
                     );
                     window.location.href = job
@@ -918,6 +961,13 @@ export default function ImportPage() {
                     <span className="text-error">
                       {" · not a shape worth drawing: "}
                       {footprintDoubt}
+                    </span>
+                  )}
+                  {!footprintDoubt && tracedOpenings && (
+                    <span>
+                      {" · "}
+                      {Object.values(tracedOpenings).reduce((n, v) => n + v.length, 0)}
+                      {" openings off the plan"}
                     </span>
                   )}
                   {!footprintDoubt && printedM && (

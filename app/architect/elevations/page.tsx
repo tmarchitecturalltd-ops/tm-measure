@@ -113,7 +113,11 @@ export default function DrawingsPage() {
    * page with nothing traced would be a dead option on every
    * other visit.
    */
-  const [traced, setTraced] = useState<{ from: string; blocks: MassBlock[] } | null>(null);
+  const [traced, setTraced] = useState<{
+    from: string;
+    blocks: MassBlock[];
+    faceOpenings?: HouseElevations["faceOpenings"];
+  } | null>(null);
   /* One bag of numbers for all four forms. They do not overlap
    * enough to be worth four states, and keeping the figures when
    * you switch back and forth is the behaviour anyone expects. */
@@ -187,9 +191,17 @@ export default function DrawingsPage() {
       const raw = window.localStorage.getItem("tm.architect.footprint");
       if (raw) {
         window.localStorage.removeItem("tm.architect.footprint");
-        const parsed = JSON.parse(raw) as { from?: string; blocks?: MassBlock[] };
+        const parsed = JSON.parse(raw) as {
+          from?: string;
+          blocks?: MassBlock[];
+          faceOpenings?: HouseElevations["faceOpenings"];
+        };
         if (parsed.blocks?.length) {
-          setTraced({ from: parsed.from ?? "an imported plan", blocks: parsed.blocks });
+          setTraced({
+            from: parsed.from ?? "an imported plan",
+            blocks: parsed.blocks,
+            faceOpenings: parsed.faceOpenings,
+          });
           setForm("traced");
         }
       }
@@ -356,7 +368,16 @@ export default function DrawingsPage() {
       const brief: DrawingBrief = {
         type,
         detailLevel: detail,
-        house: footprint ? { ...house, blocks: footprint } : house,
+        house: footprint
+          ? {
+              ...house,
+              blocks: footprint,
+              /* Only with the shape they were measured against. A
+               * window at 1.2 m along a face is in a different
+               * place on a different building. */
+              faceOpenings: form === "traced" ? traced?.faceOpenings : undefined,
+            }
+          : house,
         extension: extensionDepth > 0 ? { depthM: extensionDepth } : undefined,
         info: { ...info, project: info.project.trim() || "Untitled site" },
         only:
@@ -770,7 +791,10 @@ export default function DrawingsPage() {
               </select>
               <span className="mt-1 block text-xs text-on-surface-variant">
                 {form === "traced"
-                  ? `${traced!.blocks.length === 1 ? "One block" : `${traced!.blocks.length} blocks`} from ${traced!.from}`
+                  ? `${traced!.blocks.length === 1 ? "One block" : `${traced!.blocks.length} blocks`} from ${traced!.from}` +
+                    (traced!.faceOpenings
+                      ? ` · ${Object.values(traced!.faceOpenings).reduce((n, v) => n + (v?.length ?? 0), 0)} openings off the plan, at assumed heights`
+                      : "")
                   : FORMS.find((f) => f.id === form)!.note}
               </span>
             </label>

@@ -22,6 +22,7 @@ import {
   blocksFromFloors,
   blocksFromRooms,
   blocksFromWalls,
+  faceOpeningsFromPlan,
   largestPrintedDimensionM,
   looksLikeABuilding,
   turnFootprint,
@@ -8638,4 +8639,106 @@ test("the sheet's own figures are offered as a second opinion", () => {
   ];
   assert.equal(largestPrintedDimensionM(texts), 10.945);
   assert.equal(largestPrintedDimensionM([{ value: "Kitchen" }]), null);
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * Openings read off the plan
+ *
+ * An existing elevation has to be the house that is standing. Even
+ * spacing is honest on a proposal, where nobody has decided yet,
+ * and a fiction on an existing drawing that an officer will
+ * compare with a photograph.
+ * ──────────────────────────────────────────────────────────────── */
+
+const PLOT = [{ id: "main", x0: 0, z0: 0, x1: 8, z1: 6, storeys: 2 }];
+
+test("an opening on the front lands where the plan put it", () => {
+  const front = faceOpeningsFromPlan(
+    PLOT,
+    [{ a: { x: 1.2, z: 0 }, b: { x: 2.5, z: 0 } }],
+    "front",
+  );
+  assert.equal(front.length, 1);
+  assert.equal(+front[0].u0.toFixed(2), 1.2);
+  assert.equal(+front[0].u1.toFixed(2), 2.5);
+  // A window: 900 to the sill, 2100 to the head, off the floor level.
+  assert.equal(front[0].kind, "casement");
+  assert.equal(+front[0].sillM.toFixed(2), 1.3);
+});
+
+test("the rear is mirrored, and the flanks are mirrors of each other", () => {
+  /*
+   * The same paragraph at the top of massing.ts. An opening placed
+   * by one convention and a wall drawn by another is a window in
+   * the wrong half of the house.
+   */
+  const rear = faceOpeningsFromPlan(
+    PLOT,
+    [{ a: { x: 1, z: 6 }, b: { x: 2, z: 6 } }],
+    "rear",
+  );
+  assert.equal(+rear[0].u0.toFixed(2), 6);
+  assert.equal(+rear[0].u1.toFixed(2), 7);
+
+  const onFlank = [{ a: { x: 0, z: 1 }, b: { x: 0, z: 2 } }];
+  const left = faceOpeningsFromPlan(PLOT, onFlank, "left");
+  assert.equal(+left[0].u0.toFixed(2), 4);
+  assert.equal(+left[0].u1.toFixed(2), 5);
+  // The east flank sees nothing: that opening is in the west wall.
+  assert.equal(faceOpeningsFromPlan(PLOT, onFlank, "right").length, 0);
+});
+
+test("an opening in an internal wall is not on any elevation", () => {
+  const inside = [{ a: { x: 3, z: 3 }, b: { x: 4, z: 3 } }];
+  for (const side of ["front", "rear", "left", "right"] as const) {
+    assert.equal(faceOpeningsFromPlan(PLOT, inside, side).length, 0, side);
+  }
+});
+
+test("a first-floor plan puts its openings on the first floor", () => {
+  const up = faceOpeningsFromPlan(
+    PLOT,
+    [{ a: { x: 1, z: 0 }, b: { x: 2, z: 0 } }],
+    "front",
+    { floor: 1, storeyHeightM: 2.5, fflM: 0.4 },
+  );
+  assert.equal(+up[0].sillM.toFixed(2), 3.8);
+  assert.equal(+up[0].headM.toFixed(2), 5);
+});
+
+test("a wide ground-floor opening is a door, and reaches the floor", () => {
+  /*
+   * The heights are convention and the test says so: a plan is a
+   * horizontal cut and a sill height is not in it. Position and
+   * width come from the drawing, heights from what this office
+   * draws when nobody has measured.
+   */
+  const doors = faceOpeningsFromPlan(
+    PLOT,
+    [{ a: { x: 3, z: 0 }, b: { x: 5, z: 0 } }],
+    "front",
+  );
+  assert.equal(doors[0].kind, "door");
+  assert.equal(+doors[0].sillM.toFixed(2), 0.4);
+});
+
+test("traced openings replace the spaced ones rather than joining them", () => {
+  /*
+   * Half a facade from a survey and half from a habit is worse
+   * than either: it looks measured throughout and is not, and
+   * nobody looking at it can tell which windows to believe.
+   */
+  const spaced = elevationSpecs(HOUSE).front.openings.length;
+  assert.ok(spaced > 1);
+
+  const withTraced = elevationSpecs({
+    ...HOUSE,
+    faceOpenings: {
+      front: [{ u0: 1, u1: 2.3, sillM: 1.3, headM: 2.5, kind: "casement" }],
+    },
+  });
+  assert.equal(withTraced.front.openings.length, 1);
+  assert.equal(+withTraced.front.openings[0].u0.toFixed(2), 1);
+  // And a face nobody traced keeps the spacing.
+  assert.equal(withTraced.rear.openings.length, spaced);
 });

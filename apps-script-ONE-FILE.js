@@ -4515,10 +4515,12 @@ ${count}`,
       materials: house.materials
     };
     const make = (side) => {
+      var _a2;
       const isEnd = side === "left" || side === "right";
       const widthM = isEnd ? house.depthM : house.widthM;
       const roofView = ridgeAlongWidth === !isEnd ? "eaves-side" : "gable-end";
-      const openings = faceOpenings(
+      const traced = (_a2 = house.faceOpenings) == null ? void 0 : _a2[side];
+      const openings = traced && traced.length ? traced : faceOpenings(
         side,
         widthM,
         house.storeys,
