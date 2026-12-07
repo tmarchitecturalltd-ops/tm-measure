@@ -14,6 +14,12 @@
  */
 
 import Link from "next/link";
+import {
+  ENDPOINT_KEY,
+  SECRET_KEY,
+  savedEndpoint,
+  savedSecret,
+} from "@/lib/connection";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 type SubmissionSummary = {
@@ -28,8 +34,6 @@ type SubmissionSummary = {
   internalNote?: string;
 };
 
-const ENDPOINT_KEY = "tm.architect.endpoint";
-const SECRET_KEY = "tm.architect.secret";
 
 /*
  * The endpoint, prefilled.
@@ -76,11 +80,11 @@ export default function ArchitectListPage() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const saved = window.localStorage.getItem(ENDPOINT_KEY) || DEFAULT_ENDPOINT;
+    const saved = savedEndpoint(DEFAULT_ENDPOINT);
     setEndpoint(saved);
     setEndpointInput(saved);
-    setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
-    setSecretInput(window.localStorage.getItem(SECRET_KEY) ?? "");
+    setSecret(savedSecret());
+    setSecretInput(savedSecret());
   }, []);
 
   const fetchList = useCallback(async (url: string, sec: string) => {

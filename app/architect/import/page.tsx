@@ -33,6 +33,12 @@
  */
 
 import Link from "next/link";
+import {
+  ENDPOINT_KEY,
+  SECRET_KEY,
+  savedEndpoint,
+  savedSecret,
+} from "@/lib/connection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readPdfPages } from "@/lib/readPdfPages";
 import {
@@ -61,8 +67,6 @@ import {
 } from "@tm-designs/measure-core";
 import type { RoomDraft } from "@tm-designs/measure-core";
 
-const ENDPOINT_KEY = "tm.architect.endpoint";
-const SECRET_KEY = "tm.architect.secret";
 const DEFAULT_ENDPOINT =
   "https://script.google.com/macros/s/AKfycbxHHqUOQ__4RFdxyWKdN2wYi9FgG0bI6MqPtEO9FaiUst52erlLM-fp4O-stup8moQW/exec";
 
@@ -173,8 +177,8 @@ export default function ImportPage() {
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   useEffect(() => {
-    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) || DEFAULT_ENDPOINT);
-    setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
+    setEndpoint(savedEndpoint(DEFAULT_ENDPOINT));
+    setSecret(savedSecret());
   }, []);
 
   const post = useCallback(

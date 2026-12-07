@@ -19,6 +19,12 @@
 
 import Link from "next/link";
 import PhotoAnnotator from "@/components/PhotoAnnotator";
+import {
+  ENDPOINT_KEY,
+  SECRET_KEY,
+  savedEndpoint,
+  savedSecret,
+} from "@/lib/connection";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   buildDetailedPlanDxf,
@@ -26,8 +32,6 @@ import {
 } from "@tm-designs/measure-core";
 import type { RoomDraft } from "@tm-designs/measure-core";
 
-const ENDPOINT_KEY = "tm.architect.endpoint";
-const SECRET_KEY = "tm.architect.secret";
 
 type Wall = { id?: string; label?: string; lengthM?: number | string };
 type Opening = {
@@ -139,8 +143,8 @@ export default function ArchitectReviewPage() {
   // Pull endpoint + ID on mount (static-export-safe — runtime only).
   useEffect(() => {
     if (typeof window === "undefined") return;
-    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
-    setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
+    setEndpoint(savedEndpoint());
+    setSecret(savedSecret());
     const id = new URLSearchParams(window.location.search).get("id");
     setSubmissionId(id);
   }, []);

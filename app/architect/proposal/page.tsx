@@ -29,6 +29,12 @@
  */
 
 import Link from "next/link";
+import {
+  ENDPOINT_KEY,
+  SECRET_KEY,
+  savedEndpoint,
+  savedSecret,
+} from "@/lib/connection";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   assessRearExtension,
@@ -55,8 +61,6 @@ import {
 } from "@tm-designs/measure-core";
 import type { RoomDraft } from "@tm-designs/measure-core";
 
-const ENDPOINT_KEY = "tm.architect.endpoint";
-const SECRET_KEY = "tm.architect.secret";
 
 /* Prefilled for the same reasons as the console -- see app/architect/page.tsx.
    The secret is not prefilled: this bundle ships inside the customer app. */
@@ -270,8 +274,8 @@ export default function ProposalPage() {
   }, []);
 
   useEffect(() => {
-    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) || DEFAULT_ENDPOINT);
-    setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
+    setEndpoint(savedEndpoint(DEFAULT_ENDPOINT));
+    setSecret(savedSecret());
   }, []);
 
   const load = useCallback(async () => {

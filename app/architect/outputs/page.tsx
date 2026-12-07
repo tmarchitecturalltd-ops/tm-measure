@@ -26,6 +26,12 @@
  */
 
 import Link from "next/link";
+import {
+  ENDPOINT_KEY,
+  SECRET_KEY,
+  savedEndpoint,
+  savedSecret,
+} from "@/lib/connection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   TriggerQueue,
@@ -47,8 +53,6 @@ import {
 } from "@tm-designs/measure-core";
 import { listRuns, saveRun, type StoredRun } from "@/lib/runStore";
 
-const ENDPOINT_KEY = "tm.architect.endpoint";
-const SECRET_KEY = "tm.architect.secret";
 
 type Status = "queued" | "generating" | "ready" | "failed";
 
@@ -100,8 +104,8 @@ export default function OutputsPage() {
   const queue = useRef(new TriggerQueue());
 
   useEffect(() => {
-    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
-    setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
+    setEndpoint(savedEndpoint());
+    setSecret(savedSecret());
     void listRuns().then((runs) => {
       setRows((prev) => {
         const have = new Set(prev.map((r) => r.id));

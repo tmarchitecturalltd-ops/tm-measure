@@ -23,6 +23,12 @@
  */
 
 import Link from "next/link";
+import {
+  ENDPOINT_KEY,
+  SECRET_KEY,
+  savedEndpoint,
+  savedSecret,
+} from "@/lib/connection";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ELEVATION_SIDES,
@@ -48,8 +54,6 @@ import {
   type StoredRun,
 } from "@/lib/runStore";
 
-const ENDPOINT_KEY = "tm.architect.endpoint";
-const SECRET_KEY = "tm.architect.secret";
 
 /** A job as the Apps Script endpoint returns it. */
 type Job = { jobId: string; client: string; address: string; status: string };
@@ -180,8 +184,8 @@ export default function DrawingsPage() {
   const [runId, setRunId] = useState("");
 
   useEffect(() => {
-    setEndpoint(window.localStorage.getItem(ENDPOINT_KEY) ?? "");
-    setSecret(window.localStorage.getItem(SECRET_KEY) ?? "");
+    setEndpoint(savedEndpoint());
+    setSecret(savedSecret());
     void listRuns().then(setRuns);
     /*
      * Arriving from a job that had nothing to trace.

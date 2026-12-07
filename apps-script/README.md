@@ -47,3 +47,34 @@ project. It is the same bytes as the push.
 A paste is the fallback and not the normal route: 240 kB of
 clipboard fails quietly, and a truncated paste looks like working
 code right up to the line it stops at.
+
+## The dashboard's connection
+
+The dashboard needs two things to reach this script: the `/exec`
+URL and the admin secret. They used to live only in each person's
+browser, so everybody set them up by hand on every machine and
+found out which page to do it on by trying them.
+
+Set them once in **Cloudflare Pages → Settings → Environment
+variables**, for Production and Preview:
+
+```
+NEXT_PUBLIC_TM_ENDPOINT   the /exec URL from Manage deployments
+NEXT_PUBLIC_TM_SECRET     the admin secret
+```
+
+Anything typed into a page still wins over these, which is how you
+point one browser at a test deployment. Clearing the boxes returns
+it to the build's settings.
+
+### What this costs
+
+A `NEXT_PUBLIC_` variable is compiled into the JavaScript, so
+anyone who can load the site can read the secret out of it. This
+is a secret from the internet, not from the site's visitors, and
+what keeps the internet out is the Cloudflare Access rule in front
+of tm-measure.pages.dev.
+
+That is fine while the site is gated and not fine the day it is
+not. If Access is ever removed, the secret has to move to a server
+that holds it and makes the call on the browser's behalf.
