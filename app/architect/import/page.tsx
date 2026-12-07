@@ -401,12 +401,16 @@ export default function ImportPage() {
     () => (page ? largestPrintedDimensionM(page.texts) : null),
     [page],
   );
+  const footprintDoubt = useMemo(
+    () =>
+      footprint.length
+        ? looksLikeABuilding(footprint, printedM)
+        : "nothing was traced",
+    [footprint, printedM],
+  );
 
   /* Why this footprint should not be drawn, if it should not be. */
-  const footprintDoubt = useMemo(
-    () => (footprint.length ? looksLikeABuilding(footprint) : "nothing was traced"),
-    [footprint],
-  );
+
 
   /** Everything in metres, for drawing both the PDF and the walls. */
   const view = useMemo(() => {

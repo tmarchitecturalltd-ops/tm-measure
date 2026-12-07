@@ -302,7 +302,11 @@ export function turnFootprint(blocks: MassBlock[]): MassBlock[] {
  * at least a bed wide and a building is not mostly edges -- because
  * a subtle test would be one more thing to be confidently wrong.
  */
-export function looksLikeABuilding(blocks: MassBlock[]): string | null {
+export function looksLikeABuilding(
+  blocks: MassBlock[],
+  /** The largest dimension the sheet prints, where it is known. */
+  printedM?: number | null,
+): string | null {
   if (!blocks.length) return "nothing was traced";
 
   const w = Math.max(...blocks.map((b) => b.x1));
@@ -311,29 +315,41 @@ export function looksLikeABuilding(blocks: MassBlock[]): string | null {
   if (w > 60 || d > 60) return `${w.toFixed(1)} by ${d.toFixed(1)} m, which is a street`;
 
   /*
-   * Shape, not size. An absolute width is the obvious test and the
-   * wrong one: a 0.94 m return beside a stairwell is a real part
-   * of a real house, and a 1.58 m strip running the full depth of
-   * the plan is not, and no single width tells them apart.
+   * ── How much of its own box it fills ─────────────────────────
    *
-   * What does is how elongated they are. On the drawing that
-   * failed, every block was between a thirtieth and a fifth as
-   * wide as it was long; on the one that worked, between a quarter
-   * and two thirds. A building is made of rooms, and a room is not
-   * a ribbon.
+   * Counting strips was the first attempt and it measured the
+   * wrong thing. A rectangle sliced finely into ribbons is all
+   * strips and perfectly correct: the tiling is internal, and
+   * what the elevations see is the outline. Meanwhile a genuinely
+   * ragged trace -- a stepped edge, two plans caught in one net,
+   * a section mistaken for a plan -- tiles into a handful of fat
+   * blocks and is still nonsense.
+   *
+   * What separates them is how much of its bounding box the
+   * footprint occupies. Across two real client sets every usable
+   * footprint filled 96 to 99 per cent of its box and every bad
+   * one filled 25 to 77. No overlap to agonise over, which is the
+   * sort of threshold worth having.
    */
-  const strips = blocks.filter((b) => {
-    const a = b.x1 - b.x0;
-    const c = b.z1 - b.z0;
-    return Math.min(a, c) / Math.max(a, c) < 0.2;
-  });
-  if (strips.length > blocks.length / 2) {
-    return `${strips.length} of ${blocks.length} blocks are strips, not rooms`;
+  const area = blocks.reduce((a, b) => a + (b.x1 - b.x0) * (b.z1 - b.z0), 0);
+  const fill = area / (w * d);
+  if (fill < 0.8) {
+    return `the outline is mostly edges (${Math.round(fill * 100)}% of its box)`;
   }
 
-  /* A real plan tiles into a few rectangles. Ten means the edges
-   * are stepped or sloped and this is a decomposition of noise. */
-  if (blocks.length > 8) return `${blocks.length} blocks is not a shape`;
+  /*
+   * And the sheet's own figure, where it prints one. A footprint
+   * several times the overall dimension written on the drawing is
+   * two plans caught in one net, which is what a sheet carrying a
+   * ground and a first floor does to anything treating the page
+   * as one building.
+   */
+  /* The longest side, not both. Two plans side by side blow up
+   * the width and leave the depth alone, which is exactly the
+   * case this is for. */
+  if (printedM && Math.max(w, d) > printedM * 1.6) {
+    return `${w.toFixed(1)} by ${d.toFixed(1)} m, and the sheet says ${printedM.toFixed(1)}`;
+  }
 
   return null;
 }

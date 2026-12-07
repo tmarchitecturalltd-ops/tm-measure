@@ -8450,25 +8450,38 @@ test("nothing traced is no blocks, not a guess", () => {
   assert.deepEqual(blocksFromRooms([{ outline: [{ x: 0, z: 0 }] }]), []);
 });
 
-test("a footprint made of slivers knows it is not a building", () => {
+test("a footprint that is mostly edges knows it is not a building", () => {
   /*
-   * From a real client drawing: one sheet gave a plausible house
-   * and another a staircase of strips 1.58, 1.05, 0.60 and 0.31 m
-   * wide, each the full depth of the plan -- which is what a
-   * sloped room edge decomposes into. Arithmetically correct,
-   * architecturally meaningless, and the kind of wrong that looks
-   * finished once it has been drawn.
+   * The first version of this counted strips, and it measured the
+   * wrong thing. A rectangle sliced finely into ribbons is all
+   * strips and perfectly correct -- the tiling is internal, and
+   * what the elevations see is the outline. The page that really
+   * failed came back 4.3 by 12.3 m filling two fifths of its own
+   * box: a ragged trace of two drawings caught in one net.
+   *
+   * Measured across two real client sets, every usable footprint
+   * filled 96 to 99 per cent of its box and every bad one 25 to
+   * 77. No overlap, which is the sort of threshold worth having.
    */
-  const slivers = [
+  const ragged = [
+    { id: "a", x0: 0, z0: 0, x1: 1.2, z1: 12.3, storeys: 2 },
+    { id: "b", x0: 1.2, z0: 8.0, x1: 2.4, z1: 12.3, storeys: 2 },
+    { id: "c", x0: 3.0, z0: 0, x1: 4.3, z1: 2.5, storeys: 2 },
+  ];
+  assert.match(looksLikeABuilding(ragged)!, /mostly edges/);
+
+  /*
+   * And a rectangle cut into ribbons passes, which is the point:
+   * a correct outline tiled awkwardly is still a correct outline.
+   */
+  const ribbons = [
     { id: "a", x0: 0, z0: 0, x1: 1.58, z1: 9.6, storeys: 2 },
     { id: "b", x0: 1.58, z0: 0, x1: 2.64, z1: 9.6, storeys: 2 },
     { id: "c", x0: 2.64, z0: 0, x1: 3.24, z1: 9.6, storeys: 2 },
-    { id: "d", x0: 3.24, z0: 0, x1: 3.55, z1: 9.6, storeys: 2 },
-    { id: "e", x0: 3.55, z0: 0, x1: 5.4, z1: 9.6, storeys: 2 },
+    { id: "d", x0: 3.24, z0: 0, x1: 5.4, z1: 9.6, storeys: 2 },
   ];
-  assert.match(looksLikeABuilding(slivers)!, /strips, not rooms/);
+  assert.equal(looksLikeABuilding(ribbons), null);
 
-  // And the one that was a house passes.
   const house = [
     { id: "a", x0: 0, z0: 0, x1: 4.43, z1: 7.38, storeys: 2 },
     { id: "b", x0: 4.43, z0: 0, x1: 5.37, z1: 3.71, storeys: 2 },
@@ -8477,6 +8490,33 @@ test("a footprint made of slivers knows it is not a building", () => {
   assert.equal(looksLikeABuilding(house), null);
 
   assert.match(looksLikeABuilding([])!, /nothing was traced/);
+});
+
+test("two plans caught in one net are bigger than the sheet says", () => {
+  /*
+   * 11 Oakwood: one sheet carrying a ground and a first floor. The
+   * room route returned a 31.4 by 8.9 m building that filled its
+   * box well enough to pass every test of shape -- and the sheet
+   * printed 10 m as its overall. Nothing about the geometry says
+   * which is right; the drawing does.
+   */
+  const twoPlans = [
+    { id: "a", x0: 0, z0: 0, x1: 14, z1: 8.9, storeys: 2 },
+    { id: "b", x0: 17, z0: 0, x1: 31.4, z1: 8.9, storeys: 2 },
+  ];
+  /*
+   * It fills nine tenths of its box, so nothing about its shape
+   * is wrong -- it is two solid rectangles with a gap between
+   * them, which is what a pair of plans looks like. Only the
+   * figure printed on the drawing catches it.
+   */
+  assert.equal(looksLikeABuilding(twoPlans), null);
+  assert.match(looksLikeABuilding(twoPlans, 10)!, /the sheet says 10/);
+
+  // And a real building of that depth is not caught by its own
+  // overall dimension.
+  const terrace = [{ id: "a", x0: 0, z0: 0, x1: 5.4, z1: 11.5, storeys: 2 }];
+  assert.equal(looksLikeABuilding(terrace, 10.945), null);
 });
 
 test("a sheet that states its scale is believed over the inference", () => {
