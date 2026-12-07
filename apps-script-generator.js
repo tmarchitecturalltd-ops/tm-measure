@@ -930,7 +930,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     const out = [];
     const tScale = (_a = spec.textScale) != null ? _a : 1;
     const charW = CHAR_W * tScale;
-    const text3 = (layer, at, heightMm, value) => rawText(layer, at, heightMm * tScale, value);
+    const text4 = (layer, at, heightMm, value) => rawText(layer, at, heightMm * tScale, value);
     const W = spec.widthM;
     const span = (_b = spec.spanM) != null ? _b : W;
     const pitch = (_c = spec.pitchDeg) != null ? _c : spec.ridgeM && spec.ridgeM > spec.eavesM ? Math.atan((spec.ridgeM - spec.eavesM) * 2 / span) * 180 / Math.PI : 0;
@@ -1150,7 +1150,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       }
       if (wing.label) {
         const at = (wing.u0 + wing.u1) / 2 - wing.label.length * CHAR_W / 2;
-        out.push(text3("A-ELEV-ANNO", [at, wEaves + 0.35], MIN_TEXT, wing.label));
+        out.push(text4("A-ELEV-ANNO", [at, wEaves + 0.35], MIN_TEXT, wing.label));
       }
     }
     if (detail === "detailed" && spec.openings.length > 1) {
@@ -1222,7 +1222,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       if (figures) {
         const nearRight = x > W / 2;
         const lx = nearRight ? x - 0.62 : x + 0.22;
-        out.push(text3("A-ELEV-ANNO", [lx, 0.6], MIN_TEXT, "RWP"));
+        out.push(text4("A-ELEV-ANNO", [lx, 0.6], MIN_TEXT, "RWP"));
         labelHole(lx, 0.6, 3);
       }
     }
@@ -1236,7 +1236,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       );
       const sLabel = "SVP 110";
       const slx = sx > W / 2 ? sx - 0.1 - sLabel.length * charW : sx + 0.22;
-      out.push(text3("A-ELEV-ANNO", [slx, 1.25], MIN_TEXT, sLabel));
+      out.push(text4("A-ELEV-ANNO", [slx, 1.25], MIN_TEXT, sLabel));
       labelHole(slx, 1.25, sLabel.length);
     }
     if (spec.flueAt != null && !plain) {
@@ -1258,7 +1258,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         ...spec.openings.filter((p) => p.u0 >= fx + 0.25).map((p) => p.u0)
       );
       lx = Math.max(leftEdge + 0.1, Math.min(lx, rightEdge - lw - 0.1));
-      out.push(text3("A-ELEV-ANNO", [lx, 1.78], MIN_TEXT, label));
+      out.push(text4("A-ELEV-ANNO", [lx, 1.78], MIN_TEXT, label));
       labelHole(lx, 1.78, label.length);
     }
     if (!plain) out.push(...brickHatch(0, 0, W, spec.eavesM, holes));
@@ -1288,7 +1288,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
           line("A-ELEV-DIMS", [datumX + 0.18, y + 0.1], [datumX + 0.18, y - 0.1]),
           line("A-ELEV-DIMS", [datumX + 0.18, y - 0.1], [datumX, y]),
           // Ground level reads above its own line, not into the hatch.
-          text3("A-ELEV-DIMS", [lx + 0.28, y === 0 ? -0.33 : y - 0.05], MIN_TEXT + 10, label)
+          text4("A-ELEV-DIMS", [lx + 0.28, y === 0 ? -0.33 : y - 0.05], MIN_TEXT + 10, label)
         );
         if (step2) out.push(line("A-ELEV-DIMS", [datumX + 0.18, y], [lx + 0.22, y]));
       }
@@ -1311,14 +1311,14 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       for (let i = 0; i < stops.length - 1; i += 1) {
         const span2 = stops[i + 1] - stops[i];
         out.push(
-          text3("A-ELEV-DIMS", [chainX + 0.18, (stops[i] + stops[i + 1]) / 2], MIN_TEXT, (span2 * 1e3).toFixed(0))
+          text4("A-ELEV-DIMS", [chainX + 0.18, (stops[i] + stops[i + 1]) / 2], MIN_TEXT, (span2 * 1e3).toFixed(0))
         );
       }
       out.push(
         line("A-ELEV-DIMS", [chainX + 1.2, 0], [chainX + 1.2, ridge]),
         line("A-ELEV-DIMS", [chainX + 1.08, 0], [chainX + 1.32, 0]),
         line("A-ELEV-DIMS", [chainX + 1.08, ridge], [chainX + 1.32, ridge]),
-        text3("A-ELEV-DIMS", [chainX + 1.38, ridge / 2], MIN_TEXT + 20, `${(ridge * 1e3).toFixed(0)} overall`)
+        text4("A-ELEV-DIMS", [chainX + 1.38, ridge / 2], MIN_TEXT + 20, `${(ridge * 1e3).toFixed(0)} overall`)
       );
       if (pitch > 0.5 && view === "gable-end") {
         const px = W * 0.18;
@@ -1329,7 +1329,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
           line("A-ELEV-DIMS", [px, py], [px + run, py]),
           line("A-ELEV-DIMS", [px + run, py], [px + run, py + rise]),
           line("A-ELEV-DIMS", [px, py], [px + run, py + rise]),
-          text3("A-ELEV-DIMS", [px + run + 0.2, py + rise / 2], MIN_TEXT + 40, `${pitch.toFixed(0)}\xB0`)
+          text4("A-ELEV-DIMS", [px + run + 0.2, py + rise / 2], MIN_TEXT + 40, `${pitch.toFixed(0)}\xB0`)
         );
       }
       const m = (_o = spec.materials) != null ? _o : {};
@@ -1341,7 +1341,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         out.push(
           line("A-ELEV-ANNO", from, to),
           line("A-ELEV-ANNO", to, end),
-          text3("A-ELEV-ANNO", [textX, to[1] + 0.06], MIN_TEXT, label)
+          text4("A-ELEV-ANNO", [textX, to[1] + 0.06], MIN_TEXT, label)
         );
       };
       leader(
@@ -1402,7 +1402,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         for (let i = 0; i < across.length - 1; i += 1) {
           const span2 = across[i + 1] - across[i];
           out.push(
-            text3(
+            text4(
               "A-ELEV-DIMS",
               [(across[i] + across[i + 1]) / 2 - span2 * 0.22, dimY + 0.08],
               MIN_TEXT,
@@ -1414,7 +1414,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
           line("A-ELEV-DIMS", [0, dimY - 0.55], [W, dimY - 0.55]),
           line("A-ELEV-DIMS", [0, dimY - 0.67], [0, dimY - 0.43]),
           line("A-ELEV-DIMS", [W, dimY - 0.67], [W, dimY - 0.43]),
-          text3(
+          text4(
             "A-ELEV-DIMS",
             [W / 2 - 0.6, dimY - 0.47],
             MIN_TEXT + 20,
@@ -1424,10 +1424,10 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       }
     }
     const title = spec.orientation ? `${spec.name} (${spec.orientation})` : spec.name;
-    out.push(text3("A-ELEV-ANNO", [0, -1.75], 200, title.toUpperCase()));
+    out.push(text4("A-ELEV-ANNO", [0, -1.75], 200, title.toUpperCase()));
     if (spec.provisional) {
       out.push(
-        text3(
+        text4(
           "A-ELEV-ANNO",
           [0, -2.55],
           200,
@@ -1436,7 +1436,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       );
     }
     if (spec.scaleNote !== false && figures) {
-      out.push(text3("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, (_s = spec.scaleNote) != null ? _s : "1:100 @ A3"));
+      out.push(text4("A-ELEV-DIMS", [0, -2.2], MIN_TEXT + 20, (_s = spec.scaleNote) != null ? _s : "1:100 @ A3"));
     }
     const by = -2.7;
     const bar = [1, 2, 5, 10, 20, 50].reduce(
@@ -1446,7 +1446,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
     const mid = bar / 2;
     const step = bar >= 20 ? 5 : 1;
     out.push(
-      text3("A-ELEV-ANNO", [mid - 2.5 * (MIN_TEXT / 1e3) * 0.59, by + 0.5], MIN_TEXT, "SCALE"),
+      text4("A-ELEV-ANNO", [mid - 2.5 * (MIN_TEXT / 1e3) * 0.59, by + 0.5], MIN_TEXT, "SCALE"),
       line("A-ELEV-DIMS", [0, by], [bar, by])
     );
     for (let i = 0; i <= bar; i += step) {
@@ -1460,7 +1460,7 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       line("A-ELEV-DIMS", [0, by], [0.3, by - 0.13]),
       line("A-ELEV-DIMS", [bar, by], [bar - 0.3, by + 0.13]),
       line("A-ELEV-DIMS", [bar, by], [bar - 0.3, by - 0.13]),
-      text3(
+      text4(
         "A-ELEV-DIMS",
         [mid - 2.5 * (MIN_TEXT / 1e3) * 0.59, by - 0.52],
         MIN_TEXT,
@@ -2459,6 +2459,204 @@ ${count}`,
     };
   }
 
+  // packages/measure-core/src/blockPlan.ts
+  var pair3 = (code, value) => code + "\n" + value;
+  function line3(layer, a, b) {
+    return [
+      pair3(0, "LINE"),
+      pair3(8, layer),
+      pair3(10, (a[0] * 1e3).toFixed(1)),
+      pair3(20, (-a[1] * 1e3).toFixed(1)),
+      pair3(30, "0.0"),
+      pair3(11, (b[0] * 1e3).toFixed(1)),
+      pair3(21, (-b[1] * 1e3).toFixed(1)),
+      pair3(31, "0.0")
+    ].join("\n");
+  }
+  function text2(layer, at, h, value) {
+    const out = [];
+    for (const stroke of strokeText(value, at[0] * 1e3, -at[1] * 1e3, h)) {
+      for (let i = 0; i < stroke.points.length - 1; i += 1) {
+        const [x1, y1] = stroke.points[i];
+        const [x2, y2] = stroke.points[i + 1];
+        out.push(
+          [
+            pair3(0, "LINE"),
+            pair3(8, layer),
+            pair3(10, x1.toFixed(1)),
+            pair3(20, y1.toFixed(1)),
+            pair3(30, "0.0"),
+            pair3(11, x2.toFixed(1)),
+            pair3(21, y2.toFixed(1)),
+            pair3(31, "0.0")
+          ].join("\n")
+        );
+      }
+    }
+    return out;
+  }
+  function dashed2(layer, a, b) {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const step = 1.2;
+    const out = [];
+    for (let d = 0; d < len; d += step) {
+      const t0 = d / len;
+      const t1 = Math.min(d + step * 0.6, len) / len;
+      out.push(
+        line3(
+          layer,
+          [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0],
+          [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1]
+        )
+      );
+    }
+    return out;
+  }
+  function buildBlockPlan(spec) {
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+    const rows = [];
+    const blocks = spec.blocks;
+    if (!blocks.length) {
+      return { rows, widthM: 0, depthM: 0, boundaryKnown: false };
+    }
+    const bw = Math.max(...blocks.map((b2) => b2.x1));
+    const bd = Math.max(...blocks.map((b2) => b2.z1));
+    const b = (_a = spec.boundary) != null ? _a : {};
+    const known = b.frontM != null || b.rearM != null || b.leftM != null || b.rightM != null;
+    const front = (_b = b.frontM) != null ? _b : 0;
+    const rear = (_c = b.rearM) != null ? _c : 0;
+    const left = (_d = b.leftM) != null ? _d : 0;
+    const right = (_e = b.rightM) != null ? _e : 0;
+    const x0 = -left;
+    const x1 = bw + right;
+    const z0 = -front;
+    const z1 = bd + rear;
+    if (known) {
+      const c = [
+        [x0, z0],
+        [x1, z0],
+        [x1, z1],
+        [x0, z1]
+      ];
+      for (let i = 0; i < 4; i += 1) {
+        rows.push(...dashed2("A-SITE-BDY", c[i], c[(i + 1) % 4]));
+      }
+    }
+    const proposed = new Set((_f = spec.proposedIds) != null ? _f : []);
+    for (const blk of blocks) {
+      const c = [
+        [blk.x0, blk.z0],
+        [blk.x1, blk.z0],
+        [blk.x1, blk.z1],
+        [blk.x0, blk.z1]
+      ];
+      const layer = proposed.has(blk.id) ? "A-SITE-NEW" : "A-SITE-BLDG";
+      for (let i = 0; i < 4; i += 1) {
+        rows.push(line3(layer, c[i], c[(i + 1) % 4]));
+      }
+      if (proposed.has(blk.id)) {
+        const step = 0.8;
+        const w = blk.x1 - blk.x0;
+        const d = blk.z1 - blk.z0;
+        for (let o = -d; o < w; o += step) {
+          const ax = Math.max(blk.x0, blk.x0 + o);
+          const az = blk.z0 + Math.max(0, -o);
+          const bx = Math.min(blk.x1, blk.x0 + o + d);
+          const bz = blk.z0 + Math.min(d, w - o);
+          if (bx > ax) rows.push(line3("A-SITE-NEW", [ax, az], [bx, bz]));
+        }
+      }
+    }
+    const H = 0.9;
+    const note = (at, value) => rows.push(...text2("A-SITE-DIMS", at, H * 1e3, value));
+    const mm2 = (m) => `${(m * 1e3).toFixed(0)}`;
+    if (b.leftM != null) note([x0 + left / 2 - 0.9, bd / 2], mm2(b.leftM));
+    if (b.rightM != null) note([bw + right / 2 - 0.9, bd / 2], mm2(b.rightM));
+    if (b.frontM != null) note([bw / 2 - 0.9, z0 + front / 2], mm2(b.frontM));
+    if (b.rearM != null) note([bw / 2 - 0.9, bd + rear / 2], mm2(b.rearM));
+    const nx = x1 + 2.5;
+    const nz = z0 + 1.5;
+    const r = -((_g = spec.northDeg) != null ? _g : 0) * Math.PI / 180;
+    const tip = [nx + Math.sin(r) * 1.6, nz - Math.cos(r) * 1.6];
+    rows.push(
+      line3("A-SITE-ANNO", [nx, nz], tip),
+      line3("A-SITE-ANNO", tip, [nx + Math.sin(r + 2.6) * 0.5 + (tip[0] - nx) * 0.7, nz - Math.cos(r + 2.6) * 0.5 + (tip[1] - nz) * 0.7]),
+      line3("A-SITE-ANNO", tip, [nx + Math.sin(r - 2.6) * 0.5 + (tip[0] - nx) * 0.7, nz - Math.cos(r - 2.6) * 0.5 + (tip[1] - nz) * 0.7])
+    );
+    rows.push(...text2("A-SITE-ANNO", [nx - 0.3, nz + 0.9], H * 1e3, "N"));
+    const title = (_h = spec.name) != null ? _h : "BLOCK PLAN";
+    rows.push(...text2("A-SITE-ANNO", [x0, z1 + 2.2], 1600, title));
+    rows.push(
+      ...text2("A-SITE-ANNO", [x0, z1 + 3.6], H * 1e3, (_i = spec.scaleNote) != null ? _i : "1:500 @ A3")
+    );
+    if (!known) {
+      const msg = "SITE BOUNDARY NOT SURVEYED - NOT FOR SUBMISSION";
+      rows.push(...text2("A-SITE-ANNO", [x0, z1 + 5], H * 1e3, msg));
+    }
+    const barZ = z1 + 6.4;
+    rows.push(line3("A-SITE-DIMS", [x0, barZ], [x0 + 10, barZ]));
+    for (let i = 0; i <= 5; i += 1) {
+      rows.push(line3("A-SITE-DIMS", [x0 + i * 2, barZ - 0.4], [x0 + i * 2, barZ + 0.4]));
+    }
+    const label = "10m";
+    rows.push(
+      ...text2(
+        "A-SITE-DIMS",
+        [x0 + 5 - strokeTextWidth(label, H * 1e3) / 2e3, barZ + 1.4],
+        H * 1e3,
+        label
+      )
+    );
+    return {
+      rows,
+      widthM: x1 - x0,
+      depthM: z1 - z0,
+      boundaryKnown: known
+    };
+  }
+  function blockPlanLayerRows() {
+    const layers = [
+      ["A-SITE-BDY", 2, 0.5],
+      ["A-SITE-BLDG", 7, 0.35],
+      ["A-SITE-NEW", 1, 0.35],
+      ["A-SITE-DIMS", 3, 0.13],
+      ["A-SITE-ANNO", 7, 0.13]
+    ];
+    return layers.flatMap(([name, colour, lw]) => [
+      "0\nLAYER",
+      "2\n" + name,
+      "70\n0",
+      "62\n" + colour,
+      "370\n" + Math.round(lw * 100),
+      "6\nCONTINUOUS"
+    ]);
+  }
+  function blockPlanDxf(spec) {
+    const { rows } = buildBlockPlan(spec);
+    const layers = blockPlanLayerRows();
+    const count = layers.filter((r) => r === "0\nLAYER").length;
+    return [
+      "0\nSECTION",
+      "2\nHEADER",
+      "9\n$INSUNITS",
+      "70\n4",
+      "0\nENDSEC",
+      "0\nSECTION",
+      "2\nTABLES",
+      "0\nTABLE",
+      "2\nLAYER",
+      "70\n" + count,
+      ...layers,
+      "0\nENDTAB",
+      "0\nENDSEC",
+      "0\nSECTION",
+      "2\nENTITIES",
+      ...rows,
+      "0\nENDSEC",
+      "0\nEOF"
+    ].join("\n") + "\n";
+  }
+
   // packages/measure-core/src/floorPlanSheet.ts
   var PLAN_LAYERS = [
     { name: "A-WALL-EXTR", colour: 7, lineweightMm: 0.5 },
@@ -2477,43 +2675,43 @@ ${count}`,
     const out = [];
     for (const l of PLAN_LAYERS) {
       out.push(
-        pair3(0, "LAYER"),
-        pair3(2, l.name),
-        pair3(70, 0),
-        pair3(62, l.colour),
-        pair3(6, "CONTINUOUS"),
-        pair3(370, Math.round(l.lineweightMm * 100))
+        pair4(0, "LAYER"),
+        pair4(2, l.name),
+        pair4(70, 0),
+        pair4(62, l.colour),
+        pair4(6, "CONTINUOUS"),
+        pair4(370, Math.round(l.lineweightMm * 100))
       );
     }
     return out;
   }
-  var pair3 = (code, value) => code + "\n" + value;
+  var pair4 = (code, value) => code + "\n" + value;
   var MIN_TEXT2 = 150;
   var CHAR_W2 = MIN_TEXT2 / 1e3 * 0.59;
-  function line3(layer, a, b) {
+  function line4(layer, a, b) {
     return [
-      pair3(0, "LINE"),
-      pair3(8, layer),
-      pair3(10, (a.x * 1e3).toFixed(1)),
-      pair3(20, (-a.z * 1e3).toFixed(1)),
-      pair3(30, "0.0"),
-      pair3(11, (b.x * 1e3).toFixed(1)),
-      pair3(21, (-b.z * 1e3).toFixed(1)),
-      pair3(31, "0.0")
+      pair4(0, "LINE"),
+      pair4(8, layer),
+      pair4(10, (a.x * 1e3).toFixed(1)),
+      pair4(20, (-a.z * 1e3).toFixed(1)),
+      pair4(30, "0.0"),
+      pair4(11, (b.x * 1e3).toFixed(1)),
+      pair4(21, (-b.z * 1e3).toFixed(1)),
+      pair4(31, "0.0")
     ].join("\n");
   }
-  function text2(layer, at, heightMm, value) {
+  function text3(layer, at, heightMm, value) {
     return [
-      pair3(0, "TEXT"),
-      pair3(8, layer),
-      pair3(10, (at.x * 1e3).toFixed(1)),
-      pair3(20, (-at.z * 1e3).toFixed(1)),
-      pair3(30, "0.0"),
-      pair3(40, heightMm.toFixed(1)),
-      pair3(1, value.replace(/\n/g, " "))
+      pair4(0, "TEXT"),
+      pair4(8, layer),
+      pair4(10, (at.x * 1e3).toFixed(1)),
+      pair4(20, (-at.z * 1e3).toFixed(1)),
+      pair4(30, "0.0"),
+      pair4(40, heightMm.toFixed(1)),
+      pair4(1, value.replace(/\n/g, " "))
     ].join("\n");
   }
-  function dashed2(layer, a, b, dashM = 0.15) {
+  function dashed3(layer, a, b, dashM = 0.15) {
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const len = Math.hypot(dx, dz);
@@ -2524,7 +2722,7 @@ ${count}`,
       const t0 = i * 2 * dashM / len;
       const t1 = Math.min((i * 2 + 1) * dashM / len, 1);
       out.push(
-        line3(
+        line4(
           layer,
           { x: a.x + dx * t0, z: a.z + dz * t0 },
           { x: a.x + dx * t1, z: a.z + dz * t1 }
@@ -2540,7 +2738,7 @@ ${count}`,
       const t0 = from + (to - from) * i / steps;
       const t1 = from + (to - from) * (i + 1) / steps;
       out.push(
-        line3(
+        line4(
           layer,
           { x: c.x + Math.cos(t0) * r, z: c.z + Math.sin(t0) * r },
           { x: c.x + Math.cos(t1) * r, z: c.z + Math.sin(t1) * r }
@@ -2588,7 +2786,7 @@ ${count}`,
     const step = 0.18;
     for (let d = from + step; d < to; d += step) {
       out.push(
-        line3(
+        line4(
           layer,
           along(w, g, d, -w.thicknessM / 2),
           along(w, g, Math.min(d + w.thicknessM, to), w.thicknessM / 2)
@@ -2612,12 +2810,12 @@ ${count}`,
       ];
       if (w.status === "demolished") {
         for (let i = 0; i < 4; i += 1) {
-          out.push(...dashed2(layer, corners[i], corners[(i + 1) % 4]));
+          out.push(...dashed3(layer, corners[i], corners[(i + 1) % 4]));
         }
         continue;
       }
       for (let i = 0; i < 4; i += 1) {
-        out.push(line3(layer, corners[i], corners[(i + 1) % 4]));
+        out.push(line4(layer, corners[i], corners[(i + 1) % 4]));
       }
       out.push(
         ...hatched ? wallHatch(w, g, a, b, w.status === "proposed" ? "A-WALL-NEW" : "A-ANNO-HATC") : []
@@ -2633,34 +2831,34 @@ ${count}`,
     const far = o.atM + o.widthM;
     if (o.status === "demolished") {
       out.push(
-        ...dashed2("A-WALL-DEMO", along(w, g, near, -half), along(w, g, far, -half)),
-        ...dashed2("A-WALL-DEMO", along(w, g, near, half), along(w, g, far, half))
+        ...dashed3("A-WALL-DEMO", along(w, g, near, -half), along(w, g, far, -half)),
+        ...dashed3("A-WALL-DEMO", along(w, g, near, half), along(w, g, far, half))
       );
       return out;
     }
     out.push(
-      line3("A-DOOR", along(w, g, near, -half), along(w, g, near, half)),
-      line3("A-DOOR", along(w, g, far, -half), along(w, g, far, half))
+      line4("A-DOOR", along(w, g, near, -half), along(w, g, near, half)),
+      line4("A-DOOR", along(w, g, far, -half), along(w, g, far, half))
     );
     if (o.kind === "window") {
       out.push(
-        line3("A-GLAZ", along(w, g, near, -half), along(w, g, far, -half)),
-        line3("A-GLAZ", along(w, g, near, half), along(w, g, far, half)),
-        line3("A-GLAZ", along(w, g, near, 0), along(w, g, far, 0))
+        line4("A-GLAZ", along(w, g, near, -half), along(w, g, far, -half)),
+        line4("A-GLAZ", along(w, g, near, half), along(w, g, far, half)),
+        line4("A-GLAZ", along(w, g, near, 0), along(w, g, far, 0))
       );
       return out;
     }
     if (o.kind === "opening") {
-      out.push(...dashed2("A-DOOR", along(w, g, near, 0), along(w, g, far, 0), 0.2));
+      out.push(...dashed3("A-DOOR", along(w, g, near, 0), along(w, g, far, 0), 0.2));
       return out;
     }
     if (o.kind === "sliding" || o.kind === "bifold") {
       const panels = o.kind === "bifold" ? 4 : 2;
       for (let i = 0; i <= panels; i += 1) {
         const d = near + o.widthM * i / panels;
-        out.push(line3("A-GLAZ", along(w, g, d, -0.04), along(w, g, d, 0.04)));
+        out.push(line4("A-GLAZ", along(w, g, d, -0.04), along(w, g, d, 0.04)));
       }
-      out.push(line3("A-GLAZ", along(w, g, near, 0), along(w, g, far, 0)));
+      out.push(line4("A-GLAZ", along(w, g, near, 0), along(w, g, far, 0)));
       return out;
     }
     const side = o.swingInto === "left" ? 1 : -1;
@@ -2671,7 +2869,7 @@ ${count}`,
       x: hingePt.x + g.nx * side * o.widthM,
       z: hingePt.z + g.nz * side * o.widthM
     };
-    out.push(line3("A-DOOR", hingePt, openPt));
+    out.push(line4("A-DOOR", hingePt, openPt));
     const a0 = Math.atan2(g.nz * side, g.nx * side);
     const a1 = Math.atan2(g.uz * leafDir, g.ux * leafDir);
     let sweep = a1 - a0;
@@ -2689,19 +2887,19 @@ ${count}`,
     const x1 = s.x0 + w;
     const z1 = s.z0 + d;
     out.push(
-      line3("A-FLOR-STRS", { x: s.x0, z: s.z0 }, { x: x1, z: s.z0 }),
-      line3("A-FLOR-STRS", { x: s.x0, z: z1 }, { x: x1, z: z1 }),
-      line3("A-FLOR-STRS", { x: s.x0, z: s.z0 }, { x: s.x0, z: z1 }),
-      line3("A-FLOR-STRS", { x: x1, z: s.z0 }, { x: x1, z: z1 })
+      line4("A-FLOR-STRS", { x: s.x0, z: s.z0 }, { x: x1, z: s.z0 }),
+      line4("A-FLOR-STRS", { x: s.x0, z: z1 }, { x: x1, z: z1 }),
+      line4("A-FLOR-STRS", { x: s.x0, z: s.z0 }, { x: s.x0, z: z1 }),
+      line4("A-FLOR-STRS", { x: x1, z: s.z0 }, { x: x1, z: z1 })
     );
     for (let i = 1; i < s.treads; i += 1) {
       const t = i / s.treads;
       if (vertical) {
         const z = s.z0 + d * t;
-        out.push(line3("A-FLOR-STRS", { x: s.x0, z }, { x: x1, z }));
+        out.push(line4("A-FLOR-STRS", { x: s.x0, z }, { x: x1, z }));
       } else {
         const x = s.x0 + w * t;
-        out.push(line3("A-FLOR-STRS", { x, z: s.z0 }, { x, z: z1 }));
+        out.push(line4("A-FLOR-STRS", { x, z: s.z0 }, { x, z: z1 }));
       }
     }
     const cx = (s.x0 + x1) / 2;
@@ -2712,10 +2910,10 @@ ${count}`,
       const tail = { x: cx, z: cz - up * d * 0.34 };
       const head = { x: cx, z: cz + up * d * 0.34 };
       out.push(
-        line3("A-ANNO-HATC", tail, head),
-        line3("A-ANNO-HATC", head, { x: head.x - 0.11, z: head.z - up * 0.2 }),
-        line3("A-ANNO-HATC", head, { x: head.x + 0.11, z: head.z - up * 0.2 }),
-        text2(
+        line4("A-ANNO-HATC", tail, head),
+        line4("A-ANNO-HATC", head, { x: head.x - 0.11, z: head.z - up * 0.2 }),
+        line4("A-ANNO-HATC", head, { x: head.x + 0.11, z: head.z - up * 0.2 }),
+        text3(
           "A-ANNO-TEXT",
           { x: cx - CHAR_W2, z: tail.z - up * 0.26 },
           MIN_TEXT2,
@@ -2727,20 +2925,20 @@ ${count}`,
       const tail = { x: cx - dir * w * 0.34, z: cz };
       const head = { x: cx + dir * w * 0.34, z: cz };
       out.push(
-        line3("A-ANNO-HATC", tail, head),
-        line3("A-ANNO-HATC", head, { x: head.x - dir * 0.2, z: head.z - 0.11 }),
-        line3("A-ANNO-HATC", head, { x: head.x - dir * 0.2, z: head.z + 0.11 }),
-        text2("A-ANNO-TEXT", { x: tail.x - dir * 0.34, z: cz - 0.1 }, MIN_TEXT2 * tScale, label)
+        line4("A-ANNO-HATC", tail, head),
+        line4("A-ANNO-HATC", head, { x: head.x - dir * 0.2, z: head.z - 0.11 }),
+        line4("A-ANNO-HATC", head, { x: head.x - dir * 0.2, z: head.z + 0.11 }),
+        text3("A-ANNO-TEXT", { x: tail.x - dir * 0.34, z: cz - 0.1 }, MIN_TEXT2 * tScale, label)
       );
     }
     return out;
   }
   function box(layer, x0, z0, x1, z1) {
     return [
-      line3(layer, { x: x0, z: z0 }, { x: x1, z: z0 }),
-      line3(layer, { x: x1, z: z0 }, { x: x1, z: z1 }),
-      line3(layer, { x: x1, z: z1 }, { x: x0, z: z1 }),
-      line3(layer, { x: x0, z: z1 }, { x: x0, z: z0 })
+      line4(layer, { x: x0, z: z0 }, { x: x1, z: z0 }),
+      line4(layer, { x: x1, z: z0 }, { x: x1, z: z1 }),
+      line4(layer, { x: x1, z: z1 }, { x: x0, z: z1 }),
+      line4(layer, { x: x0, z: z1 }, { x: x0, z: z0 })
     ];
   }
   function circle(layer, c, r) {
@@ -2813,15 +3011,15 @@ ${count}`,
       }
       const area = roomArea(r);
       out.push(
-        text2("A-ANNO-TEXT", { x: cx - r.name.length * charW / 2, z: cz }, T(MIN_TEXT2 + 20), r.name),
-        text2(
+        text3("A-ANNO-TEXT", { x: cx - r.name.length * charW / 2, z: cz }, T(MIN_TEXT2 + 20), r.name),
+        text3(
           "A-ANNO-TEXT",
           { x: cx - 2.5 * charW, z: cz + 0.38 * tScale },
           T(MIN_TEXT2),
           `${area.toFixed(1)} m2`
         ),
         ...detail === "plain" ? [] : [
-          text2(
+          text3(
             "A-ANNO-DIMS",
             { x: cx - 5 * charW, z: cz + 0.72 * tScale },
             T(MIN_TEXT2),
@@ -2839,15 +3037,15 @@ ${count}`,
         { x: r.x0, z: r.z1 }
       ];
       for (let i = 0; i < 4; i += 1) {
-        out.push(...dashed2("A-ANNO-HATC", c[i], c[(i + 1) % 4], 0.12));
+        out.push(...dashed3("A-ANNO-HATC", c[i], c[(i + 1) % 4], 0.12));
       }
     }
     for (const n of detail === "detailed" ? (_d = plan.notes) != null ? _d : [] : []) {
       const to = { x: plan.widthM + 1.2, z: n.at.z };
       out.push(
-        line3("A-ANNO-TEXT", n.at, to),
-        line3("A-ANNO-TEXT", to, { x: to.x + 0.4, z: to.z }),
-        text2("A-ANNO-TEXT", { x: to.x + 0.5, z: to.z - 0.06 }, T(MIN_TEXT2), n.text)
+        line4("A-ANNO-TEXT", n.at, to),
+        line4("A-ANNO-TEXT", to, { x: to.x + 0.4, z: to.z }),
+        text3("A-ANNO-TEXT", { x: to.x + 0.5, z: to.z - 0.06 }, T(MIN_TEXT2), n.text)
       );
     }
     const zBack = Math.min(0, ...plan.walls.map((w) => Math.min(w.a.z, w.b.z)));
@@ -2866,14 +3064,14 @@ ${count}`,
     if (stops[0] !== 0) stops.unshift(0);
     if (stops[stops.length - 1] !== W) stops.push(W);
     const dimZ = zFront + 0.9;
-    out.push(line3("A-ANNO-DIMS", { x: 0, z: dimZ }, { x: W, z: dimZ }));
+    out.push(line4("A-ANNO-DIMS", { x: 0, z: dimZ }, { x: W, z: dimZ }));
     for (const x of stops) {
-      out.push(line3("A-ANNO-DIMS", { x, z: dimZ - 0.12 }, { x, z: dimZ + 0.12 }));
+      out.push(line4("A-ANNO-DIMS", { x, z: dimZ - 0.12 }, { x, z: dimZ + 0.12 }));
     }
     for (let i = 0; i < stops.length - 1; i += 1) {
       const span = stops[i + 1] - stops[i];
       out.push(
-        text2(
+        text3(
           "A-ANNO-DIMS",
           { x: (stops[i] + stops[i + 1]) / 2 - span * 0.2, z: dimZ - 0.12 },
           T(MIN_TEXT2),
@@ -2882,10 +3080,10 @@ ${count}`,
       );
     }
     out.push(
-      line3("A-ANNO-DIMS", { x: 0, z: dimZ + 0.65 }, { x: W, z: dimZ + 0.65 }),
-      line3("A-ANNO-DIMS", { x: 0, z: dimZ + 0.53 }, { x: 0, z: dimZ + 0.77 }),
-      line3("A-ANNO-DIMS", { x: W, z: dimZ + 0.53 }, { x: W, z: dimZ + 0.77 }),
-      text2(
+      line4("A-ANNO-DIMS", { x: 0, z: dimZ + 0.65 }, { x: W, z: dimZ + 0.65 }),
+      line4("A-ANNO-DIMS", { x: 0, z: dimZ + 0.53 }, { x: 0, z: dimZ + 0.77 }),
+      line4("A-ANNO-DIMS", { x: W, z: dimZ + 0.53 }, { x: W, z: dimZ + 0.77 }),
+      text3(
         "A-ANNO-DIMS",
         { x: W / 2 - 7 * charW, z: dimZ + 0.53 },
         T(MIN_TEXT2 + 20),
@@ -2907,14 +3105,14 @@ ${count}`,
     }
     if (Math.abs(zStops[0] - zBack) > 1e-3) zStops.unshift(zBack);
     if (Math.abs(zStops[zStops.length - 1] - zFront) > 1e-3) zStops.push(zFront);
-    out.push(line3("A-ANNO-DIMS", { x: chainX, z: zBack }, { x: chainX, z: zFront }));
+    out.push(line4("A-ANNO-DIMS", { x: chainX, z: zBack }, { x: chainX, z: zFront }));
     for (const z of zStops) {
-      out.push(line3("A-ANNO-DIMS", { x: chainX - 0.12, z }, { x: chainX + 0.12, z }));
+      out.push(line4("A-ANNO-DIMS", { x: chainX - 0.12, z }, { x: chainX + 0.12, z }));
     }
     for (let i = 0; i < zStops.length - 1; i += 1) {
       const span = zStops[i + 1] - zStops[i];
       out.push(
-        text2(
+        text3(
           "A-ANNO-DIMS",
           { x: chainX + 0.18, z: (zStops[i] + zStops[i + 1]) / 2 },
           T(MIN_TEXT2),
@@ -2923,10 +3121,10 @@ ${count}`,
       );
     }
     out.push(
-      line3("A-ANNO-DIMS", { x: dimX, z: zBack }, { x: dimX, z: zFront }),
-      line3("A-ANNO-DIMS", { x: dimX - 0.12, z: zBack }, { x: dimX + 0.12, z: zBack }),
-      line3("A-ANNO-DIMS", { x: dimX - 0.12, z: zFront }, { x: dimX + 0.12, z: zFront }),
-      text2(
+      line4("A-ANNO-DIMS", { x: dimX, z: zBack }, { x: dimX, z: zFront }),
+      line4("A-ANNO-DIMS", { x: dimX - 0.12, z: zBack }, { x: dimX + 0.12, z: zBack }),
+      line4("A-ANNO-DIMS", { x: dimX - 0.12, z: zFront }, { x: dimX + 0.12, z: zFront }),
+      text3(
         "A-ANNO-DIMS",
         { x: dimX + 0.2, z: (zBack + zFront) / 2 },
         T(MIN_TEXT2 + 20),
@@ -2936,17 +3134,17 @@ ${count}`,
     const nx = dimX + 1.6;
     const nz = zBack - 1;
     out.push(
-      line3("A-ANNO-DIMS", { x: nx, z: nz + 0.75 }, { x: nx, z: nz - 0.75 }),
-      line3("A-ANNO-DIMS", { x: nx, z: nz - 0.75 }, { x: nx - 0.25, z: nz - 0.2 }),
-      line3("A-ANNO-DIMS", { x: nx, z: nz - 0.75 }, { x: nx + 0.25, z: nz - 0.2 }),
-      line3("A-ANNO-DIMS", { x: nx - 0.25, z: nz - 0.2 }, { x: nx + 0.25, z: nz - 0.2 }),
-      text2("A-ANNO-TEXT", { x: nx - 0.1, z: nz - 0.95 }, T(MIN_TEXT2 + 60), "N")
+      line4("A-ANNO-DIMS", { x: nx, z: nz + 0.75 }, { x: nx, z: nz - 0.75 }),
+      line4("A-ANNO-DIMS", { x: nx, z: nz - 0.75 }, { x: nx - 0.25, z: nz - 0.2 }),
+      line4("A-ANNO-DIMS", { x: nx, z: nz - 0.75 }, { x: nx + 0.25, z: nz - 0.2 }),
+      line4("A-ANNO-DIMS", { x: nx - 0.25, z: nz - 0.2 }, { x: nx + 0.25, z: nz - 0.2 }),
+      text3("A-ANNO-TEXT", { x: nx - 0.1, z: nz - 0.95 }, T(MIN_TEXT2 + 60), "N")
     );
     const titleZ = dimZ + 1.9;
-    out.push(text2("A-ANNO-TEXT", { x: 0, z: titleZ }, T(260), plan.name.toUpperCase()));
+    out.push(text3("A-ANNO-TEXT", { x: 0, z: titleZ }, T(260), plan.name.toUpperCase()));
     if (opts.provisional) {
       out.push(
-        text2(
+        text3(
           "A-ANNO-TEXT",
           { x: 0, z: titleZ + 0.95 },
           T(260),
@@ -2956,7 +3154,7 @@ ${count}`,
     }
     if (opts.scaleNote !== false) {
       out.push(
-        text2("A-ANNO-DIMS", { x: 0, z: titleZ + 0.45 }, T(MIN_TEXT2 + 20), (_f = opts.scaleNote) != null ? _f : "1:100 @ A3")
+        text3("A-ANNO-DIMS", { x: 0, z: titleZ + 0.45 }, T(MIN_TEXT2 + 20), (_f = opts.scaleNote) != null ? _f : "1:100 @ A3")
       );
     }
     const barZ = titleZ + 1;
@@ -2967,21 +3165,21 @@ ${count}`,
     const step = bar >= 20 ? 5 : 1;
     const charT = MIN_TEXT2 / 1e3 * 0.59 * tScale;
     out.push(
-      text2("A-ANNO-TEXT", { x: bar / 2 - 2.5 * charT, z: barZ - 0.45 }, T(MIN_TEXT2), "SCALE"),
-      line3("A-ANNO-DIMS", { x: 0, z: barZ }, { x: bar, z: barZ })
+      text3("A-ANNO-TEXT", { x: bar / 2 - 2.5 * charT, z: barZ - 0.45 }, T(MIN_TEXT2), "SCALE"),
+      line4("A-ANNO-DIMS", { x: 0, z: barZ }, { x: bar, z: barZ })
     );
     for (let i = 0; i <= bar; i += step) {
       const tall = i % (step * 5) === 0;
       out.push(
-        line3("A-ANNO-DIMS", { x: i, z: barZ - (tall ? 0.2 : 0.11) }, { x: i, z: barZ + (tall ? 0.2 : 0.11) })
+        line4("A-ANNO-DIMS", { x: i, z: barZ - (tall ? 0.2 : 0.11) }, { x: i, z: barZ + (tall ? 0.2 : 0.11) })
       );
     }
     out.push(
-      line3("A-ANNO-DIMS", { x: 0, z: barZ }, { x: 0.3, z: barZ - 0.13 }),
-      line3("A-ANNO-DIMS", { x: 0, z: barZ }, { x: 0.3, z: barZ + 0.13 }),
-      line3("A-ANNO-DIMS", { x: bar, z: barZ }, { x: bar - 0.3, z: barZ - 0.13 }),
-      line3("A-ANNO-DIMS", { x: bar, z: barZ }, { x: bar - 0.3, z: barZ + 0.13 }),
-      text2("A-ANNO-DIMS", { x: bar / 2 - 2.5 * charT, z: barZ + 0.5 }, T(MIN_TEXT2), `${bar * 1e3}`)
+      line4("A-ANNO-DIMS", { x: 0, z: barZ }, { x: 0.3, z: barZ - 0.13 }),
+      line4("A-ANNO-DIMS", { x: 0, z: barZ }, { x: 0.3, z: barZ + 0.13 }),
+      line4("A-ANNO-DIMS", { x: bar, z: barZ }, { x: bar - 0.3, z: barZ - 0.13 }),
+      line4("A-ANNO-DIMS", { x: bar, z: barZ }, { x: bar - 0.3, z: barZ + 0.13 }),
+      text3("A-ANNO-DIMS", { x: bar / 2 - 2.5 * charT, z: barZ + 0.5 }, T(MIN_TEXT2), `${bar * 1e3}`)
     );
     return {
       rows: out,
@@ -3020,12 +3218,12 @@ ${count}`,
     ];
     const layers = planLayerRows();
     const titleLayer = [
-      pair3(0, "LAYER"),
-      pair3(2, "A-ANNO-TTLB"),
-      pair3(70, 0),
-      pair3(62, 7),
-      pair3(6, "CONTINUOUS"),
-      pair3(370, 35)
+      pair4(0, "LAYER"),
+      pair4(2, "A-ANNO-TTLB"),
+      pair4(70, 0),
+      pair4(62, 7),
+      pair4(6, "CONTINUOUS"),
+      pair4(370, 35)
     ];
     return [
       "0\nSECTION",
@@ -3054,14 +3252,14 @@ ${layers.filter((r) => r === "0\nLAYER").length + 1}`,
   }
   function line22(layer, x0, y0, x1, y1) {
     return [
-      pair3(0, "LINE"),
-      pair3(8, layer),
-      pair3(10, x0.toFixed(1)),
-      pair3(20, y0.toFixed(1)),
-      pair3(30, "0.0"),
-      pair3(11, x1.toFixed(1)),
-      pair3(21, y1.toFixed(1)),
-      pair3(31, "0.0")
+      pair4(0, "LINE"),
+      pair4(8, layer),
+      pair4(10, x0.toFixed(1)),
+      pair4(20, y0.toFixed(1)),
+      pair4(30, "0.0"),
+      pair4(11, x1.toFixed(1)),
+      pair4(21, y1.toFixed(1)),
+      pair4(31, "0.0")
     ].join("\n");
   }
   function floorPlanDxf(plan, opts = {}) {
@@ -3475,7 +3673,7 @@ ${xref}
     return { results, failures, passed: !failures.length };
   }
   function buildDrawingPack(brief) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x;
     const detail = (_a = brief.detailLevel) != null ? _a : "plain";
     const files = [];
     const parts = [];
@@ -3645,6 +3843,47 @@ ${xref}
         parts.push({ prefix: "Existing elevations", report: existing.report });
       }
     }
+    if (brief.type === "plans" || brief.type === "full") {
+      const blocks = ((_l = brief.house.blocks) == null ? void 0 : _l.length) ? brief.house.blocks : [
+        {
+          id: "house",
+          x0: 0,
+          z0: 0,
+          x1: brief.house.widthM,
+          z1: brief.house.depthM,
+          storeys: brief.house.storeys
+        },
+        ...brief.extension ? [
+          {
+            id: "extension",
+            x0: (_m = brief.extension.offsetM) != null ? _m : 0,
+            z0: brief.house.depthM,
+            x1: ((_n = brief.extension.offsetM) != null ? _n : 0) + ((_o = brief.extension.widthM) != null ? _o : brief.house.widthM),
+            z1: brief.house.depthM + brief.extension.depthM,
+            storeys: 1
+          }
+        ] : []
+      ];
+      const dxf = blockPlanDxf({
+        blocks,
+        proposedIds: brief.extension ? ["extension"] : [],
+        boundary: brief.boundary,
+        northDeg: brief.northDeg,
+        name: `BLOCK PLAN - ${brief.info.project}`.toUpperCase()
+      });
+      files.push({
+        name: "block-plan.dxf",
+        kind: "dxf",
+        body: dxf,
+        label: "Block plan"
+      });
+      files.push({
+        name: "block-plan.svg",
+        kind: "svg",
+        body: dxfToSvg(dxf, { ...VIEW_BOX, theme: "paper" }),
+        label: "Block plan"
+      });
+    }
     if (brief.building !== "garage" && (brief.type === "plans" || brief.type === "full")) {
       const plans = housePlans({
         widthM: brief.house.widthM,
@@ -3679,13 +3918,13 @@ ${xref}
       }
       const sheetDxf = buildPlanSheet(plans, {
         ...brief.info,
-        drawingNumber: (_m = (_l = brief.numbers) == null ? void 0 : _l.plans) != null ? _m : sheetNumber(brief.info.drawingNumber, "FP"),
+        drawingNumber: (_q = (_p = brief.numbers) == null ? void 0 : _p.plans) != null ? _q : sheetNumber(brief.info.drawingNumber, "FP"),
         /*
          * A pack's two sheets are not both "elevations". When the
          * brief names a title it is taken as the elevations' one,
          * since that is what the field is labelled on the page.
          */
-        title: /PLAN/i.test((_n = brief.info.title) != null ? _n : "") ? brief.info.title : "PROPOSED FLOOR PLANS"
+        title: /PLAN/i.test((_r = brief.info.title) != null ? _r : "") ? brief.info.title : "PROPOSED FLOOR PLANS"
       });
       const sheet = {
         dxf: sheetDxf,
@@ -3700,8 +3939,8 @@ ${xref}
     }
     if (brief.only) {
       const wantSides = brief.only.elevations;
-      const wantPlans = (_o = brief.only.plans) == null ? void 0 : _o.map((p) => p.toLowerCase());
-      const wantSheets = (_p = brief.only.sheets) != null ? _p : true;
+      const wantPlans = (_s = brief.only.plans) == null ? void 0 : _s.map((p) => p.toLowerCase());
+      const wantSheets = (_t = brief.only.sheets) != null ? _t : true;
       pack.files = files.filter((f) => {
         if (f.kind === "txt") return true;
         const base = f.name.replace(/\.(dxf|svg)$/, "");
@@ -3737,14 +3976,14 @@ ${xref}
     const sheetDxfs = [];
     if (pack.elevations) sheetDxfs.push(pack.elevations.sheet.dxf);
     if (pack.plans) sheetDxfs.push(pack.plans.sheet.dxf);
-    if (sheetDxfs.length && ((_r = (_q = brief.only) == null ? void 0 : _q.sheets) != null ? _r : true)) {
+    if (sheetDxfs.length && ((_v = (_u = brief.only) == null ? void 0 : _u.sheets) != null ? _v : true)) {
       pack.files.push({
         name: "drawing-pack.pdf",
         kind: "pdf",
         label: `Drawing pack (${sheetDxfs.length} sheet${sheetDxfs.length > 1 ? "s" : ""})`,
         body: dxfToPdf(sheetDxfs, {
-          paper: (_s = brief.info.paper) != null ? _s : "A3",
-          title: `${brief.info.project} \u2014 ${(_t = brief.info.drawingNumber) != null ? _t : ""}`.trim()
+          paper: (_w = brief.info.paper) != null ? _w : "A3",
+          title: `${brief.info.project} \u2014 ${(_x = brief.info.drawingNumber) != null ? _x : ""}`.trim()
         })
       });
     }
@@ -3764,15 +4003,15 @@ ${xref}
   }
 
   // packages/measure-core/src/jobIntake.ts
-  function sizesFromText(text3) {
+  function sizesFromText(text4) {
     var _a;
     const found = [];
     const out = { found };
-    if (!text3) return out;
-    const pair4 = /(\d+(?:\.\d+)?)\s*(?:m|mm)?\s*[x×]\s*(\d+(?:\.\d+)?)\s*(?:m|mm)?/i.exec(text3);
-    if (pair4) {
-      const a = Number(pair4[1]);
-      const b = Number(pair4[2]);
+    if (!text4) return out;
+    const pair5 = /(\d+(?:\.\d+)?)\s*(?:m|mm)?\s*[x×]\s*(\d+(?:\.\d+)?)\s*(?:m|mm)?/i.exec(text4);
+    if (pair5) {
+      const a = Number(pair5[1]);
+      const b = Number(pair5[2]);
       const w = a > 100 ? a / 1e3 : a;
       const d = b > 100 ? b / 1e3 : b;
       if (w > 1 && w < 60 && d > 1 && d < 60) {
@@ -3781,11 +4020,11 @@ ${xref}
         found.push(`size ${w} x ${d} m read from the message`);
       }
     }
-    if (/\b(garage|outbuilding|car\s?port|cart\s?lodge)\b/i.test(text3)) {
-      const doors = /\b(single|double|triple|two|three|four|\d)\s*(?:bay|door|garage)/i.exec(text3);
+    if (/\b(garage|outbuilding|car\s?port|cart\s?lodge)\b/i.test(text4)) {
+      const doors = /\b(single|double|triple|two|three|four|\d)\s*(?:bay|door|garage)/i.exec(text4);
       const word = (_a = doors == null ? void 0 : doors[1]) == null ? void 0 : _a.toLowerCase();
       const count = word && /^\d+$/.test(word) ? Number(word) : { single: 1, double: 2, two: 2, triple: 3, three: 3, four: 4 }[word != null ? word : ""];
-      const tall = /doors?\s*(?:are\s*)?(\d{3,4})\s*(?:mm)?\s*(?:tall|high)/i.exec(text3);
+      const tall = /doors?\s*(?:are\s*)?(\d{3,4})\s*(?:mm)?\s*(?:tall|high)/i.exec(text4);
       out.garage = {
         doors: count,
         doorHeightM: tall ? Number(tall[1]) / 1e3 : void 0
@@ -3795,9 +4034,9 @@ ${xref}
         `outbuilding${count ? ` with ${count} doors` : ""} read from the message \u2014 drawn as a garage, not a house`
       );
     }
-    const counts = [...text3.matchAll(/\b(single|one|two|three)[-\s]?storey\b/gi)];
+    const counts = [...text4.matchAll(/\b(single|one|two|three)[-\s]?storey\b/gi)];
     for (const m of counts) {
-      const after = text3.slice(m.index + m[0].length, m.index + m[0].length + 24);
+      const after = text4.slice(m.index + m[0].length, m.index + m[0].length + 24);
       if (/\b(extension|addition|outrigger|rear|side)\b/i.test(after)) continue;
       const n = { single: 1, one: 1, two: 2, three: 3 }[m[1].toLowerCase()];
       if (n) {
@@ -3998,12 +4237,12 @@ ${xref}
     }
     return (c ^ 4294967295) >>> 0;
   }
-  function utf8(text3) {
+  function utf8(text4) {
     const out = [];
-    for (let i = 0; i < text3.length; i += 1) {
-      let c = text3.charCodeAt(i);
-      if (c >= 55296 && c <= 56319 && i + 1 < text3.length) {
-        const next = text3.charCodeAt(i + 1);
+    for (let i = 0; i < text4.length; i += 1) {
+      let c = text4.charCodeAt(i);
+      if (c >= 55296 && c <= 56319 && i + 1 < text4.length) {
+        const next = text4.charCodeAt(i + 1);
         if (next >= 56320 && next <= 57343) {
           c = (c - 55296) * 1024 + (next - 56320) + 65536;
           i += 1;
