@@ -49,6 +49,8 @@ import {
   traceCandidates,
   wallsToMetres,
   blocksFromRooms,
+  blocksFromWalls,
+  largestPrintedDimensionM,
   looksLikeABuilding,
   roomsFromWalls,
   turnFootprint,
@@ -330,11 +332,33 @@ export default function ImportPage() {
    */
   const [turns, setTurns] = useState(0);
   const footprint = useMemo(() => {
-    if (!rooms.length) return [];
-    let blocks = blocksFromRooms(rooms, { storeys });
+    /*
+     * Walls first, rooms second.
+     *
+     * Rooms need closed loops and a traced plan rarely has them:
+     * every door is a gap and one missing junction loses the loop,
+     * the room and the footprint with it. On a real set the
+     * existing ground floor gave no rooms at all from a hundred
+     * and sixty-nine walls. Flooding the walls does not care about
+     * gaps, so it is tried first, and the room route stays as the
+     * fallback for the plans where the loops do close.
+     */
+    let blocks = walls.length ? blocksFromWalls(walls, { storeys }) : [];
+    if (looksLikeABuilding(blocks) && rooms.length) {
+      const fromRooms = blocksFromRooms(rooms, { storeys });
+      if (!looksLikeABuilding(fromRooms)) blocks = fromRooms;
+    }
     for (let i = 0; i < turns % 4; i += 1) blocks = turnFootprint(blocks);
     return blocks;
-  }, [rooms, storeys, turns]);
+  }, [walls, rooms, storeys, turns]);
+
+  /* What the sheet says it is, for comparison. Nothing in the
+   * geometry can settle a disagreement between two plausible
+   * footprints; the overall dimension printed on the drawing can. */
+  const printedM = useMemo(
+    () => (page ? largestPrintedDimensionM(page.texts) : null),
+    [page],
+  );
 
   /* Why this footprint should not be drawn, if it should not be. */
   const footprintDoubt = useMemo(
@@ -894,6 +918,23 @@ export default function ImportPage() {
                     <span className="text-error">
                       {" · not a shape worth drawing: "}
                       {footprintDoubt}
+                    </span>
+                  )}
+                  {!footprintDoubt && printedM && (
+                    <span
+                      className={
+                        Math.abs(
+                          Math.max(...footprint.map((b) => Math.max(b.x1, b.z1))) -
+                            printedM,
+                        ) /
+                          printedM >
+                        0.1
+                          ? "text-error"
+                          : ""
+                      }
+                    >
+                      {" · the sheet says "}
+                      {printedM.toFixed(2)} m
                     </span>
                   )}
                 </span>

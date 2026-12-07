@@ -337,3 +337,351 @@ export function looksLikeABuilding(blocks: MassBlock[]): string | null {
 
   return null;
 }
+
+/* ── The footprint without closed rooms ───────────────────────────
+ *
+ * Everything above starts from rooms, and rooms start from closed
+ * loops of wall. On a real drawing set that is a fragile place to
+ * start: the existing ground floor at 65 Beverstone Road yields a
+ * hundred and sixty-nine wall segments, clusters into a piece of
+ * the right size and shape, and produces no rooms at all. Every
+ * door is a gap, every wall is drawn as two faces that may or may
+ * not be joined at the corner, and one missing junction loses a
+ * whole loop -- and with it the room, and with it the footprint.
+ *
+ * But a footprint does not need rooms. It needs to know what is
+ * inside, and "inside" is a question you can answer without
+ * closing anything: paint the walls onto a grid, flood in from the
+ * edge of the paper, and whatever the flood could not reach is the
+ * building. A gap narrower than the flood can pass through stops
+ * mattering, which is exactly the failure that loop-finding cannot
+ * survive.
+ *
+ * It is cruder. It will not tell you where the kitchen is, and it
+ * rounds the outline to the grid. For the one question being asked
+ * -- what shape is this building -- crude and reliable beats exact
+ * and absent.
+ */
+
+export type TracedWallM = {
+  a: { x: number; z: number };
+  b: { x: number; z: number };
+  thicknessM?: number;
+};
+
+export type EnclosureOptions = FootprintOptions & {
+  /** Grid pitch. 250 is finer than any wall and coarser than noise. */
+  cellM?: number;
+  /**
+   * How much to fatten a wall before flooding.
+   *
+   * A door is 800 to 900 wide and has to stay open, or the flood
+   * leaks out through every one of them and the building vanishes.
+   * A corner missed by a few millimetres has to close, or the
+   * flood leaks out through that instead. 150 either side shuts
+   * the second without touching the first.
+   */
+  growM?: number;
+  /**
+   * How wide an opening to bridge before flooding.
+   *
+   * Fattening the walls cannot do this job. A door is 900 wide, so
+   * closing one by fattening means adding 450 to every wall, and
+   * the building comes back a metre small in each direction. The
+   * opening has to be closed as an opening: a wall stops, another
+   * starts in line with it, and the gap between them is a door.
+   *
+   * 1.5 m catches doors and ordinary windows. Wider than that and
+   * a genuine opening in a plan -- a knocked-through wall, the
+   * mouth of a bay -- starts being closed up, which would be the
+   * footprint inventing a wall rather than missing one.
+   */
+  bridgeM?: number;
+};
+
+/**
+ * The building's footprint, from wall lines and nothing else.
+ *
+ * Returns blocks in the same form as `blocksFromRooms`, so the
+ * rest of the pipeline cannot tell which route produced them.
+ */
+export function blocksFromWalls(
+  allWalls: TracedWallM[],
+  opts: EnclosureOptions = {},
+): MassBlock[] {
+  /*
+   * One drawing, not one sheet.
+   *
+   * Flooding every line on the page is worse than flooding none:
+   * a sheet carries two or three plans, a title block and a key,
+   * and the paper between them is enclosed by their outlines just
+   * as surely as a room is. Tried on the Beverstone set it turned
+   * a 6.5 by 9 metre house into a 19 by 15 metre object made of
+   * strips.
+   *
+   * A drawing is a connected thing, so the walls are grouped by
+   * touching and the biggest group wins. Done here rather than
+   * left to the caller because a caller who forgets gets a
+   * plausible answer rather than an error.
+   */
+  const walls = bridgeDoorways(
+    largestTouchingGroup(allWalls, (opts.growM ?? 0.15) * 2.5),
+    opts.bridgeM ?? 1.5,
+  );
+  const cell = opts.cellM ?? 0.25;
+  const grow = opts.growM ?? 0.15;
+  const storeys = opts.storeys ?? 2;
+  const minArea = opts.minBlockM2 ?? 1.5;
+  if (!walls.length) return [];
+
+  if (!walls.length) return [];
+  const xsAll = walls.flatMap((w) => [w.a.x, w.b.x]);
+  const zsAll = walls.flatMap((w) => [w.a.z, w.b.z]);
+  // One cell of clear paper all round, so the flood has somewhere
+  // to start even when a wall runs along the very edge.
+  const pad = cell * 2;
+  const x0 = Math.min(...xsAll) - pad;
+  const z0 = Math.min(...zsAll) - pad;
+  const nx = Math.ceil((Math.max(...xsAll) + pad - x0) / cell);
+  const nz = Math.ceil((Math.max(...zsAll) + pad - z0) / cell);
+  if (nx < 3 || nz < 3 || nx * nz > 400000) return [];
+
+  const wall: boolean[][] = Array.from({ length: nx }, () =>
+    new Array<boolean>(nz).fill(false),
+  );
+
+  /* Paint each wall, fattened by its own thickness and the grow. */
+  for (const w of walls) {
+    const half = (w.thicknessM ?? 0.1) / 2 + grow;
+    const len = Math.hypot(w.b.x - w.a.x, w.b.z - w.a.z);
+    const steps = Math.max(1, Math.ceil(len / (cell / 2)));
+    for (let s = 0; s <= steps; s += 1) {
+      const t = s / steps;
+      const px = w.a.x + (w.b.x - w.a.x) * t;
+      const pz = w.a.z + (w.b.z - w.a.z) * t;
+      const r = Math.ceil(half / cell);
+      const ci = Math.round((px - x0) / cell);
+      const cj = Math.round((pz - z0) / cell);
+      for (let i = ci - r; i <= ci + r; i += 1) {
+        for (let j = cj - r; j <= cj + r; j += 1) {
+          if (i >= 0 && j >= 0 && i < nx && j < nz) wall[i][j] = true;
+        }
+      }
+    }
+  }
+
+  /* Flood the paper from its edge. Four-connected on purpose: an
+   * eight-connected flood squeezes through the diagonal gap at a
+   * corner where two walls nearly meet, which is the leak this is
+   * here to stop. */
+  const outside: boolean[][] = Array.from({ length: nx }, () =>
+    new Array<boolean>(nz).fill(false),
+  );
+  const stack: [number, number][] = [];
+  for (let i = 0; i < nx; i += 1) {
+    stack.push([i, 0], [i, nz - 1]);
+  }
+  for (let j = 0; j < nz; j += 1) {
+    stack.push([0, j], [nx - 1, j]);
+  }
+  while (stack.length) {
+    const [i, j] = stack.pop()!;
+    if (i < 0 || j < 0 || i >= nx || j >= nz) continue;
+    if (outside[i][j] || wall[i][j]) continue;
+    outside[i][j] = true;
+    stack.push([i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]);
+  }
+
+  /* Inside is everything the flood could not reach. The walls
+   * themselves count as building, or the footprint comes back
+   * inset by half a wall on every face. */
+  const insideCells: boolean[][] = Array.from({ length: nx }, (_, i) =>
+    Array.from({ length: nz }, (_, j) => !outside[i][j]),
+  );
+
+  return normalise(
+    mergeCells(insideCells, nx, nz, cell, x0, z0, storeys, minArea),
+  );
+}
+
+/**
+ * Openings closed, so the flood cannot pour through them.
+ *
+ * Two wall ends facing each other across a gap, roughly in line,
+ * are a doorway: the wall carries on, there is simply a door in
+ * it. Joining them is not inventing geometry, it is restoring
+ * what the plan omits because the convention says to.
+ *
+ * Roughly in line matters. Any two ends within a metre and a half
+ * of each other would also join the corner of a bay to the wall
+ * opposite, closing off a space that is genuinely open, and a
+ * footprint that invents walls is worse than one that misses
+ * them: a missing wall shows up as a hole, and an invented one
+ * shows up as a plausible room.
+ */
+function bridgeDoorways(walls: TracedWallM[], maxGapM: number): TracedWallM[] {
+  if (maxGapM <= 0 || walls.length < 2) return walls;
+  const dir = (w: TracedWallM) => {
+    const dx = w.b.x - w.a.x;
+    const dz = w.b.z - w.a.z;
+    const n = Math.hypot(dx, dz) || 1;
+    return { x: dx / n, z: dz / n };
+  };
+  const ends = walls.flatMap((w, i) => [
+    { at: w.a, i, d: dir(w) },
+    { at: w.b, i, d: dir(w) },
+  ]);
+
+  const bridges: TracedWallM[] = [];
+  for (let i = 0; i < ends.length; i += 1) {
+    for (let j = i + 1; j < ends.length; j += 1) {
+      const A = ends[i];
+      const B = ends[j];
+      if (A.i === B.i) continue;
+      const dx = B.at.x - A.at.x;
+      const dz = B.at.z - A.at.z;
+      const gap = Math.hypot(dx, dz);
+      if (gap < 1e-6 || gap > maxGapM) continue;
+      const g = { x: dx / gap, z: dz / gap };
+      /* In line with one of the two walls, to within about ten
+       * degrees. A corner is ninety degrees out and stays open. */
+      const inLine =
+        Math.abs(g.x * A.d.x + g.z * A.d.z) > 0.98 ||
+        Math.abs(g.x * B.d.x + g.z * B.d.z) > 0.98;
+      if (!inLine) continue;
+      bridges.push({ a: A.at, b: B.at, thicknessM: 0.1 });
+    }
+  }
+  return [...walls, ...bridges];
+}
+
+/** The biggest set of walls that touch each other. */
+function largestTouchingGroup(
+  walls: TracedWallM[],
+  tol: number,
+): TracedWallM[] {
+  if (walls.length < 2) return walls;
+  const parent = walls.map((_, i) => i);
+  const find = (i: number): number =>
+    parent[i] === i ? i : (parent[i] = find(parent[i]));
+  const near = (a: { x: number; z: number }, b: { x: number; z: number }) =>
+    Math.hypot(a.x - b.x, a.z - b.z) < tol;
+
+  for (let i = 0; i < walls.length; i += 1) {
+    for (let j = i + 1; j < walls.length; j += 1) {
+      const A = walls[i];
+      const B = walls[j];
+      if (near(A.a, B.a) || near(A.a, B.b) || near(A.b, B.a) || near(A.b, B.b)) {
+        parent[find(i)] = find(j);
+      }
+    }
+  }
+  const groups = new Map<number, TracedWallM[]>();
+  walls.forEach((w, i) => {
+    const r = find(i);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r)!.push(w);
+  });
+  return [...groups.values()].sort((a, b) => b.length - a.length)[0] ?? [];
+}
+
+/**
+ * Cells into rectangles: runs down each column, then across.
+ *
+ * The same merge the polygon route uses, which is the point --
+ * two ways in, one way out, and a block from a grid is
+ * indistinguishable from a block from a room.
+ */
+function mergeCells(
+  filled: boolean[][],
+  nx: number,
+  nz: number,
+  cell: number,
+  x0: number,
+  z0: number,
+  storeys: number,
+  minArea: number,
+): MassBlock[] {
+  type Run = { j0: number; j1: number };
+  const runs: Run[][] = [];
+  for (let i = 0; i < nx; i += 1) {
+    const col: Run[] = [];
+    let start = -1;
+    for (let j = 0; j <= nz; j += 1) {
+      const on = j < nz && filled[i][j];
+      if (on && start < 0) start = j;
+      if (!on && start >= 0) {
+        col.push({ j0: start, j1: j });
+        start = -1;
+      }
+    }
+    runs.push(col);
+  }
+
+  const used = runs.map((c) => c.map(() => false));
+  const blocks: MassBlock[] = [];
+  let n = 0;
+  for (let i = 0; i < nx; i += 1) {
+    for (let r = 0; r < runs[i].length; r += 1) {
+      if (used[i][r]) continue;
+      const run = runs[i][r];
+      let last = i;
+      for (let k = i + 1; k < nx; k += 1) {
+        const m = runs[k].findIndex(
+          (o, oi) => !used[k][oi] && o.j0 === run.j0 && o.j1 === run.j1,
+        );
+        if (m < 0) break;
+        used[k][m] = true;
+        last = k;
+      }
+      used[i][r] = true;
+      const bx0 = x0 + i * cell;
+      const bx1 = x0 + (last + 1) * cell;
+      const bz0 = z0 + run.j0 * cell;
+      const bz1 = z0 + run.j1 * cell;
+      if ((bx1 - bx0) * (bz1 - bz0) < minArea) continue;
+      n += 1;
+      blocks.push({
+        id: `block-${n}`,
+        x0: bx0,
+        z0: bz0,
+        x1: bx1,
+        z1: bz1,
+        storeys,
+        roof: "gable",
+      });
+    }
+  }
+  return blocks;
+}
+
+/**
+ * The largest dimension the sheet prints, in metres.
+ *
+ * ── Why the footprint needs a second opinion ─────────────────────
+ *
+ * Two routes into a footprint -- closed rooms, or flooding the
+ * walls -- gave two different answers on the same real drawing:
+ * 5.4 by 7.4 one way, 6.5 by 9.0 the other. Both looked like
+ * buildings. Both passed every test. Neither matched the figure
+ * printed on the sheet, which read 10945.
+ *
+ * Nothing in the geometry can settle that, because both answers
+ * are internally consistent; what settles it is the drawing
+ * itself, which carries overall dimensions precisely so a reader
+ * does not have to scale off it. So the biggest figure printed is
+ * compared with the biggest the trace produced, and a disagreement
+ * is shown rather than resolved. Picking a winner would be
+ * guessing with extra steps.
+ */
+export function largestPrintedDimensionM(texts: { value: string }[]): number | null {
+  let best = 0;
+  for (const t of texts) {
+    const m = /^(\d{3,5})$/.exec(t.value.trim());
+    if (!m) continue;
+    const metres = Number(m[1]) / 1000;
+    // Over 30 m is a site dimension, not a building.
+    if (metres > 1 && metres < 30 && metres > best) best = metres;
+  }
+  return best || null;
+}

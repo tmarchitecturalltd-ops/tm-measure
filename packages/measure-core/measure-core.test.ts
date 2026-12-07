@@ -21,6 +21,8 @@ import { scaleFromText } from "./src/pdfPlan.ts";
 import {
   blocksFromFloors,
   blocksFromRooms,
+  blocksFromWalls,
+  largestPrintedDimensionM,
   looksLikeABuilding,
   turnFootprint,
 } from "./src/footprint.ts";
@@ -8562,4 +8564,78 @@ test("the ridge cap sits on the ridge rather than over the end of it", () => {
       `the cap is open at x=${x}`,
     );
   }
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * A footprint from walls that do not close
+ * ──────────────────────────────────────────────────────────────── */
+
+/** Wall segments with a gap in them, as a traced door leaves. */
+const seg = (x1: number, z1: number, x2: number, z2: number) => ({
+  a: { x: x1, z: z1 },
+  b: { x: x2, z: z2 },
+  thicknessM: 0.1,
+});
+
+test("a doorway does not lose the building", () => {
+  /*
+   * The whole reason this route exists. 65 Beverstone Road's
+   * existing ground floor gives 169 wall segments, clusters into a
+   * piece of the right size, and yields no rooms at all: every
+   * door is a gap, and one missing junction loses a loop, and with
+   * it the room, and with it the footprint.
+   *
+   * Flooding does not care. A gap narrower than the flood can pass
+   * through stops mattering.
+   */
+  const withDoors = [
+    seg(0, 0, 8, 0),
+    seg(8, 0, 8, 6),
+    // The back wall, with a 0.9 m doorway in the middle of it.
+    seg(8, 6, 4.45, 6),
+    seg(3.55, 6, 0, 6),
+    seg(0, 6, 0, 0),
+  ];
+  const blocks = blocksFromWalls(withDoors, { storeys: 2 });
+  assert.ok(blocks.length >= 1, "the building escaped through the door");
+  assert.equal(looksLikeABuilding(blocks), null);
+
+  const w = Math.max(...blocks.map((b) => b.x1));
+  const d = Math.max(...blocks.map((b) => b.z1));
+  // Within a grid cell and a wall thickness of 8 by 6.
+  assert.ok(Math.abs(w - 8) < 0.8, `width came out ${w.toFixed(2)}`);
+  assert.ok(Math.abs(d - 6) < 0.8, `depth came out ${d.toFixed(2)}`);
+});
+
+test("a sheet with two plans on it gives the bigger one", () => {
+  /*
+   * Flooding every line on a page is worse than flooding none:
+   * the paper between two drawings is enclosed by their outlines
+   * just as surely as a room is. On the real set that turned a
+   * 6.5 by 9 m house into a 19 by 15 m object made of strips.
+   */
+  const house = [seg(0, 0, 8, 0), seg(8, 0, 8, 6), seg(8, 6, 0, 6), seg(0, 6, 0, 0)];
+  const key = [seg(20, 0, 23, 0), seg(23, 0, 23, 2), seg(23, 2, 20, 2), seg(20, 2, 20, 0)];
+  const blocks = blocksFromWalls([...house, ...key], { storeys: 2 });
+  const w = Math.max(...blocks.map((b) => b.x1));
+  assert.ok(w < 12, `the drawing swallowed the key: ${w.toFixed(1)} m across`);
+});
+
+test("the sheet's own figures are offered as a second opinion", () => {
+  /*
+   * Two routes into a footprint gave 5.4 by 7.4 one way and 6.5 by
+   * 9.0 the other on the same drawing. Both looked like buildings
+   * and passed every test; the sheet printed 10945. Nothing in the
+   * geometry can settle that, so the figure is shown rather than
+   * the disagreement resolved.
+   */
+  const texts = [
+    { value: "10945" },
+    { value: "7845" },
+    { value: "2550" },
+    { value: "1:50" },
+    { value: "45000" }, // A site dimension, not a building.
+  ];
+  assert.equal(largestPrintedDimensionM(texts), 10.945);
+  assert.equal(largestPrintedDimensionM([{ value: "Kitchen" }]), null);
 });
