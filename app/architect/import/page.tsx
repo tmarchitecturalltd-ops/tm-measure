@@ -57,6 +57,7 @@ import {
   blocksFromRooms,
   blocksFromWalls,
   faceOpeningsFromPlan,
+  frontFaceFromPlan,
   largestPrintedDimensionM,
   looksLikeABuilding,
   roomsFromWalls,
@@ -336,6 +337,7 @@ export default function ImportPage() {
    * put the front door of every terrace on the party wall.
    */
   const [turns, setTurns] = useState(0);
+
   const footprint = useMemo(() => {
     /*
      * Walls first, rooms second.
@@ -353,9 +355,38 @@ export default function ImportPage() {
       const fromRooms = blocksFromRooms(rooms, { storeys });
       if (!looksLikeABuilding(fromRooms)) blocks = fromRooms;
     }
-    for (let i = 0; i < turns % 4; i += 1) blocks = turnFootprint(blocks);
+
+    /*
+     * ── Turned by the drawing, not by hand ───────────────────
+     *
+     * A British house keeps its hall, its porch and its front
+     * door at the front, and a plan nearly always labels them --
+     * so which way this faces is a matter of reading the drawing
+     * rather than clicking a button until it looks right.
+     *
+     * When the words are not there it says so and turns nothing.
+     * That is the difference between this and the proportion
+     * rule I took out, which turned anything deeper than it was
+     * wide and so put the front door of every terrace on the
+     * party wall: a wrong turn made silently is worse than no
+     * turn, because every elevation comes out named for the
+     * wrong face and all four are plausible.
+     */
+    const guess =
+      page && blocks.length
+        ? frontFaceFromPlan(
+            blocks,
+            page.texts.map((t) => ({
+              at: { x: t.at.x / ptPerM, z: -t.at.y / ptPerM },
+              value: t.value,
+            })),
+          )
+        : null;
+    const auto = guess?.confident ? guess.turns : 0;
+
+    for (let i = 0; i < (turns + auto) % 4; i += 1) blocks = turnFootprint(blocks);
     return blocks;
-  }, [walls, rooms, storeys, turns]);
+  }, [walls, rooms, storeys, turns, page, ptPerM]);
 
   /*
    * Where the windows actually are.
@@ -397,6 +428,19 @@ export default function ImportPage() {
     }
     return Object.keys(per).length ? per : undefined;
   }, [footprint, walls]);
+
+  /* How the page decided which way round the plan goes, so it can
+   * be said rather than silently applied. */
+  const facing = useMemo(() => {
+    if (!page || !footprint.length || !ptPerM) return null;
+    return frontFaceFromPlan(
+      footprint,
+      page.texts.map((t) => ({
+        at: { x: t.at.x / ptPerM, z: -t.at.y / ptPerM },
+        value: t.value,
+      })),
+    );
+  }, [page, footprint, ptPerM]);
 
   /* What the sheet says it is, for comparison. Nothing in the
    * geometry can settle a disagreement between two plausible
@@ -969,6 +1013,14 @@ export default function ImportPage() {
                     <span className="text-error">
                       {" · not a shape worth drawing: "}
                       {footprintDoubt}
+                    </span>
+                  )}
+                  {!footprintDoubt && facing && (
+                    <span className={facing.confident ? "" : "text-on-surface-variant"}>
+                      {" · "}
+                      {facing.confident
+                        ? `turned to suit: ${facing.because}`
+                        : `which way it faces: ${facing.because}`}
                     </span>
                   )}
                   {!footprintDoubt && tracedOpenings && (

@@ -24,6 +24,7 @@ import {
   blocksFromRooms,
   blocksFromWalls,
   faceOpeningsFromPlan,
+  frontFaceFromPlan,
   largestPrintedDimensionM,
   looksLikeABuilding,
   turnFootprint,
@@ -8866,4 +8867,70 @@ test("a block plan of nothing is empty, not a sheet of furniture", () => {
   const plan = buildBlockPlan({ blocks: [] });
   assert.equal(plan.rows.length, 0);
   assert.equal(plan.widthM, 0);
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * Which way the plan faces
+ * ──────────────────────────────────────────────────────────────── */
+
+const FOOT = [{ id: "a", x0: 0, z0: 0, x1: 6, z1: 10, storeys: 2 }];
+
+test("a hall at the near end means the plan already faces front", () => {
+  const g = frontFaceFromPlan(FOOT, [
+    { at: { x: 3, z: 0.8 }, value: "HALL" },
+    { at: { x: 3, z: 9.2 }, value: "GARDEN" },
+  ]);
+  assert.equal(g.turns, 0);
+  assert.equal(g.confident, true);
+});
+
+test("a hall at the far end turns the plan round", () => {
+  /*
+   * Two quarter turns, not one. Getting this wrong names every
+   * elevation for the wrong face, and each one is plausible.
+   */
+  const g = frontFaceFromPlan(FOOT, [
+    { at: { x: 3, z: 9.3 }, value: "Entrance hall" },
+    { at: { x: 3, z: 0.5 }, value: "Rear garden" },
+  ]);
+  assert.equal(g.turns, 2);
+  assert.ok(g.confident);
+});
+
+test("a porch on a flank turns it a quarter", () => {
+  const g = frontFaceFromPlan(FOOT, [{ at: { x: 0.4, z: 5 }, value: "PORCH" }]);
+  assert.equal(g.turns, 1);
+});
+
+test("a plan with nothing to go on says so rather than guessing", () => {
+  /*
+   * The proportion guess -- front is the longer side -- was taken
+   * out for putting the front door of every terrace on the party
+   * wall. This is the opposite sort of answer: silence when the
+   * drawing is silent, and the button still there.
+   */
+  const g = frontFaceFromPlan(FOOT, [
+    { at: { x: 3, z: 5 }, value: "Kitchen" },
+    { at: { x: 3, z: 6 }, value: "Bedroom 2" },
+  ]);
+  assert.equal(g.turns, 0);
+  assert.equal(g.confident, false);
+  assert.match(g.because, /nothing on the plan/);
+});
+
+test("a word in the middle of the plan is not about direction", () => {
+  /* A hall in the centre of a deep plan says nothing about which
+   * end it opens onto, and counting it would turn the house on
+   * the strength of a word that was never about direction. */
+  const g = frontFaceFromPlan(FOOT, [{ at: { x: 3, z: 5 }, value: "HALL" }]);
+  assert.equal(g.confident, false);
+});
+
+test("a plan pointing two ways at once is not evidence", () => {
+  const g = frontFaceFromPlan(FOOT, [
+    { at: { x: 3, z: 0.5 }, value: "HALL" },
+    { at: { x: 0.4, z: 5 }, value: "PORCH" },
+  ]);
+  assert.equal(g.turns, 0);
+  assert.match(g.because, /two ways/);
 });

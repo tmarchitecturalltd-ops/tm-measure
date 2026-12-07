@@ -821,3 +821,132 @@ export function faceOpeningsFromPlan(
   }
   return out.sort((a, b) => a.u0 - b.u0);
 }
+
+/* ── Which way the plan faces ─────────────────────────────────────
+ *
+ * The footprint comes back as traced, and somebody has to say
+ * which edge is the front, because a drawing can be any way up and
+ * north can be any direction. That was a button: turn a quarter,
+ * look, turn again.
+ *
+ * It is also a question with evidence in it. A British house keeps
+ * its hall, its porch and its front door at the front, and a floor
+ * plan nearly always labels them -- which makes "which way does
+ * this face" a matter of reading the drawing rather than guessing
+ * at proportions. The proportion guess is the one I took out
+ * earlier for putting the front door of every terrace on the party
+ * wall; this is the opposite sort of answer, because when the
+ * words are not there it says so instead of inventing one.
+ */
+
+export type PlanText = {
+  /** In the footprint's own metres. */
+  at: { x: number; z: number };
+  value: string;
+};
+
+/** Words that sit at the front of a house, and words that do not. */
+const FRONT_WORDS =
+  /\b(hall|hallway|entrance|porch|lobby|vestibule|front|street|road|drive|driveway|pavement|footpath)\b/i;
+const BACK_WORDS = /\b(garden|rear|patio|terrace|yard|lawn|decking)\b/i;
+
+export type FrontGuess = {
+  /** Quarter turns anticlockwise to bring the front to the front. */
+  turns: number;
+  /** What the guess rests on, for the page to show. */
+  because: string;
+  confident: boolean;
+};
+
+/**
+ * How far to turn the footprint so its front faces front.
+ *
+ * Returns zero turns and `confident: false` when the plan gives
+ * nothing to go on, which is the honest answer and leaves the
+ * button doing what it did. A wrong turn made silently is worse
+ * than no turn at all: the elevations come out named for the wrong
+ * faces, and every one of them is plausible.
+ */
+export function frontFaceFromPlan(
+  blocks: MassBlock[],
+  texts: PlanText[],
+): FrontGuess {
+  const none = { turns: 0, because: "nothing on the plan says", confident: false };
+  if (!blocks.length || !texts.length) return none;
+
+  const x0 = Math.min(...blocks.map((b) => b.x0));
+  const x1 = Math.max(...blocks.map((b) => b.x1));
+  const z0 = Math.min(...blocks.map((b) => b.z0));
+  const z1 = Math.max(...blocks.map((b) => b.z1));
+  const w = x1 - x0;
+  const d = z1 - z0;
+  if (w <= 0 || d <= 0) return none;
+
+  /*
+   * Score each edge. A front word near an edge argues for it, and
+   * a back word near an edge argues for the opposite one -- which
+   * is the natural reading and not a trick: "garden" written
+   * across the bottom of a plan says the front is at the top just
+   * as plainly as "hall" would say it directly. On many plans the
+   * garden is the only label there is.
+   *
+   * Only words close to an edge count. A hall in the middle of a
+   * deep plan says nothing about which end it opens onto, and
+   * counting it would turn the house on the strength of a word
+   * that was never about direction.
+   */
+  const edge = { front: 0, rear: 0, left: 0, right: 0 };
+  const band = Math.max(1.5, Math.min(w, d) * 0.35);
+
+  for (const t of texts) {
+    const front = FRONT_WORDS.test(t.value);
+    const back = BACK_WORDS.test(t.value);
+    if (!front && !back) continue;
+    const dx0 = t.at.x - x0;
+    const dx1 = x1 - t.at.x;
+    const dz0 = t.at.z - z0;
+    const dz1 = z1 - t.at.z;
+    // Outside the building, or far from any edge: ignore.
+    const nearest = Math.min(dx0, dx1, dz0, dz1);
+    if (nearest < -band || nearest > band) continue;
+
+    /* A back word credits the far side, not a penalty on its own. */
+    const side =
+      nearest === dz0
+        ? front
+          ? "front"
+          : "rear"
+        : nearest === dz1
+          ? front
+            ? "rear"
+            : "front"
+          : nearest === dx0
+            ? front
+              ? "left"
+              : "right"
+            : front
+              ? "right"
+              : "left";
+    edge[side] += 1;
+  }
+
+  const ranked: [string, number, number][] = [
+    ["front", edge.front, 0],
+    ["rear", edge.rear, 2],
+    ["left", edge.left, 1],
+    ["right", edge.right, 3],
+  ];
+  ranked.sort((a, b) => b[1] - a[1]);
+
+  const [name, score, turns] = ranked[0];
+  if (score <= 0) return none;
+  // A tie is not evidence.
+  if (ranked[1][1] === score) {
+    return { turns: 0, because: "the plan points two ways at once", confident: false };
+  }
+  return {
+    turns,
+    because: `the ${name} of the plan is labelled as the front`,
+    confident: score >= 2,
+  };
+}
