@@ -104,6 +104,18 @@ export default function DrawingsPage() {
     frontFaces: "S",
   });
   const [extensionDepth, setExtensionDepth] = useState(0);
+  /*
+   * The plot, for the block plan.
+   *
+   * Blank rather than zero, and blank means "not known" rather
+   * than "nothing there". A boundary nobody has measured is the
+   * commonest case by a distance, and a plan that quietly assumes
+   * the garden stops at the back wall is a plan that argues the
+   * wrong case about overlooking. Leave them empty and the sheet
+   * says it was never surveyed.
+   */
+  const [plot, setPlot] = useState({ front: "", rear: "", left: "", right: "" });
+  const [northDeg, setNorthDeg] = useState(0);
   const [form, setForm] = useState<FormId>("box");
   /*
    * A footprint handed over by the importer.
@@ -365,9 +377,25 @@ export default function DrawingsPage() {
             ]
           : blocks;
 
+      /* Only the sides that were given. A blank is not a zero. */
+      const metres = (v: string) => {
+        const n = Number(v);
+        return v.trim() !== "" && Number.isFinite(n) && n >= 0 ? n : undefined;
+      };
+      const boundary = {
+        frontM: metres(plot.front),
+        rearM: metres(plot.rear),
+        leftM: metres(plot.left),
+        rightM: metres(plot.right),
+      };
+
       const brief: DrawingBrief = {
         type,
         detailLevel: detail,
+        boundary: Object.values(boundary).some((v) => v != null)
+          ? boundary
+          : undefined,
+        northDeg: northDeg || undefined,
         house: footprint
           ? {
               ...house,
@@ -408,7 +436,7 @@ export default function DrawingsPage() {
         summary: packSummary(built),
         passed: built.report.passed,
         savedToJob: false,
-        params: { ...house, extensionDepth, form, ...shape, paper: info.paper, revision: info.revision },
+        params: { ...house, extensionDepth, form, ...shape, ...plot, northDeg, paper: info.paper, revision: info.revision },
         files: built.files.map((f) => ({ name: f.name, kind: f.kind, body: f.body })),
       };
       setRunId(id);
@@ -418,7 +446,7 @@ export default function DrawingsPage() {
       setError(e instanceof Error ? e.message : "Could not produce the drawings.");
       setState("error");
     }
-  }, [type, detail, house, extensionDepth, form, shape, traced, info, jobId]);
+  }, [type, detail, house, extensionDepth, form, shape, traced, plot, northDeg, info, jobId]);
 
   const download = useCallback((name: string, body: BlobPart, mime: string) => {
     const a = document.createElement("a");
@@ -912,6 +940,66 @@ export default function DrawingsPage() {
               </>
             )}
 
+            {/*
+              * ── The plot ─────────────────────────────────────
+              *
+              * Four figures and a bearing, for the block plan.
+              * Left blank they stay unknown, and the sheet says
+              * the boundary was never surveyed rather than
+              * drawing a garden nobody measured -- which is the
+              * right default, because the distance from the
+              * proposal to the boundary is the first figure an
+              * officer looks at and the one most often argued
+              * over.
+              */}
+            {(type === "plans" || type === "full") &&
+              (
+                [
+                  ["front", "To the front boundary"],
+                  ["rear", "To the rear boundary"],
+                  ["left", "To the left boundary"],
+                  ["right", "To the right boundary"],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="block">
+                  <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                    {label}
+                  </span>
+                  <input
+                    type="number"
+                    step={0.1}
+                    min={0}
+                    placeholder="not measured"
+                    value={plot[key]}
+                    onChange={(e) =>
+                      setPlot((v) => ({ ...v, [key]: e.target.value }))
+                    }
+                    className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2"
+                  />
+                  <span className="mt-1 block text-xs text-on-surface-variant">
+                    metres, from the building
+                  </span>
+                </label>
+              ))}
+            {(type === "plans" || type === "full") && (
+              <label className="block">
+                <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
+                  North, degrees
+                </span>
+                <input
+                  type="number"
+                  step={5}
+                  min={0}
+                  max={359}
+                  value={northDeg}
+                  onChange={(e) => setNorthDeg(Number(e.target.value))}
+                  className="w-full rounded border border-outline-variant/30 bg-surface-container-lowest px-3 py-2 text-sm tabular-nums outline-none ring-primary/40 focus:ring-2"
+                />
+                <span className="mt-1 block text-xs text-on-surface-variant">
+                  clockwise from the top of the sheet
+                </span>
+              </label>
+            )}
             {(type === "plans" || type === "full") && (
               <label className="block">
                 <span className="font-label mb-1 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
