@@ -43,5 +43,6 @@ export * from "./jobIntake";
 export * from "./zipPack";
 export * from "./massing";
 export * from "./footprint";
+export * from "./blockPlan";
 export * from "./jobTriage";
 export * from "./priorCustomers";

@@ -45,6 +45,7 @@ import {
   type FloorPlan,
   type HousePlan,
 } from "./floorPlanModel.ts";
+import { blockPlanDxf, type PlotBoundary } from "./blockPlan.ts";
 import { buildFloorPlanView, buildPlanSheet, floorPlanDxf } from "./floorPlanSheet.ts";
 import { checkFloorPlans } from "./floorPlanChecks.ts";
 import {
@@ -102,6 +103,17 @@ export type DrawingBrief = {
    * and no floor plan worth drawing. So it is a different
    * builder, chosen here.
    */
+  /**
+   * The plot, for the block plan.
+   *
+   * Absent, the block plan is still drawn and still says on its
+   * face that the boundary was never surveyed -- which is more
+   * use than leaving it out, because the sheet is what somebody
+   * holds at the planning desk.
+   */
+  boundary?: PlotBoundary;
+  /** True north, degrees clockwise from the top of the sheet. */
+  northDeg?: number;
   building?: "house" | "garage";
   garage?: GarageBrief;
   /**
@@ -430,6 +442,69 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
       );
       parts.push({ prefix: "Existing elevations", report: existing.report });
     }
+  }
+
+  /*
+   * ── The block plan ───────────────────────────────────────────
+   *
+   * Drawn whenever the building's shape is known, which is
+   * whenever anything is. It is half of what an application needs
+   * from the site drawings; the location plan at 1:1250 is the
+   * other half and wants an Ordnance Survey base, which is
+   * licensed data this cannot make and does not pretend to.
+   *
+   * Saying which half matters more than drawing it. A block plan
+   * passed off as a site plan gets an application invalidated at
+   * the duty desk and the applicant told to come back, which
+   * costs a month and looks like incompetence rather than a
+   * missing licence.
+   */
+  if (brief.type === "plans" || brief.type === "full") {
+    const blocks = brief.house.blocks?.length
+      ? brief.house.blocks
+      : [
+          {
+            id: "house",
+            x0: 0,
+            z0: 0,
+            x1: brief.house.widthM,
+            z1: brief.house.depthM,
+            storeys: brief.house.storeys,
+          },
+          ...(brief.extension
+            ? [
+                {
+                  id: "extension",
+                  x0: brief.extension.offsetM ?? 0,
+                  z0: brief.house.depthM,
+                  x1:
+                    (brief.extension.offsetM ?? 0) +
+                    (brief.extension.widthM ?? brief.house.widthM),
+                  z1: brief.house.depthM + brief.extension.depthM,
+                  storeys: 1,
+                },
+              ]
+            : []),
+        ];
+    const dxf = blockPlanDxf({
+      blocks,
+      proposedIds: brief.extension ? ["extension"] : [],
+      boundary: brief.boundary,
+      northDeg: brief.northDeg,
+      name: `BLOCK PLAN - ${brief.info.project}`.toUpperCase(),
+    });
+    files.push({
+      name: "block-plan.dxf",
+      kind: "dxf",
+      body: dxf,
+      label: "Block plan",
+    });
+    files.push({
+      name: "block-plan.svg",
+      kind: "svg",
+      body: dxfToSvg(dxf, { ...VIEW_BOX, theme: "paper" }),
+      label: "Block plan",
+    });
   }
 
   if (brief.building !== "garage" && (brief.type === "plans" || brief.type === "full")) {

@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 import { scaleFromText } from "./src/pdfPlan.ts";
+import { blockPlanDxf, buildBlockPlan } from "./src/blockPlan.ts";
 import {
   blocksFromFloors,
   blocksFromRooms,
@@ -6691,13 +6692,18 @@ test("a pack contains what its type asks for, and nothing else", () => {
   assert.ok(plans.files.some((f) => f.name === "ground-floor-plan.dxf"));
   assert.ok(plans.files.some((f) => f.name === "floor-plans-sheet.dxf"));
   assert.ok(!plans.files.some((f) => /elevation/.test(f.name)));
+  /* And the block plan, which belongs with the plans: it is the
+   * half of the site drawings we can honestly make. The other
+   * half, the location plan at 1:1250, wants an Ordnance Survey
+   * base and is not attempted. */
+  assert.ok(plans.files.some((f) => f.name === "block-plan.dxf"));
 
   const full = buildDrawingPack({ type: "full", house: BRIEF_HOUSE, info: BRIEF_INFO });
   assert.ok(full.elevations && full.plans);
-  // Four views and a sheet, two floors and a sheet, in both formats,
-  // plus the report.
-  assert.equal(full.files.filter((f) => f.kind === "dxf").length, 5 + 3);
-  assert.equal(full.files.filter((f) => f.kind === "svg").length, 5 + 3);
+  // Four views and a sheet, two floors and a sheet, a block plan,
+  // in both formats, plus the report.
+  assert.equal(full.files.filter((f) => f.kind === "dxf").length, 5 + 3 + 1);
+  assert.equal(full.files.filter((f) => f.kind === "svg").length, 5 + 3 + 1);
   assert.equal(full.files.filter((f) => f.kind === "txt").length, 1);
 
   // An extension adds the proposed plan to the set.
@@ -6846,7 +6852,14 @@ test("every drawing in a pack renders and is exportable", () => {
     }
     if (f.kind === "svg") {
       assert.ok(f.body.startsWith("<svg"), `${f.name}: not an SVG`);
-      assert.ok(f.body.includes("<polyline"), `${f.name}: nothing drawn`);
+      /* Either primitive: the elevations emit polylines, the
+       * block plan is all straight segments and emits lines.
+       * Asking for one of them was asking how a drawing is
+       * built rather than whether anything is on it. */
+      assert.ok(
+        f.body.includes("<polyline") || f.body.includes("<line"),
+        `${f.name}: nothing drawn`,
+      );
       assert.ok(!f.body.includes("<text"), `${f.name}: labels should be strokes`);
       // Nothing clipped by the fit.
       const [vx, vy, vw, vh] = /viewBox="([^"]+)"/.exec(f.body)![1].split(" ").map(Number);
@@ -8741,4 +8754,76 @@ test("traced openings replace the spaced ones rather than joining them", () => {
   assert.equal(+withTraced.front.openings[0].u0.toFixed(2), 1);
   // And a face nobody traced keeps the spacing.
   assert.equal(withTraced.rear.openings.length, spaced);
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * The block plan, and the half we cannot make
+ * ──────────────────────────────────────────────────────────────── */
+
+const PLOT_BLOCKS = [
+  { id: "house", x0: 0, z0: 0, x1: 8, z1: 9, storeys: 2 },
+  { id: "ext", x0: 1, z0: 9, x1: 7, z1: 12.5, storeys: 1 },
+];
+
+test("a block plan without a boundary says it is not for submission", () => {
+  /*
+   * A block plan with no boundary on it looks finished, and the
+   * person who has to notice is the one holding the paper at the
+   * planning desk. Three weeks later.
+   */
+  const plan = buildBlockPlan({ blocks: PLOT_BLOCKS });
+  assert.equal(plan.boundaryKnown, false);
+  const dxf = blockPlanDxf({ blocks: PLOT_BLOCKS });
+  // Lettering is geometry, so the words are strokes -- the note is
+  // checked by building it and looking for its own layer.
+  assert.match(dxf, /A-SITE-ANNO/);
+  assert.ok(plan.rows.length > 20);
+
+  // And with a boundary, the warning goes and the plot appears.
+  const withPlot = buildBlockPlan({
+    blocks: PLOT_BLOCKS,
+    boundary: { frontM: 6, rearM: 11, leftM: 1.5, rightM: 1.5 },
+  });
+  assert.equal(withPlot.boundaryKnown, true);
+  assert.equal(withPlot.widthM, 8 + 3);
+  assert.equal(withPlot.depthM, 12.5 + 6 + 11);
+  assert.ok(
+    withPlot.rows.some((r) => r.includes("A-SITE-BDY")),
+    "no boundary drawn",
+  );
+});
+
+test("the proposal is hatched and the existing house is not", () => {
+  const plan = buildBlockPlan({
+    blocks: PLOT_BLOCKS,
+    proposedIds: ["ext"],
+    boundary: { rearM: 11 },
+  });
+  const onNew = plan.rows.filter((r) => r.includes("A-SITE-NEW")).length;
+  const onExisting = plan.rows.filter((r) => r.includes("A-SITE-BLDG")).length;
+  // Four sides for the house; four plus hatching for the extension.
+  assert.equal(onExisting, 4);
+  assert.ok(onNew > 8, `the proposal is not hatched (${onNew} lines)`);
+});
+
+test("an unknown boundary is not invented", () => {
+  /*
+   * A metre of invented garden is a metre of invented argument
+   * about overlooking, and the distance from the proposal to the
+   * boundary is the first figure an officer looks at.
+   */
+  const plan = buildBlockPlan({
+    blocks: PLOT_BLOCKS,
+    boundary: { rearM: 11 },
+  });
+  // The plot grows at the back, where the figure is known, and
+  // stops at the building everywhere else.
+  assert.equal(plan.depthM, 12.5 + 11);
+  assert.equal(plan.widthM, 8);
+});
+
+test("a block plan of nothing is empty, not a sheet of furniture", () => {
+  const plan = buildBlockPlan({ blocks: [] });
+  assert.equal(plan.rows.length, 0);
+  assert.equal(plan.widthM, 0);
 });
