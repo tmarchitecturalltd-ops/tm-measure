@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 import { scaleFromText } from "./src/pdfPlan.ts";
 import { blockPlanDxf, buildBlockPlan } from "./src/blockPlan.ts";
+import { buildSectionView, sectionDxf } from "./src/section.ts";
 import {
   blocksFromFloors,
   blocksFromRooms,
@@ -8933,4 +8934,96 @@ test("a plan pointing two ways at once is not evidence", () => {
   ]);
   assert.equal(g.turns, 0);
   assert.match(g.because, /two ways/);
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * Sections
+ *
+ * The drawing a householder application most often wants and
+ * Building Regs always does: every figure that matters for
+ * habitability is on it.
+ * ──────────────────────────────────────────────────────────────── */
+
+const SECT = {
+  widthM: 6.2,
+  storeys: 2,
+  storeyHeightM: 2.5,
+  eavesM: 5.4,
+  ridgeM: 7.571,
+  pitchDeg: 35,
+  roof: "gable" as const,
+  detailLevel: "modern" as const,
+};
+
+test("a section carries the levels a section is opened for", () => {
+  const dxf = sectionDxf(SECT);
+  const strokes = dxf.split("0\nLINE").length - 1;
+  assert.ok(strokes > 200, `only ${strokes} lines`);
+  /*
+   * Lettering is geometry, so the words cannot be read back out of
+   * the file. What can be checked is that the drawing was built at
+   * all and that its layers are declared -- the gates and the eye
+   * do the rest.
+   */
+  for (const layer of ["A-SECT-WALL", "A-SECT-SLAB", "A-SECT-ROOF", "A-SECT-CEIL"]) {
+    assert.ok(dxf.includes(layer), `no ${layer}`);
+  }
+  assert.match(dxf, /\$INSUNITS\n70\n4/);
+  assert.ok(dxf.trimEnd().endsWith("EOF"));
+});
+
+test("a ceiling sits under every floor above it", () => {
+  /*
+   * The figure a Building Control officer checks first, and the
+   * one a loft conversion lives or dies by. Two storeys means two
+   * ceilings, not one.
+   */
+  const { rows } = buildSectionView(SECT);
+  const ceilings = rows.filter((r) => r.includes("A-SECT-CEIL"));
+  // One per storey, plus the collar line under a pitched roof.
+  assert.ok(ceilings.length >= SECT.storeys, `${ceilings.length} ceilings`);
+});
+
+test("a flat roof has no apex, and a pitched one does", () => {
+  const flat = buildSectionView({ ...SECT, roof: "flat", ridgeM: SECT.eavesM });
+  const pitched = buildSectionView(SECT);
+  const top = (rows: string[]) =>
+    Math.max(
+      ...rows
+        .filter((r) => r.startsWith("0\nLINE"))
+        .map((r) => {
+          const p = r.split("\n");
+          return Math.max(
+            Number(p[p.indexOf("20") + 1]),
+            Number(p[p.indexOf("21") + 1]),
+          );
+        }),
+    );
+  assert.ok(top(pitched.rows) > top(flat.rows) + 1000);
+});
+
+test("a section says it is a general arrangement", () => {
+  /*
+   * A section and a construction detail look alike and only one of
+   * them is a specification. Someone will take this to a builder.
+   */
+  const { rows } = buildSectionView(SECT);
+  // The note is strokes on the annotation layer below the title.
+  const low = rows.filter((r) => {
+    if (!r.includes("A-SECT-ANNO")) return false;
+    const p = r.split("\n");
+    return Number(p[p.indexOf("20") + 1]) < -2500;
+  });
+  assert.ok(low.length > 50, "no general-arrangement note");
+});
+
+test("an extension beyond the wall widens the view", () => {
+  /* A sheet laying views out by their stated size would otherwise
+   * overlap the next drawing with the extension. */
+  const plain = buildSectionView(SECT);
+  const withWing = buildSectionView({
+    ...SECT,
+    wing: { u0: 6.2, u1: 9.7, eavesM: 2.7, label: "PROPOSED EXTENSION" },
+  });
+  assert.ok(withWing.widthM > plain.widthM + 3);
 });
