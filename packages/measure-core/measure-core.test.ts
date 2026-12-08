@@ -20,6 +20,7 @@ import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 import { scaleFromText } from "./src/pdfPlan.ts";
 import { blockPlanDxf, buildBlockPlan } from "./src/blockPlan.ts";
 import { buildSectionView, sectionDxf } from "./src/section.ts";
+import { buildRoofPlan, roofPlanDxf } from "./src/roofPlan.ts";
 import {
   blocksFromFloors,
   blocksFromRooms,
@@ -9026,4 +9027,89 @@ test("an extension beyond the wall widens the view", () => {
     wing: { u0: 6.2, u1: 9.7, eavesM: 2.7, label: "PROPOSED EXTENSION" },
   });
   assert.ok(withWing.widthM > plain.widthM + 3);
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * Roof plan
+ *
+ * The only drawing that shows how a new roof lands on an old one.
+ * The elevations show two roofs side by side and say nothing about
+ * the valley between them, and a valley is where the water goes.
+ * ──────────────────────────────────────────────────────────────── */
+
+const ROOF_BLOCKS = [
+  { id: "main", x0: 0, z0: 0, x1: 6, z1: 7, storeys: 2, roof: "gable" as const },
+  { id: "out", x0: 0, z0: 7, x1: 2.8, z1: 11, storeys: 2, roof: "gable" as const, ridgeAxis: "z" as const },
+];
+
+test("a hipped roof insets its ridge; a gable runs it out", () => {
+  /*
+   * A hip runs out at forty-five degrees in plan whatever the
+   * pitch is -- that is what makes it a hip and not a splay -- so
+   * the ridge is inset by half the shorter side at each end.
+   */
+  const gable = buildRoofPlan({ blocks: [ROOF_BLOCKS[0]] });
+  const hipped = buildRoofPlan({
+    blocks: [{ ...ROOF_BLOCKS[0], roof: "hipped" }],
+  });
+  const ridgeLen = (rows: string[]) => {
+    const r = rows.find((x) => x.includes("A-ROOF-RIDG"))!;
+    const p = r.split("\n");
+    return Math.hypot(
+      Number(p[p.indexOf("11") + 1]) - Number(p[p.indexOf("10") + 1]),
+      Number(p[p.indexOf("21") + 1]) - Number(p[p.indexOf("20") + 1]),
+    );
+  };
+  assert.ok(ridgeLen(hipped.rows) < ridgeLen(gable.rows) - 1000);
+  // And the hips are there, four of them.
+  assert.equal(hipped.rows.filter((r) => r.includes("A-ROOF-HIP")).length, 4);
+  assert.equal(gable.rows.filter((r) => r.includes("A-ROOF-HIP")).length, 0);
+});
+
+test("roofs that meet are one surface", () => {
+  /*
+   * Each block drawing its own full rectangle gave a main roof
+   * whose eaves ran straight through the outrigger attached to
+   * it. There is no gutter on that line and nothing falls off it.
+   */
+  const { rows } = buildRoofPlan({ blocks: ROOF_BLOCKS });
+  const edges = rows.filter((r) => r.includes("A-ROOF-EDGE"));
+  // The shared boundary is cut, so the main block's rear edge
+  // comes back in pieces rather than as one run.
+  const alone = buildRoofPlan({ blocks: [ROOF_BLOCKS[0]] });
+  assert.notEqual(
+    edges.length,
+    alone.rows.filter((r) => r.includes("A-ROOF-EDGE")).length +
+      buildRoofPlan({ blocks: [ROOF_BLOCKS[1]] }).rows.filter((r) =>
+        r.includes("A-ROOF-EDGE"),
+      ).length,
+    "the edges were not clipped against each other",
+  );
+});
+
+test("a flat roof shows where it falls and has no ridge", () => {
+  const { rows } = buildRoofPlan({
+    blocks: [{ id: "f", x0: 0, z0: 0, x1: 4, z1: 3, storeys: 1, roof: "flat" }],
+  });
+  assert.equal(rows.filter((r) => r.includes("A-ROOF-RIDG")).length, 0);
+  assert.ok(rows.some((r) => r.includes("A-ROOF-FALL")), "no fall shown");
+});
+
+test("a lower roof against a taller block is marked", () => {
+  const { rows } = buildRoofPlan({
+    blocks: [
+      { id: "house", x0: 0, z0: 0, x1: 6, z1: 7, storeys: 2 },
+      { id: "ext", x0: 0, z0: 7, x1: 6, z1: 10, storeys: 1, eavesM: 2.7, roof: "flat" },
+    ],
+  });
+  assert.ok(
+    rows.some((r) => r.includes("A-ROOF-ABUT")),
+    "no abutment where the extension meets the house",
+  );
+});
+
+test("a roof plan of nothing is empty", () => {
+  const { rows, widthM } = buildRoofPlan({ blocks: [] });
+  assert.equal(rows.length, 0);
+  assert.equal(widthM, 0);
 });

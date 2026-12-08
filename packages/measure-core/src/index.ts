@@ -45,5 +45,6 @@ export * from "./massing";
 export * from "./footprint";
 export * from "./blockPlan";
 export * from "./section";
+export * from "./roofPlan";
 export * from "./jobTriage";
 export * from "./priorCustomers";
