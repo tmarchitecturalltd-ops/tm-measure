@@ -46,5 +46,6 @@ export * from "./footprint";
 export * from "./blockPlan";
 export * from "./section";
 export * from "./roofPlan";
+export * from "./regsNotes";
 export * from "./jobTriage";
 export * from "./priorCustomers";

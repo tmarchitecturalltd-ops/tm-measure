@@ -21,6 +21,7 @@ import { scaleFromText } from "./src/pdfPlan.ts";
 import { blockPlanDxf, buildBlockPlan } from "./src/blockPlan.ts";
 import { buildSectionView, sectionDxf } from "./src/section.ts";
 import { buildRoofPlan, roofPlanDxf } from "./src/roofPlan.ts";
+import { regsNotes, regsNotesDxf, regsNotesText } from "./src/regsNotes.ts";
 import {
   blocksFromFloors,
   blocksFromRooms,
@@ -9112,4 +9113,110 @@ test("a roof plan of nothing is empty", () => {
   const { rows, widthM } = buildRoofPlan({ blocks: [] });
   assert.equal(rows.length, 0);
   assert.equal(widthM, 0);
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * The Building Regulations notes
+ *
+ * What makes a "full package" full is not another elevation, it
+ * is the specification. Building Control reads it before it reads
+ * the plans, and it has been retyped on every job.
+ * ──────────────────────────────────────────────────────────────── */
+
+test("the notes carry the figures and say where they came from", () => {
+  const notes = regsNotes({ project: "14 Alma Terrace" });
+  const headings = notes.map((n) => n.heading);
+  for (const h of [
+    "GENERAL",
+    "FOUNDATIONS",
+    "WALLS",
+    "FLOORS",
+    "ROOF",
+    "VENTILATION",
+    "DRAINAGE",
+    "FIRE AND ESCAPE",
+    "STRUCTURE",
+  ]) {
+    assert.ok(headings.includes(h), `no ${h} section`);
+  }
+
+  const all = notes.flatMap((n) => n.lines).join(" ");
+  assert.match(all, /0\.18 W\/m²K/, "no wall U-value");
+  assert.match(all, /1\.4 W\/m²K/, "no window U-value");
+
+  /*
+   * The figures are not folklore and they are not stable: AD L
+   * Volume 1 has a 2021 edition with 2023 amendments and a 2026
+   * edition that takes effect in 2027, and trade sources disagree
+   * about the current numbers. A specification that looks
+   * authoritative and is a year out of date is worse than one
+   * that admits what it is -- the first gets built, the second
+   * gets checked.
+   */
+  const source = notes.find((n) => n.heading === "SOURCE OF THE FIGURES")!;
+  assert.match(source.lines.join(" "), /Approved Document L/);
+  assert.match(source.lines.join(" "), /confirmed against the current edition/i);
+  assert.match(all, /to be confirmed against the current Approved Document/i);
+});
+
+test("the U-values are parameters, not constants", () => {
+  /* When the edition changes, one object changes and the sheet
+   * that goes out says which one it used. */
+  const notes = regsNotes({
+    project: "x",
+    u: {
+      wall: 0.26,
+      roof: 0.16,
+      /* Deliberately not 0.18, which is the default's floor value:
+       * the first version of this asserted the default had not
+       * leaked through and caught its own override. */
+      floor: 0.22,
+      window: 1.6,
+      door: 1.6,
+      source: "Notional dwelling, for comparison only",
+    },
+  });
+  const all = notes.flatMap((n) => n.lines).join(" ");
+  assert.match(all, /0\.26 W\/m²K/);
+  assert.ok(!all.includes("0.18 W/m²K"), "the default leaked through");
+  assert.match(all, /Notional dwelling/);
+});
+
+test("a flat roof and a pitched one are specified differently", () => {
+  const flat = regsNotes({ project: "x", flatRoof: true })
+    .find((n) => n.heading === "ROOF")!
+    .lines.join(" ");
+  const pitched = regsNotes({ project: "x" })
+    .find((n) => n.heading === "ROOF")!
+    .lines.join(" ");
+  assert.match(flat, /Warm deck|fall of 1:40/);
+  assert.match(pitched, /rafters/);
+});
+
+test("an unknown foundation depth is a note, not a number", () => {
+  const vague = regsNotes({ project: "x" })
+    .find((n) => n.heading === "FOUNDATIONS")!
+    .lines.join(" ");
+  assert.match(vague, /depth to suit ground conditions/);
+
+  const known = regsNotes({ project: "x", foundationDepthM: 1.2 })
+    .find((n) => n.heading === "FOUNDATIONS")!
+    .lines.join(" ");
+  assert.match(known, /1200 mm/);
+});
+
+test("the notes come out as a sheet and as text, from one source", () => {
+  /* The same specification goes on a drawing, into a PDF and into
+   * the covering email without being retyped or drifting between
+   * them, which is the whole complaint this answers. */
+  const brief = { project: "14 Alma Terrace", works: "Single storey rear extension" };
+  const dxf = regsNotesDxf(brief);
+  const txt = regsNotesText(brief);
+  assert.ok(dxf.startsWith("0\nSECTION"));
+  assert.ok(dxf.trimEnd().endsWith("EOF"));
+  assert.match(dxf, /\$INSUNITS\n70\n4/);
+  assert.ok(dxf.split("0\nLINE").length > 2000, "the sheet is nearly empty");
+  assert.match(txt, /BUILDING REGULATIONS NOTES/);
+  assert.match(txt, /Single storey rear extension/);
+  assert.match(txt, /FIRE AND ESCAPE/);
 });
