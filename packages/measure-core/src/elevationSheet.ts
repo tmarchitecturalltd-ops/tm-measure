@@ -97,11 +97,39 @@ export type ElevSheetOpening = {
   /**
    * A door's pattern, where it is not a plain flush leaf.
    *
-   * "victorian" is the four-panel door with a fanlight over that
-   * most of the stock round here has, and the thing a client
-   * means when they say the door should match the house.
+   * ── A library, because a door is five minutes ──────────────
+   *
+   * Charlie's words: "I spend like 5 mins drawing a door in
+   * details", and the detail is the whole reason an existing
+   * elevation takes him a day. Position and size come off the
+   * floor plan; what they cannot give is which door it is, and a
+   * correctly-placed generic rectangle still has to be redrawn by
+   * hand.
+   *
+   * So the patterns the stock round here actually has, chosen per
+   * opening. Not a drawing of a specific door -- a four-panel
+   * door is a four-panel door -- but enough that a facade reads
+   * as the building rather than as a diagram of it.
+   *
+   *   victorian        four panels and a fanlight over
+   *   six-panel        the Georgian arrangement, no fanlight
+   *   half-glazed      solid below the rail, glazed above in
+   *                    four lights: the commonest back door
+   *   sash-1over1      one pane over one, late Victorian onward
+   *   sash-2over2      two over two, with a vertical bar
+   *   sash-6over6      six over six, Georgian
+   *   casement-toplight  a top light over the opening lights
+   *
+   * Left unset, an opening is drawn as it always was.
    */
-  style?: "victorian";
+  style?:
+    | "victorian"
+    | "six-panel"
+    | "half-glazed"
+    | "sash-1over1"
+    | "sash-2over2"
+    | "sash-6over6"
+    | "casement-toplight";
   /**
    * Leaves in a sliding or folding set.
    *
@@ -599,12 +627,34 @@ function opening(o: ElevSheetOpening): Row[] {
       line("A-ELEV-GLAZ", [o.u0 + f, mid - mm(30)], [o.u1 - f, mid - mm(30)]),
       line("A-ELEV-GLAZ", [o.u0 + f, mid + mm(30)], [o.u1 - f, mid + mm(30)]),
     );
-    // Two over two: one bar in each sash, as the stock here has.
-    const bar = (o.u0 + o.u1) / 2;
-    out.push(
-      line("A-ELEV-GLAZ", [bar, o.sillM + f], [bar, mid - mm(30)]),
-      line("A-ELEV-GLAZ", [bar, mid + mm(30)], [bar, o.headM - f]),
-    );
+    /*
+     * Two over two unless the style says otherwise.
+     *
+     * That was the only pattern here, because it is what most of
+     * the stock round here has -- but a Georgian six-over-six and
+     * a late-Victorian one-over-one are different windows, and
+     * drawing all three the same is the thing that makes an
+     * existing elevation a diagram of the house rather than the
+     * house.
+     */
+    const panes =
+      o.style === "sash-6over6" ? 3 : o.style === "sash-1over1" ? 1 : 2;
+    for (let i = 1; i < panes; i += 1) {
+      const bar = o.u0 + ((o.u1 - o.u0) * i) / panes;
+      out.push(
+        line("A-ELEV-GLAZ", [bar, o.sillM + f], [bar, mid - mm(30)]),
+        line("A-ELEV-GLAZ", [bar, mid + mm(30)], [bar, o.headM - f]),
+      );
+    }
+    if (o.style === "sash-6over6") {
+      // Three wide and two high in each sash.
+      const lower = o.sillM + f + (mid - mm(30) - o.sillM - f) / 2;
+      const upper = mid + mm(30) + (o.headM - f - mid - mm(30)) / 2;
+      out.push(
+        line("A-ELEV-GLAZ", [o.u0 + f, lower], [o.u1 - f, lower]),
+        line("A-ELEV-GLAZ", [o.u0 + f, upper], [o.u1 - f, upper]),
+      );
+    }
     // Horns on the upper sash, which is what dates it.
     out.push(
       line("A-ELEV-GLAZ", [o.u0 + f, mid - mm(90)], [o.u0 + f + mm(45), mid - mm(90)]),
@@ -769,10 +819,71 @@ function opening(o: ElevSheetOpening): Row[] {
     panel(centre + inset / 2, top0, o.u1 - inset, top1);
     panel(o.u0 + inset, bot0, centre - inset / 2, bot1);
     panel(centre + inset / 2, bot0, o.u1 - inset, bot1);
+  } else if (o.kind === "door" && o.style === "six-panel") {
+    /*
+     * The Georgian arrangement: three pairs of panels, no
+     * fanlight. Two short at the top, two tall in the middle, two
+     * short at the bottom -- which is what distinguishes it from
+     * the Victorian door at a glance, and the distinction a
+     * client means when they say "not that one".
+     */
+    const h = o.headM - o.sillM;
+    const inset = mm(110);
+    const centre = (o.u0 + o.u1) / 2;
+    const bands: [number, number][] = [
+      [o.sillM + inset, o.sillM + h * 0.28],
+      [o.sillM + h * 0.34, o.sillM + h * 0.72],
+      [o.sillM + h * 0.78, o.headM - inset],
+    ];
+    for (const [y0, y1] of bands) {
+      for (const [x0, x1] of [
+        [o.u0 + inset, centre - inset / 2],
+        [centre + inset / 2, o.u1 - inset],
+      ] as [number, number][]) {
+        out.push(
+          line("A-ELEV-GLAZ", [x0, y0], [x1, y0]),
+          line("A-ELEV-GLAZ", [x1, y0], [x1, y1]),
+          line("A-ELEV-GLAZ", [x1, y1], [x0, y1]),
+          line("A-ELEV-GLAZ", [x0, y1], [x0, y0]),
+        );
+      }
+    }
+  } else if (o.kind === "door" && o.style === "half-glazed") {
+    /* Solid below the rail, four lights above: the back door on
+     * most of this stock, and the one a garden door replaces. */
+    const h = o.headM - o.sillM;
+    const rail = o.sillM + h * 0.45;
+    const centre = (o.u0 + o.u1) / 2;
+    const mid = rail + (o.headM - rail) / 2;
+    out.push(
+      line("A-ELEV-GLAZ", [o.u0 + f, rail], [o.u1 - f, rail]),
+      line("A-ELEV-GLAZ", [centre, rail], [centre, o.headM - f]),
+      line("A-ELEV-GLAZ", [o.u0 + f, mid], [o.u1 - f, mid]),
+    );
   } else if (o.kind === "door") {
     // A door reaches the ground; the panel below the rail is solid.
     const rail = o.sillM + (o.headM - o.sillM) * 0.38;
     out.push(line("A-ELEV-GLAZ", [o.u0 + f, rail], [o.u1 - f, rail]));
+  }
+
+  /*
+   * ── Sashes and top lights ──────────────────────────────────
+   *
+   * Drawn as the window's own geometry, like the door panels, so
+   * they survive into a plain drawing: a six-over-six sash is
+   * what the window *is*, not a note about it, and a plain
+   * elevation of a Georgian house with blank rectangles in it is
+   * not a plainer drawing of that house but a drawing of a
+   * different one.
+   */
+  /*
+   * A top light, which is what makes a 1930s casement that
+   * window. Drawn as the window's own geometry like the sash
+   * bars, so it survives into a plain drawing.
+   */
+  if (o.style === "casement-toplight") {
+    const head = o.headM - f - Math.min(0.45, (o.headM - o.sillM) * 0.28);
+    out.push(line("A-ELEV-GLAZ", [o.u0 + f, head], [o.u1 - f, head]));
   }
 
   if (o.kind === "door" && !o.plain) {

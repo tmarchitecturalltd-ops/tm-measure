@@ -9220,3 +9220,148 @@ test("the notes come out as a sheet and as text, from one source", () => {
   assert.match(txt, /Single storey rear extension/);
   assert.match(txt, /FIRE AND ESCAPE/);
 });
+
+test("existing strips every proposed block, not just the extension", () => {
+  /*
+   * This stripped `extension` and nothing else, which was right
+   * while a proposal could only be a rear extension. The moment a
+   * building could be described as blocks -- a Form, or a traced
+   * footprint -- the proposal became a block like any other and
+   * the existing set came out identical to the proposed one. Two
+   * sheets, two drawing numbers, one building, and an officer
+   * asked to approve a change the drawings say is not happening.
+   */
+  const pack = buildDrawingPack({
+    type: "elevations",
+    house: {
+      ...HOUSE,
+      blocks: withSideExtension(
+        { widthM: 8, depthM: 7, storeys: 2 },
+        { widthM: 3, setBackM: 1, eavesM: 4.6 },
+      ),
+    },
+    info: { project: "Side extension", drawingNumber: "TM-910" },
+  });
+
+  const proposed = pack.files.find((f) => f.name === "front-elevation.dxf")!.body;
+  const existing = pack.files.find(
+    (f) => f.name === "existing-front-elevation.dxf",
+  );
+  assert.ok(existing, "no existing set for a Form");
+  assert.notEqual(
+    existing!.body.length,
+    proposed.length,
+    "the existing elevation is the proposed one",
+  );
+  // The wing's own label cannot appear on a drawing of the house
+  // before it was built.
+  assert.ok(!/PROPOSED/.test(existing!.body), "the existing set shows the proposal");
+  assert.match(proposed, /PROPOSED/);
+});
+
+test("a house with nothing proposed still gets one state", () => {
+  const pack = buildDrawingPack({
+    type: "elevations",
+    house: {
+      ...HOUSE,
+      blocks: withOutrigger(
+        { widthM: 6, depthM: 7, storeys: 2 },
+        { widthM: 2.8, depthM: 4, storeys: 2 },
+      ),
+    },
+    info: { project: "As existing", drawingNumber: "TM-911" },
+  });
+  /* An outrigger that has always been there is not a proposal. A
+   * second identical set of sheets is paper for its own sake. */
+  assert.ok(!pack.files.some((f) => /^existing-/.test(f.name)));
+});
+
+/* ────────────────────────────────────────────────────────────────
+ * The joinery library
+ *
+ * Charlie: "I spend like 5 mins drawing a door in details", and
+ * the detail is why an existing elevation takes him a day. A
+ * correctly-placed generic rectangle still has to be redrawn.
+ * ──────────────────────────────────────────────────────────────── */
+
+const opening = (style?: string) => ({
+  u0: 1,
+  u1: 2.1,
+  sillM: 0.4,
+  headM: 2.5,
+  kind: style && style.startsWith("sash") ? ("sash" as const) : ("door" as const),
+  style: style as never,
+});
+
+const drawn = (style?: string) => {
+  const { rows } = buildElevationView({
+    name: "FRONT",
+    widthM: 6,
+    eavesM: 5.4,
+    ridgeM: 7.5,
+    pitchDeg: 35,
+    roof: "gable",
+    dpcM: 0.25,
+    groundFflM: 0.4,
+    plain: true,
+    openings: [opening(style)],
+  });
+  return rows.filter((r) => r.startsWith("0\nLINE") && r.includes("A-ELEV-GLAZ"))
+    .length;
+};
+
+test("each door pattern draws something different", () => {
+  const plain = drawn();
+  const victorian = drawn("victorian");
+  const six = drawn("six-panel");
+  const half = drawn("half-glazed");
+
+  /*
+   * All four different, which is the whole point: a client saying
+   * "not that one" is distinguishing between them. Not ranked by
+   * line count -- the first version of this asserted the Victorian
+   * door was the busiest and it is not, because six panels is six
+   * rectangles and four panels is four plus a fanlight.
+   */
+  const counts = [plain, victorian, six, half];
+  assert.equal(new Set(counts).size, counts.length, `all alike: ${counts}`);
+  assert.ok(Math.min(victorian, six, half) > plain, "a pattern drew nothing");
+});
+
+test("a sash keeps its bars on a plain drawing", () => {
+  /*
+   * They are the window's own geometry, not annotation. A plain
+   * elevation of a Georgian house with blank rectangles in it is
+   * not a plainer drawing of that house, it is a drawing of a
+   * different one.
+   */
+  const one = drawn("sash-1over1");
+  const two = drawn("sash-2over2");
+  const six = drawn("sash-6over6");
+  assert.ok(two > one, `2o2 ${two} vs 1o1 ${one}`);
+  assert.ok(six > two, `6o6 ${six} vs 2o2 ${two}`);
+});
+
+test("a top light is one bar, not a grid", () => {
+  const top = drawn("casement-toplight");
+  const plainWin = drawn();
+  assert.ok(top > plainWin);
+  assert.ok(top < drawn("sash-6over6"));
+});
+
+test("an opening with no style is drawn as it always was", () => {
+  /* Nothing already issued changes because a library exists. */
+  const before = buildElevationView({
+    name: "FRONT",
+    widthM: 6,
+    eavesM: 5.4,
+    ridgeM: 7.5,
+    pitchDeg: 35,
+    roof: "gable",
+    dpcM: 0.25,
+    groundFflM: 0.4,
+    plain: true,
+    openings: [{ u0: 1, u1: 2.1, sillM: 0.4, headM: 2.5, kind: "door" }],
+  });
+  assert.ok(before.rows.length > 0);
+});

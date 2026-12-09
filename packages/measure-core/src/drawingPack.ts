@@ -112,6 +112,15 @@ export type DrawingBrief = {
    * holds at the planning desk.
    */
   boundary?: PlotBoundary;
+  /**
+   * Which blocks are the proposal.
+   *
+   * The same list the block plan hatches, so the sheets cannot
+   * disagree about which part of the building is new. A block
+   * labelled PROPOSED counts too, which is what the Form helpers
+   * set.
+   */
+  proposedIds?: string[];
   /** True north, degrees clockwise from the top of the sheet. */
   northDeg?: number;
   building?: "house" | "garage";
@@ -400,9 +409,41 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
      * dashboard link and every file already in a client's inbox
      * pointing at nothing.
      */
-    if (brief.extension) {
+    /*
+     * ── What "existing" means when the house is blocks ───────
+     *
+     * This stripped `extension` and nothing else, which was right
+     * while a proposal could only be a rear extension. It stopped
+     * being right the moment a building could be described as
+     * blocks: choose a Form, or bring a traced footprint, and the
+     * proposal is a block like any other, so the existing set came
+     * out identical to the proposed one. Two sheets, two drawing
+     * numbers, one building -- and an officer being asked to
+     * approve a change that the drawings say is not happening.
+     *
+     * A block is the proposal when it says so. `proposedIds` is
+     * the same list the block plan hatches, so the two sheets
+     * cannot disagree about which part is new.
+     */
+    const proposedBlocks = new Set(
+      brief.proposedIds ?? (brief.house.blocks ? [] : []),
+    );
+    const existingBlocks = brief.house.blocks?.filter(
+      (b) => !proposedBlocks.has(b.id) && b.label !== "PROPOSED",
+    );
+    const somethingIsProposed =
+      !!brief.extension ||
+      (brief.house.blocks != null &&
+        existingBlocks != null &&
+        existingBlocks.length < brief.house.blocks.length);
+
+    if (somethingIsProposed) {
       const existing = buildElevationPack(
-        { ...brief.house, extension: undefined },
+        {
+          ...brief.house,
+          extension: undefined,
+          blocks: existingBlocks?.length ? existingBlocks : brief.house.blocks,
+        },
         {
           ...brief.info,
           drawingNumber: sheetNumber(brief.info.drawingNumber, "EX"),
@@ -488,7 +529,11 @@ export function buildDrawingPack(brief: DrawingBrief): DrawingPack {
         ];
     const dxf = blockPlanDxf({
       blocks,
-      proposedIds: brief.extension ? ["extension"] : [],
+      proposedIds: brief.proposedIds?.length
+        ? brief.proposedIds
+        : brief.extension
+          ? ["extension"]
+          : blocks.filter((b) => b.label === "PROPOSED").map((b) => b.id),
       boundary: brief.boundary,
       northDeg: brief.northDeg,
       name: `BLOCK PLAN - ${brief.info.project}`.toUpperCase(),
