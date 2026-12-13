@@ -202,17 +202,21 @@ workflows:
       - name: Sync Capacitor → Android
         script: npx cap sync android
       # Play rejects any upload whose versionCode is not strictly higher
-      # than the highest already published. Deriving it from BUILD_NUMBER
-      # alone is not enough: the counter is shared with the iOS workflow
-      # and was behind the value already committed in build.gradle, so
-      # the next Android build would have produced a LOWER versionCode
-      # and been refused after a full build and upload.
+      # than the highest already published.
       #
-      # Take whichever is greater — the counter-derived value or one past
-      # what is already in the file — so the number can only ever climb.
+      # The number in build.gradle is a FLOOR, not the answer: CI never
+      # commits its bump back, so the file reads the same on every run.
+      # Adding BUILD_NUMBER to it is what makes the result climb --
+      # taking max(BUILD_NUMBER + 1000, file + 1) does not, now that the
+      # file holds 40800: every build would compute 40801 and the second
+      # one would be refused as a duplicate.
+      #
+      # The floor itself comes from versionName (4.8 -> 40800), so a
+      # version bump raises the whole range and the counter moves it
+      # within that range. Both only ever go up.
       - name: Bump versionCode from build number
         script: |
-          node -e "const fs=require('fs');const f='android/app/build.gradle';const s=fs.readFileSync(f,'utf8');const cur=parseInt((s.match(/versionCode\s+(\d+)/)||[])[1]||'0',10);const fromCounter=parseInt(process.env.BUILD_NUMBER||'0',10)+1000;const c=Math.max(fromCounter,cur+1);fs.writeFileSync(f,s.replace(/versionCode\s+\d+/,'versionCode '+c));console.log('versionCode = '+c+' (file had '+cur+', counter suggested '+fromCounter+')');"
+          node -e "const fs=require('fs');const f='android/app/build.gradle';const s=fs.readFileSync(f,'utf8');const cur=parseInt((s.match(/versionCode\s+(\d+)/)||[])[1]||'0',10);const b=parseInt(process.env.BUILD_NUMBER||'0',10);const c=Math.max(cur+b,cur+1);fs.writeFileSync(f,s.replace(/versionCode\s+\d+/,'versionCode '+c));console.log('versionCode = '+c+' (floor '+cur+' from versionName, build number '+b+')');"
       # Both an AAB and an APK.
       #
       # The AAB is what Google Play wants and the only thing this
