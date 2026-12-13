@@ -48,5 +48,25 @@ All notable changes to the app are recorded here. Dates are in ISO 8601.
 
 ---
 
+## [4.9] — 2026-12-13
+
+### Changed
+- **The scan no longer offers a staircase.** RoomPlan returns a staircase as a
+  plain box: no direction, no going, no rise, a landing and a winder as the same
+  blank slab. The customer places it on the floor plan and photographs it
+  instead, and the drawing is updated from that. The proposal path had already
+  been switched off months ago -- `setStairsProposals` was only ever called with
+  an empty object -- so this removes the machinery that was left behind rather
+  than a working feature.
+
+### Fixed
+- **Android versionCode had not moved since 1.0.6.** Three versionName bumps all
+  shipped over `versionCode 1040`. Local builds were therefore unreleasable;
+  CI rewrote the number on the way past, which is why Play has 104x codes.
+  Now derived from versionName (4.9 -> 40900) as a floor, with the build number
+  added on top in CI.
+
+---
+
 ## [1.0.0] — initial scaffolding (pre-release)
 Initial commit. Next.js 16.2.3 + Capacitor 7.6.1 shell, four-step measure form, basic camera scan, mailto fallback.

@@ -8,30 +8,31 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         /*
-         * ── Why the jump from 1040 to 40800 ──────────────────────
+         * ── Why the jump from 1040 to 409xx ─────────────────────
          *
-         * The code had been stuck at 1040 through three versionName
-         * bumps -- 1.0.6, then 1.1.0, then 1.2.0 -- which means none
-         * of those could ever have been uploaded: Play refuses a
-         * bundle whose versionCode it has already seen. Worse, the
-         * manifest's own note records Play flagging "version 1041",
-         * so the store is ahead of this file and a build from here
-         * would be rejected as a duplicate before anyone looked at
-         * it. That is why Android has been sitting at 1.0.3 while
-         * iOS went to 4.8.
+         * The code sat at 1040 through three versionName bumps --
+         * 1.0.6, 1.1.0, 1.2.0 -- while the name climbed without it.
+         * That made a local build unreleasable, since Play refuses a
+         * versionCode it has already seen. It did not stop releases:
+         * Codemagic rewrites this number on the way past, which is
+         * where Play's 104x codes came from. The file was simply not
+         * the version anyone shipped.
          *
-         * So the code is derived from the name instead of being
-         * nudged by hand: major * 10000 + minor * 100 + patch.
-         * 4.8.0 is 40800. It is monotonic with the version anyone
-         * actually talks about, it cannot drift from it again, and
-         * it clears the old 1xxx range by a margin no future 1.x
-         * release can reach.
+         * Now the code is derived from the name -- major * 10000 +
+         * minor * 100 + patch, so 4.9.0 is 40900. It is monotonic
+         * with the version people actually say out loud, it cannot
+         * drift from it again, and it clears the old 1xxx range by a
+         * margin no future 1.x release could reach.
          *
-         * versionName matches iOS, which is the point of this
-         * release: one number for the product on both stores.
+         * This value is a FLOOR, not the released number. CI adds
+         * BUILD_NUMBER to it and never commits the result back, so
+         * every build lands above the last without this line moving.
+         *
+         * versionName matches iOS, which is the point: one number
+         * for the product on both stores.
          */
-        versionCode 40800
-        versionName "4.8"
+        versionCode 40900
+        versionName "4.9"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
