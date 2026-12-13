@@ -161,6 +161,35 @@ export function validateRoom(room: RoomDraft, index: number): FieldIssue[] {
       message: "Add at least one reference photo of this room.",
     });
   }
+  /*
+   * A staircase without a photograph.
+   *
+   * This one is required whether or not the room was scanned, which
+   * makes it the exception to the rule immediately above -- and the
+   * reason is the same reason the scan no longer proposes stairs at
+   * all. RoomPlan returns a flight as a plain box: no direction, no
+   * going, no rise, a straight run and a winder reported alike. So
+   * for a staircase the scan is not the corroborating evidence it is
+   * for a room; the photograph is the only record of what the thing
+   * actually looks like, and everything drawn about the flight comes
+   * off it.
+   *
+   * Checked per flight rather than per room, because a hall with a
+   * main stair and a cellar step has two, and a photograph of one
+   * says nothing about the other.
+   */
+  for (const [si, st] of (room.stairs ?? []).entries()) {
+    if (!st.photos || st.photos.length === 0) {
+      issues.push({
+        path: `${p}-stairs-${si}-photos`,
+        message:
+          (room.stairs ?? []).length > 1
+            ? `Photograph the stairs (flight ${si + 1} of ${(room.stairs ?? []).length}).`
+            : "Photograph the stairs — the drawing is made from the photo.",
+      });
+    }
+  }
+
   return issues;
 }
 

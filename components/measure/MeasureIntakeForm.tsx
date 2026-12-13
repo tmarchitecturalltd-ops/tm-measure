@@ -3850,6 +3850,7 @@ export default function MeasureIntakeForm() {
           n +
           r.photos.length +
           r.walls.reduce((m, w) => m + (w.photos?.length ?? 0), 0) +
+          (r.stairs ?? []).reduce((m, st) => m + (st.photos?.length ?? 0), 0) +
           (r.voiceMemos?.length ?? 0),
         0,
       ) +
@@ -3875,6 +3876,10 @@ export default function MeasureIntakeForm() {
       const photoUriByRoom: Record<string, Record<string, string>> = {};
       const wallPhotoUriByRoom: Record<string, Record<string, Record<string, string>>> = {};
       const voiceUriByRoom: Record<string, Record<string, string>> = {};
+      const stairsPhotoUriByRoom: Record<
+        string,
+        Record<string, Record<string, string>>
+      > = {};
 
       // Audio blobs aren't down-sampled — they're already small (a 30s
       // memo at ~32 kbps is ~120 KB). Just base64 them.
@@ -3896,6 +3901,7 @@ export default function MeasureIntakeForm() {
         photoUriByRoom[r.id] = {};
         wallPhotoUriByRoom[r.id] = {};
         voiceUriByRoom[r.id] = {};
+        stairsPhotoUriByRoom[r.id] = {};
         for (const p of r.photos) {
           const dataUri = await compressPhotoForUpload(p.uri);
           if (dataUri) photoUriByRoom[r.id][p.id] = dataUri;
@@ -3906,6 +3912,23 @@ export default function MeasureIntakeForm() {
           for (const p of w.photos ?? []) {
             const dataUri = await compressPhotoForUpload(p.uri);
             if (dataUri) wallPhotoUriByRoom[r.id][w.id][p.id] = dataUri;
+            await tickMedia();
+          }
+        }
+        /*
+         * Photographs of a staircase.
+         *
+         * Carried on the flight rather than in the room's album, and
+         * so invisible to the loop above -- which would have meant a
+         * customer taking the picture the drawing is made from and
+         * the picture never leaving the phone. The quiet kind of
+         * failure: every screen says it worked.
+         */
+        for (const st of r.stairs ?? []) {
+          stairsPhotoUriByRoom[r.id][st.id] = {};
+          for (const p of st.photos ?? []) {
+            const dataUri = await compressPhotoForUpload(p.uri);
+            if (dataUri) stairsPhotoUriByRoom[r.id][st.id][p.id] = dataUri;
             await tickMedia();
           }
         }
@@ -3977,8 +4000,19 @@ export default function MeasureIntakeForm() {
           const uriMap = photoUriByRoom[sourceRoom.id] ?? {};
           const wallUriMap = wallPhotoUriByRoom[sourceRoom.id] ?? {};
           const voiceMap = voiceUriByRoom[sourceRoom.id] ?? {};
+          const stairsUriMap = stairsPhotoUriByRoom[sourceRoom.id] ?? {};
           return {
             ...r,
+            stairs: (sourceRoom.stairs ?? []).map((st) => {
+              const uris = stairsUriMap[st.id] ?? {};
+              return {
+                ...st,
+                photos: (st.photos ?? []).map((photo) => {
+                  const dataUri = uris[photo.id];
+                  return dataUri ? { ...photo, dataUri } : photo;
+                }),
+              };
+            }),
             photos: r.photos.map((photo, pi) => {
               const sourcePhoto = sourceRoom.photos[pi];
               const dataUri = sourcePhoto ? uriMap[sourcePhoto.id] : undefined;

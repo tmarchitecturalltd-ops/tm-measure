@@ -5,7 +5,7 @@
  * alongside apps-script-COMPLETE.js, as a second file.
  *
  * Exposes TMGEN.packFromEmail / packFromSubmission / packFromBrief.
- * Built 2026-12-08.
+ * Built 2026-12-13.
  */
 "use strict";
 var TMGEN = (() => {
@@ -784,11 +784,22 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
         line("A-ELEV-GLAZ", [o.u0 + f, mid - mm(30)], [o.u1 - f, mid - mm(30)]),
         line("A-ELEV-GLAZ", [o.u0 + f, mid + mm(30)], [o.u1 - f, mid + mm(30)])
       );
-      const bar = (o.u0 + o.u1) / 2;
-      out.push(
-        line("A-ELEV-GLAZ", [bar, o.sillM + f], [bar, mid - mm(30)]),
-        line("A-ELEV-GLAZ", [bar, mid + mm(30)], [bar, o.headM - f])
-      );
+      const panes = o.style === "sash-6over6" ? 3 : o.style === "sash-1over1" ? 1 : 2;
+      for (let i = 1; i < panes; i += 1) {
+        const bar = o.u0 + (o.u1 - o.u0) * i / panes;
+        out.push(
+          line("A-ELEV-GLAZ", [bar, o.sillM + f], [bar, mid - mm(30)]),
+          line("A-ELEV-GLAZ", [bar, mid + mm(30)], [bar, o.headM - f])
+        );
+      }
+      if (o.style === "sash-6over6") {
+        const lower = o.sillM + f + (mid - mm(30) - o.sillM - f) / 2;
+        const upper = mid + mm(30) + (o.headM - f - mid - mm(30)) / 2;
+        out.push(
+          line("A-ELEV-GLAZ", [o.u0 + f, lower], [o.u1 - f, lower]),
+          line("A-ELEV-GLAZ", [o.u0 + f, upper], [o.u1 - f, upper])
+        );
+      }
       out.push(
         line("A-ELEV-GLAZ", [o.u0 + f, mid - mm(90)], [o.u0 + f + mm(45), mid - mm(90)]),
         line("A-ELEV-GLAZ", [o.u1 - f - mm(45), mid - mm(90)], [o.u1 - f, mid - mm(90)])
@@ -872,9 +883,45 @@ ${layer}`)) problems.push(`${name}: ${layer} is not in the table`);
       panel(centre + inset / 2, top0, o.u1 - inset, top1);
       panel(o.u0 + inset, bot0, centre - inset / 2, bot1);
       panel(centre + inset / 2, bot0, o.u1 - inset, bot1);
+    } else if (o.kind === "door" && o.style === "six-panel") {
+      const h = o.headM - o.sillM;
+      const inset = mm(110);
+      const centre = (o.u0 + o.u1) / 2;
+      const bands = [
+        [o.sillM + inset, o.sillM + h * 0.28],
+        [o.sillM + h * 0.34, o.sillM + h * 0.72],
+        [o.sillM + h * 0.78, o.headM - inset]
+      ];
+      for (const [y0, y1] of bands) {
+        for (const [x0, x1] of [
+          [o.u0 + inset, centre - inset / 2],
+          [centre + inset / 2, o.u1 - inset]
+        ]) {
+          out.push(
+            line("A-ELEV-GLAZ", [x0, y0], [x1, y0]),
+            line("A-ELEV-GLAZ", [x1, y0], [x1, y1]),
+            line("A-ELEV-GLAZ", [x1, y1], [x0, y1]),
+            line("A-ELEV-GLAZ", [x0, y1], [x0, y0])
+          );
+        }
+      }
+    } else if (o.kind === "door" && o.style === "half-glazed") {
+      const h = o.headM - o.sillM;
+      const rail = o.sillM + h * 0.45;
+      const centre = (o.u0 + o.u1) / 2;
+      const mid = rail + (o.headM - rail) / 2;
+      out.push(
+        line("A-ELEV-GLAZ", [o.u0 + f, rail], [o.u1 - f, rail]),
+        line("A-ELEV-GLAZ", [centre, rail], [centre, o.headM - f]),
+        line("A-ELEV-GLAZ", [o.u0 + f, mid], [o.u1 - f, mid])
+      );
     } else if (o.kind === "door") {
       const rail = o.sillM + (o.headM - o.sillM) * 0.38;
       out.push(line("A-ELEV-GLAZ", [o.u0 + f, rail], [o.u1 - f, rail]));
+    }
+    if (o.style === "casement-toplight") {
+      const head = o.headM - f - Math.min(0.45, (o.headM - o.sillM) * 0.28);
+      out.push(line("A-ELEV-GLAZ", [o.u0 + f, head], [o.u1 - f, head]));
     }
     if (o.kind === "door" && !o.plain) {
       const step = mm(150);
@@ -3673,7 +3720,7 @@ ${xref}
     return { results, failures, passed: !failures.length };
   }
   function buildDrawingPack(brief) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r, _s, _t, _u, _v, _w, _x, _y, _z, _A;
     const detail = (_a = brief.detailLevel) != null ? _a : "plain";
     const files = [];
     const parts = [];
@@ -3800,9 +3847,20 @@ ${xref}
       );
       pack.elevations = { sides, sheet: built.sheet };
       parts.push({ prefix: "Elevations", report: built.report });
-      if (brief.extension) {
+      const proposedBlocks = new Set(
+        (_l = brief.proposedIds) != null ? _l : brief.house.blocks ? [] : []
+      );
+      const existingBlocks = (_m = brief.house.blocks) == null ? void 0 : _m.filter(
+        (b) => !proposedBlocks.has(b.id) && b.label !== "PROPOSED"
+      );
+      const somethingIsProposed = !!brief.extension || brief.house.blocks != null && existingBlocks != null && existingBlocks.length < brief.house.blocks.length;
+      if (somethingIsProposed) {
         const existing = buildElevationPack(
-          { ...brief.house, extension: void 0 },
+          {
+            ...brief.house,
+            extension: void 0,
+            blocks: (existingBlocks == null ? void 0 : existingBlocks.length) ? existingBlocks : brief.house.blocks
+          },
           {
             ...brief.info,
             drawingNumber: sheetNumber(brief.info.drawingNumber, "EX"),
@@ -3844,7 +3902,7 @@ ${xref}
       }
     }
     if (brief.type === "plans" || brief.type === "full") {
-      const blocks = ((_l = brief.house.blocks) == null ? void 0 : _l.length) ? brief.house.blocks : [
+      const blocks = ((_n = brief.house.blocks) == null ? void 0 : _n.length) ? brief.house.blocks : [
         {
           id: "house",
           x0: 0,
@@ -3856,9 +3914,9 @@ ${xref}
         ...brief.extension ? [
           {
             id: "extension",
-            x0: (_m = brief.extension.offsetM) != null ? _m : 0,
+            x0: (_o = brief.extension.offsetM) != null ? _o : 0,
             z0: brief.house.depthM,
-            x1: ((_n = brief.extension.offsetM) != null ? _n : 0) + ((_o = brief.extension.widthM) != null ? _o : brief.house.widthM),
+            x1: ((_p = brief.extension.offsetM) != null ? _p : 0) + ((_q = brief.extension.widthM) != null ? _q : brief.house.widthM),
             z1: brief.house.depthM + brief.extension.depthM,
             storeys: 1
           }
@@ -3866,7 +3924,7 @@ ${xref}
       ];
       const dxf = blockPlanDxf({
         blocks,
-        proposedIds: brief.extension ? ["extension"] : [],
+        proposedIds: ((_r = brief.proposedIds) == null ? void 0 : _r.length) ? brief.proposedIds : brief.extension ? ["extension"] : blocks.filter((b) => b.label === "PROPOSED").map((b) => b.id),
         boundary: brief.boundary,
         northDeg: brief.northDeg,
         name: `BLOCK PLAN - ${brief.info.project}`.toUpperCase()
@@ -3918,13 +3976,13 @@ ${xref}
       }
       const sheetDxf = buildPlanSheet(plans, {
         ...brief.info,
-        drawingNumber: (_q = (_p = brief.numbers) == null ? void 0 : _p.plans) != null ? _q : sheetNumber(brief.info.drawingNumber, "FP"),
+        drawingNumber: (_t = (_s = brief.numbers) == null ? void 0 : _s.plans) != null ? _t : sheetNumber(brief.info.drawingNumber, "FP"),
         /*
          * A pack's two sheets are not both "elevations". When the
          * brief names a title it is taken as the elevations' one,
          * since that is what the field is labelled on the page.
          */
-        title: /PLAN/i.test((_r = brief.info.title) != null ? _r : "") ? brief.info.title : "PROPOSED FLOOR PLANS"
+        title: /PLAN/i.test((_u = brief.info.title) != null ? _u : "") ? brief.info.title : "PROPOSED FLOOR PLANS"
       });
       const sheet = {
         dxf: sheetDxf,
@@ -3939,8 +3997,8 @@ ${xref}
     }
     if (brief.only) {
       const wantSides = brief.only.elevations;
-      const wantPlans = (_s = brief.only.plans) == null ? void 0 : _s.map((p) => p.toLowerCase());
-      const wantSheets = (_t = brief.only.sheets) != null ? _t : true;
+      const wantPlans = (_v = brief.only.plans) == null ? void 0 : _v.map((p) => p.toLowerCase());
+      const wantSheets = (_w = brief.only.sheets) != null ? _w : true;
       pack.files = files.filter((f) => {
         if (f.kind === "txt") return true;
         const base = f.name.replace(/\.(dxf|svg)$/, "");
@@ -3976,14 +4034,14 @@ ${xref}
     const sheetDxfs = [];
     if (pack.elevations) sheetDxfs.push(pack.elevations.sheet.dxf);
     if (pack.plans) sheetDxfs.push(pack.plans.sheet.dxf);
-    if (sheetDxfs.length && ((_v = (_u = brief.only) == null ? void 0 : _u.sheets) != null ? _v : true)) {
+    if (sheetDxfs.length && ((_y = (_x = brief.only) == null ? void 0 : _x.sheets) != null ? _y : true)) {
       pack.files.push({
         name: "drawing-pack.pdf",
         kind: "pdf",
         label: `Drawing pack (${sheetDxfs.length} sheet${sheetDxfs.length > 1 ? "s" : ""})`,
         body: dxfToPdf(sheetDxfs, {
-          paper: (_w = brief.info.paper) != null ? _w : "A3",
-          title: `${brief.info.project} \u2014 ${(_x = brief.info.drawingNumber) != null ? _x : ""}`.trim()
+          paper: (_z = brief.info.paper) != null ? _z : "A3",
+          title: `${brief.info.project} \u2014 ${(_A = brief.info.drawingNumber) != null ? _A : ""}`.trim()
         })
       });
     }

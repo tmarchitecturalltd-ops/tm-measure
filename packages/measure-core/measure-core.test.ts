@@ -9365,3 +9365,92 @@ test("an opening with no style is drawn as it always was", () => {
   });
   assert.ok(before.rows.length > 0);
 });
+
+/* ───────────────────────── A staircase has to be photographed ──────
+ *
+ * The scan refuses to measure a flight, so the photograph is the only
+ * record of what it looks like. These assert the rule fires, fires per
+ * flight, and does not fire once the picture is there.
+ */
+test("a staircase with no photo stops the survey", () => {
+  const room: any = {
+    id: "r1",
+    name: "Hall",
+    measuredByScan: true,
+    ceilingHeightM: "2.4",
+    wallLengthsM: [],
+    doors: [],
+    windows: [],
+    photos: [],
+    stairs: [{ id: "s1", widthM: "0.9", direction: "up" }],
+  };
+  const issues = validateRoom(room, 0);
+  const stairIssues = issues.filter((i) => i.path.includes("stairs"));
+  assert.equal(stairIssues.length, 1, "one flight, one complaint");
+  assert.match(stairIssues[0].message, /[Pp]hotograph the stairs/);
+});
+
+test("the rule survives a scanned room, unlike the room photo rule", () => {
+  // A scanned room is excused its own reference photo, because the
+  // scan is the evidence. A staircase is not, because the scan says
+  // nothing about it. If this ever starts passing by accident, the
+  // stairs rule has been folded into the room rule.
+  const room: any = {
+    id: "r1",
+    name: "Hall",
+    measuredByScan: true,
+    ceilingHeightM: "2.4",
+    wallLengthsM: [],
+    doors: [],
+    windows: [],
+    photos: [],
+    stairs: [{ id: "s1", widthM: "0.9", direction: "up" }],
+  };
+  const issues = validateRoom(room, 0);
+  assert.equal(
+    issues.some((i) => i.path.endsWith("-photos") && !i.path.includes("stairs")),
+    false,
+    "the scanned room is still excused its own photo",
+  );
+  assert.equal(issues.some((i) => i.path.includes("stairs")), true);
+});
+
+test("two flights in one room are asked for separately", () => {
+  const room: any = {
+    id: "r1",
+    name: "Hall",
+    measuredByScan: true,
+    ceilingHeightM: "2.4",
+    wallLengthsM: [],
+    doors: [],
+    windows: [],
+    photos: [],
+    stairs: [
+      { id: "s1", widthM: "0.9", direction: "up", photos: [{ id: "p", uri: "x", name: "a.jpg" }] },
+      { id: "s2", widthM: "0.8", direction: "down" },
+    ],
+  };
+  const issues = validateRoom(room, 0).filter((i) => i.path.includes("stairs"));
+  assert.equal(issues.length, 1, "only the unphotographed flight complains");
+  assert.match(issues[0].message, /flight 2 of 2/);
+});
+
+test("a photographed staircase passes", () => {
+  const room: any = {
+    id: "r1",
+    name: "Hall",
+    measuredByScan: true,
+    ceilingHeightM: "2.4",
+    wallLengthsM: [],
+    doors: [],
+    windows: [],
+    photos: [],
+    stairs: [
+      { id: "s1", widthM: "0.9", direction: "up", photos: [{ id: "p", uri: "x", name: "a.jpg" }] },
+    ],
+  };
+  assert.equal(
+    validateRoom(room, 0).some((i) => i.path.includes("stairs")),
+    false,
+  );
+});

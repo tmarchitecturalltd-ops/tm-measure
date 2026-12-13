@@ -682,6 +682,59 @@ export default function FloorPlanEditor({
   }, [selectedThing, selected, rooms, onRoomChange, onPlacementChange, placementFor]);
 
   /**
+   * The selected flight, when the selection is a staircase.
+   *
+   * Pulled out because three separate pieces of the toolbar need it:
+   * whether to show the camera at all, whether to warn that nothing
+   * has been taken, and what to append to.
+   */
+  const selectedStairs = useMemo(() => {
+    if (selectedThing?.kind !== "stairs") return null;
+    const room = rooms.find((r) => r.id === selectedThing.roomId);
+    return (room?.stairs ?? []).find((st) => st.id === selected) ?? null;
+  }, [selectedThing, selected, rooms]);
+
+  /**
+   * Attach photographs to the selected flight.
+   *
+   * The staircase is the one item on a survey that is never measured
+   * by the phone: the scan refuses to propose one, and the plan
+   * records only where it is and which way it runs. Everything else
+   * about it -- the going, the rise, whether the treads taper at the
+   * turn, what the handrail does, what is underneath -- is read off a
+   * photograph afterwards by whoever draws it.
+   *
+   * So the picture is attached to the flight rather than dropped into
+   * the room's album. In the album it is one of a dozen, indexed by
+   * nothing, and no part of the survey notices when it was never
+   * taken at all.
+   */
+  const addStairsPhotos = useCallback(
+    (files: FileList | null) => {
+      const t = selectedThing;
+      if (!t || t.kind !== "stairs" || !onRoomChange || !files?.length) return;
+      const room = rooms.find((r) => r.id === t.roomId);
+      if (!room) return;
+      const added = Array.from(files)
+        .filter((f) => f.type.startsWith("image/"))
+        .map((file) => ({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          uri: URL.createObjectURL(file),
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+        }));
+      if (!added.length) return;
+      onRoomChange(room.id, {
+        stairs: (room.stairs ?? []).map((st) =>
+          st.id === selected ? { ...st, photos: [...(st.photos ?? []), ...added] } : st,
+        ),
+      });
+    },
+    [selectedThing, selected, rooms, onRoomChange],
+  );
+
+  /**
    * Pointer → room-local metres.
    *
    * Uses the CTM of the element the handler is bound to, which sits
@@ -1818,6 +1871,47 @@ export default function FloorPlanEditor({
           >
             Add feature
           </button>
+        )}
+
+        {/* A photograph of the flight that is selected.
+            Sits beside the bin because both act on the thing the
+            customer last touched, and because the moment a staircase
+            has just been placed is the moment they are standing in
+            front of it. The count is shown rather than a tick: "none
+            yet" is the state worth seeing, and it is the only state
+            the drawing cannot work around. */}
+        {onRoomChange && selectedThing?.kind === "stairs" && (
+          <label
+            style={{ minHeight: 40 }}
+            className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 font-semibold ${
+              (selectedStairs?.photos?.length ?? 0) > 0
+                ? "border-[#b89650] text-[#7a6128]"
+                : "border-[#a33] text-[#a33]"
+            }`}
+          >
+            <span
+              className="material-symbols-outlined"
+              style={{ fontSize: "18px" }}
+              aria-hidden
+            >
+              photo_camera
+            </span>
+            {(selectedStairs?.photos?.length ?? 0) > 0
+              ? `${selectedStairs?.photos?.length} photo${
+                  selectedStairs?.photos?.length === 1 ? "" : "s"
+                }`
+              : "Photo of the stairs"}
+            <input
+              type="file"
+              accept="image/*,image/jpeg,image/png,image/heic,image/heif,image/webp"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                addStairsPhotos(e.target.files);
+                e.currentTarget.value = "";
+              }}
+            />
+          </label>
         )}
 
         {/* Delete whatever is selected.

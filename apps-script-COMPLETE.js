@@ -503,6 +503,7 @@ function uploadPhotos_(payload, submissionId) {
   let hasData = forceFolder === true || rooms.some(function (r) {
     if (anyWithData(r.photos)) return true;
     if (anyWithData(r.voiceMemos)) return true;
+    if ((r.stairs || []).some(function (st) { return anyWithData(st.photos); })) return true;
     return (r.walls || []).some(function (w) { return anyWithData(w.photos); });
   });
   if (!hasData) {
@@ -614,6 +615,22 @@ function uploadPhotos_(payload, submissionId) {
     (room.walls || []).forEach(function (wall, wi) {
       (wall.photos || []).forEach(function (photo, pi) {
         uploadPhoto(photo, 'room-' + (ri + 1) + '-wall-' + (wi + 1) + '-photo-' + (pi + 1));
+      });
+    });
+    /*
+     * Photographs of a staircase.
+     *
+     * The app attaches these to the flight, not to the room, because
+     * the flight is what they are evidence of -- the scan refuses to
+     * measure a staircase, so the going, the rise, the turn and what
+     * sits underneath are all read off these afterwards. Nothing here
+     * consumed them, which would have left them stuck in the payload
+     * and counted against safeRaw_'s cap, exactly as the voice memos
+     * below once were.
+     */
+    (room.stairs || []).forEach(function (st, si) {
+      (st.photos || []).forEach(function (photo, pi) {
+        uploadPhoto(photo, 'room-' + (ri + 1) + '-stairs-' + (si + 1) + '-photo-' + (pi + 1));
       });
     });
     // Voice memos were never uploaded. The app base64s them into the

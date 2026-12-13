@@ -249,6 +249,22 @@ export type RoomStairs = {
   winders?: boolean;
   /** Winders, half-landing, spiral, cupboard beneath, and so on. */
   notes?: string;
+  /**
+   * Photographs of this flight.
+   *
+   * Kept on the staircase rather than pooled with the room's photos
+   * because the drawing is made from them. A staircase is the one
+   * item the scan refuses to measure, so every figure about it --
+   * the going, the rise, whether the treads taper, what the handrail
+   * does, what is underneath -- is read off a picture afterwards.
+   * A photograph sitting in a room's general album cannot be found
+   * again by whoever is drawing the flight, and will not be missed
+   * if it was never taken.
+   *
+   * Same shape as RoomPhoto so the upload pipeline treats them
+   * alike; nothing in the uploader needs to know the difference.
+   */
+  photos?: RoomPhoto[];
 };
 
 export type RoomShape = "rectangle" | "l-shape" | "custom";
