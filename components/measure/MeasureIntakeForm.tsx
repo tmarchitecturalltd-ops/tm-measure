@@ -609,24 +609,6 @@ export default function MeasureIntakeForm() {
    */
   const lastExitRef = useRef<{ roomId: string; doorId: string } | null>(null);
   /**
-   * Staircases the sensor found, waiting to be confirmed.
-   *
-   * Held here rather than written into the room, which is the
-   * whole point. RoomPlan measures a flight better than anybody
-   * dragging one onto a plan -- width, position and bearing, all
-   * from the sensor -- and the objection to using it was never the
-   * measurement. It was that a staircase nobody vouched for would
-   * appear on a drawing a builder prices from, with nothing about
-   * it saying it was the app's idea.
-   *
-   * So the sensor proposes and the customer decides, on the review
-   * screen, while they are still in the house. Accepted, the
-   * geometry is the sensor's. Declined, it never existed.
-   */
-  const [stairsProposals, setStairsProposals] = useState<
-    Record<string, RoomStairs[]>
-  >({});
-  /**
    * Floor-plan placements keyed by roomId. Kept in the form (not inside
    * each RoomDraft) so the FloorPlanEditor can edit positions without
    * racing against measurement-field edits on the Rooms step. Merged
@@ -1115,7 +1097,7 @@ export default function MeasureIntakeForm() {
           scannedOpening(w, sr.walls, newId(), sr.floorPolygonM),
         ),
         // Stairs are proposed on the review screen, not written
-        // here. See stairsProposals.
+        // here. A staircase is placed on the floor plan.
         irregularNotes: "",
         notes: stamp,
         /*
@@ -1505,7 +1487,7 @@ export default function MeasureIntakeForm() {
                     scannedOpening(w, sr.walls, newId(), sensorOutline),
                   ),
                   // Stairs are proposed, not written. See
-                  // stairsProposals and scannedStairs.
+                  // the stairs prompt in FloorPlanEditor.
                   // "custom" only when a polygon is actually kept —
                   // a custom-shaped room with no polygon falls through
                   // to a rectangle anyway, but says otherwise on screen.
@@ -7068,28 +7050,8 @@ export default function MeasureIntakeForm() {
       {scanReviewIds.length > 0 && (
         <ScanResultFilter
           rooms={rooms.filter((r) => scanReviewIds.includes(r.id))}
-          stairsProposals={stairsProposals}
           onBack={() => setScanReviewIds([])}
-          onConfirm={(keepIds, keepStairIds) => {
-            /*
-             * The staircases that survived the question.
-             *
-             * Written into their rooms now, with the sensor's own
-             * width and position, because the customer has just
-             * said they are there. The ones they declined are
-             * dropped and never existed. See stairsProposals.
-             */
-            setRooms((prev) =>
-              prev.map((r) => {
-                const proposed = (stairsProposals[r.id] ?? []).filter((st) =>
-                  keepStairIds.includes(st.id),
-                );
-                if (!proposed.length) return r;
-                return { ...r, stairs: [...(r.stairs ?? []), ...proposed] };
-              }),
-            );
-            setStairsProposals({});
-
+          onConfirm={(keepIds) => {
             const drop = scanReviewIds.filter((id) => !keepIds.includes(id));
             if (drop.length) {
               setRooms((prev) => prev.filter((r) => !drop.includes(r.id)));
