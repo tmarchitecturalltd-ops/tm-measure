@@ -42,6 +42,11 @@ const TOOLS = [
     body: "Every survey that has come in. Open one to check it and approve.",
   },
   {
+    href: "/architect/drop",
+    title: "Drop a drawing in",
+    body: "A client's PDF goes in, a full pack comes out. Shown here, nothing to open elsewhere.",
+  },
+  {
     href: "/architect/import",
     title: "Import a plan",
     body: "A client's PDF from email, read as walls and rooms.",

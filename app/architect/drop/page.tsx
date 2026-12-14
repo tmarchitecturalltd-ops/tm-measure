@@ -1,0 +1,478 @@
+"use client";
+
+/**
+ * Drop a client's drawing in, get a pack out.
+ *
+ * ── Why this page exists ────────────────────────────────────
+ *
+ * The pieces were all here and none of them were joined up. To
+ * get a pack out of a client's PDF you had to go to Import,
+ * trace it, hand the footprint to Drawings, fill in the house
+ * again, press Draw, then take the DXFs somewhere else to look
+ * at them. Six steps and two pages for what is one intention:
+ * here is their drawing, give me mine.
+ *
+ * So this is the same engine with the ceremony removed. Drop
+ * the file, it traces, it draws, and every sheet is rendered
+ * here as a picture rather than handed over as a file you
+ * cannot open. The DXFs are still DXFs -- the viewer is a
+ * rendering of the same bytes that download, not a second
+ * drawing that could disagree with them.
+ *
+ * What it does NOT do is invent what it cannot read. A
+ * photograph has no scale and a brochure has no dimensions; a
+ * pack built from either would be a guess wearing a title
+ * block. Those are reported as unusable, with what is missing
+ * named, rather than quietly drawn at the practice defaults.
+ */
+
+import Link from "next/link";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { readPdfPages } from "@/lib/readPdfPages";
+import {
+  blocksFromRooms,
+  blocksFromWalls,
+  buildDrawingPack,
+  calibrateScale,
+  detectOpenings,
+  detectWalls,
+  detectWallsInPaths,
+  dxfToSvg,
+  faceOpeningsFromPlan,
+  frontFaceFromPlan,
+  largestPrintedDimensionM,
+  looksLikeABuilding,
+  roomsFromWalls,
+  splitPlansByGap,
+  turnFootprint,
+  wallsToMetres,
+  type DrawingBrief,
+  type DrawingPack,
+  type Calibration,
+  type MassBlock,
+  type PdfPage,
+} from "@tm-designs/measure-core";
+
+type Dropped = {
+  name: string;
+  /** Why we cannot use it, when we cannot. */
+  problem?: string;
+  pages?: number;
+  scale?: { perMetre: number; source: string };
+  blocks?: MassBlock[];
+  sizeM?: { widthM: number; depthM: number };
+  /** What the plan said about which way it faces, if anything. */
+  facing?: string | null;
+  faceOpenings?: Record<string, ReturnType<typeof faceOpeningsFromPlan>>;
+};
+
+const BYTES_PER_MB = 1024 * 1024;
+
+export default function DropPage() {
+  const [files, setFiles] = useState<Dropped[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [pack, setPack] = useState<DrawingPack | null>(null);
+  const [shown, setShown] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [detail, setDetail] = useState<"plain" | "modern" | "detailed">("plain");
+  const [project, setProject] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  /**
+   * Read one file as far as it will go.
+   *
+   * Each failure is recorded against the file rather than
+   * thrown, because dropping four files and being told only
+   * that "something went wrong" is the version of this that
+   * wastes an afternoon.
+   */
+  const read = useCallback(async (file: File): Promise<Dropped> => {
+    const base: Dropped = { name: file.name };
+    if (!/\.pdf$/i.test(file.name)) {
+      return {
+        ...base,
+        problem: /\.(jpe?g|png|heic|heif|webp)$/i.test(file.name)
+          ? "A photograph has no scale, so nothing can be measured from it. A PDF of the plan, or the dimensions typed in, is what this needs."
+          : "Only PDF plans can be traced.",
+      };
+    }
+    if (file.size > 40 * BYTES_PER_MB) {
+      return { ...base, problem: "Over 40 MB — too large to read in a browser." };
+    }
+
+    let pages: PdfPage[];
+    try {
+      pages = await readPdfPages(new Uint8Array(await file.arrayBuffer()));
+    } catch {
+      return { ...base, problem: "Could not be opened as a PDF." };
+    }
+    if (!pages.length) return { ...base, problem: "No pages in the file." };
+
+    /*
+     * The busiest sheet, not the first.
+     *
+     * A client's set leads with a cover and a location plan, so
+     * taking page one reliably traces a title block. The sheet
+     * with the most walls on it is the plan.
+     */
+    let best:
+      | { page: PdfPage; walls: ReturnType<typeof detectWalls>; cal: Calibration }
+      | null = null;
+    for (const page of pages) {
+      const cal = calibrateScale(page);
+      if (!cal?.ptPerM) continue;
+      const paths = detectWallsInPaths(page, cal.ptPerM);
+      const walls = paths.length ? paths : detectWalls(page, cal.ptPerM);
+      if (!best || walls.length > best.walls.length) best = { page, walls, cal };
+    }
+    if (!best) {
+      return {
+        ...base,
+        pages: pages.length,
+        problem:
+          "No scale could be read. The sheet states no scale and carries no dimensions to infer one from.",
+      };
+    }
+
+    const ptPerM = best.cal.ptPerM;
+    const metres = wallsToMetres(best.walls, ptPerM);
+    const clusters = splitPlansByGap(metres);
+    const group = clusters.length ? clusters[0] : metres;
+    const rooms = roomsFromWalls(group);
+    const blocks = rooms.length
+      ? blocksFromRooms(rooms)
+      : blocksFromWalls(group);
+
+    if (!blocks.length) {
+      return { ...base, pages: pages.length, problem: "No closed footprint could be found." };
+    }
+    /* looksLikeABuilding returns the complaint, or null when it
+     * is happy -- so a truthy result is the refusal. */
+    const complaint = looksLikeABuilding(
+      blocks,
+      largestPrintedDimensionM(best.page.texts),
+    );
+    if (complaint) {
+      return { ...base, pages: pages.length, problem: `The traced shape does not read as a building: ${complaint}.` };
+    }
+
+    const inMetres = (t: { at: { x: number; y: number }; value: string }) => ({
+      at: { x: t.at.x / ptPerM, z: -t.at.y / ptPerM },
+      value: t.value,
+    });
+    const guess = frontFaceFromPlan(blocks, best.page.texts.map(inMetres));
+    let turned = blocks;
+    for (let i = 0; i < (guess.confident ? guess.turns : 0) % 4; i += 1) {
+      turned = turnFootprint(turned);
+    }
+
+    /* Where the windows actually are. The plan has their
+     * positions and widths; it has no heights, because a plan is
+     * a horizontal cut and a sill is not in it. */
+    const gaps = detectOpenings(group);
+    const planOpenings = gaps.map((g) => {
+      const r = (g.angleDeg * Math.PI) / 180;
+      const hx = (Math.cos(r) * g.widthM) / 2;
+      const hz = (Math.sin(r) * g.widthM) / 2;
+      return {
+        a: { x: g.at.x - hx, z: g.at.z - hz },
+        b: { x: g.at.x + hx, z: g.at.z + hz },
+        kind: g.kind,
+      };
+    });
+    const faceOpenings: Record<string, ReturnType<typeof faceOpeningsFromPlan>> = {};
+    for (const side of ["front", "rear", "left", "right"] as const) {
+      const found = faceOpeningsFromPlan(turned, planOpenings, side, {
+        floor: 0,
+        fflM: 0.4,
+      });
+      if (found.length) faceOpenings[side] = found;
+    }
+
+    const x1 = Math.max(...turned.map((b) => b.x1));
+    const z1 = Math.max(...turned.map((b) => b.z1));
+    const x0 = Math.min(...turned.map((b) => b.x0));
+    const z0 = Math.min(...turned.map((b) => b.z0));
+
+    return {
+      ...base,
+      pages: pages.length,
+      scale: { perMetre: ptPerM, source: best.cal.source ?? "measured" },
+      blocks: turned,
+      sizeM: { widthM: x1 - x0, depthM: z1 - z0 },
+      facing: guess.confident ? guess.because : null,
+      faceOpenings: Object.keys(faceOpenings).length ? faceOpenings : undefined,
+    };
+  }, []);
+
+  const take = useCallback(
+    async (list: FileList | null) => {
+      if (!list?.length) return;
+      setPack(null);
+      const out: Dropped[] = [];
+      for (const f of Array.from(list)) {
+        setBusy(`Reading ${f.name}…`);
+        out.push(await read(f));
+      }
+      setBusy(null);
+      setFiles((prev) => [...prev, ...out]);
+    },
+    [read],
+  );
+
+  const usable = useMemo(() => files.filter((f) => f.blocks?.length), [files]);
+
+  const draw = useCallback(() => {
+    const source = usable[0];
+    if (!source?.blocks || !source.sizeM) return;
+    setBusy("Drawing…");
+    try {
+      const brief: DrawingBrief = {
+        type: "full",
+        detailLevel: detail,
+        house: {
+          widthM: source.sizeM.widthM,
+          depthM: source.sizeM.depthM,
+          storeys: 2,
+          storeyHeightM: 2.5,
+          pitchDeg: 35,
+          roof: "gable",
+          frontFaces: "S",
+          blocks: source.blocks,
+          faceOpenings: source.faceOpenings,
+        },
+        info: {
+          project: project.trim() || source.name.replace(/\.pdf$/i, ""),
+          /* Traced, so the sizes are the drawing's, not ours.
+           * Storey height and pitch are still assumed, and the
+           * sheet says so through the usual stamp. */
+          date: new Date().toISOString().slice(0, 10),
+        },
+      };
+      setPack(buildDrawingPack(brief));
+      setShown(null);
+      setZoom(1);
+    } finally {
+      setBusy(null);
+    }
+  }, [usable, detail, project]);
+
+  const drawings = useMemo(
+    () => (pack?.files ?? []).filter((f) => f.name.endsWith(".dxf")),
+    [pack],
+  );
+  const current = useMemo(
+    () => drawings.find((d) => d.name === shown) ?? drawings[0],
+    [drawings, shown],
+  );
+  const svg = useMemo(() => {
+    if (!current) return "";
+    try {
+      return dxfToSvg(current.body);
+    } catch {
+      return "";
+    }
+  }, [current]);
+
+  const download = useCallback((name: string, text: string) => {
+    const blob = new Blob([text], { type: "application/dxf" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  return (
+    <main className="mx-auto max-w-5xl px-5 py-8">
+      <Link href="/" className="text-sm font-bold uppercase tracking-widest text-[#7a6128]">
+        ← Home
+      </Link>
+      <h1 className="mt-3 font-serif text-4xl">Drop a drawing in</h1>
+      <p className="mt-2 max-w-2xl text-on-surface-variant">
+        A client&rsquo;s PDF plan goes in; elevations, floor plans, a block
+        plan and the sheets come out. Every drawing is shown here, so there
+        is nothing to open elsewhere.
+      </p>
+
+      <div
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          void take(e.dataTransfer.files);
+        }}
+        onClick={() => inputRef.current?.click()}
+        className="mt-6 cursor-pointer rounded-2xl border-2 border-dashed border-[#b89650] bg-[#faf7f0] px-6 py-12 text-center"
+      >
+        <p className="font-bold uppercase tracking-widest text-[#7a6128]">
+          Drop PDFs here
+        </p>
+        <p className="mt-1 text-sm text-on-surface-variant">or tap to choose</p>
+        <input
+          ref={inputRef}
+          type="file"
+          accept="application/pdf,.pdf"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            void take(e.target.files);
+            e.currentTarget.value = "";
+          }}
+        />
+      </div>
+
+      {busy && <p className="mt-4 text-sm font-semibold text-[#7a6128]">{busy}</p>}
+
+      {files.length > 0 && (
+        <ul className="mt-6 space-y-3">
+          {files.map((f, i) => (
+            <li
+              key={`${f.name}-${i}`}
+              className={`rounded-xl border px-4 py-3 ${
+                f.blocks?.length ? "border-[#b89650]" : "border-[#a33]"
+              }`}
+            >
+              <p className="font-bold">{f.name}</p>
+              {f.problem ? (
+                <p className="mt-1 text-sm text-[#a33]">{f.problem}</p>
+              ) : (
+                <p className="mt-1 text-sm text-on-surface-variant">
+                  {f.pages} page{f.pages === 1 ? "" : "s"} ·{" "}
+                  {f.sizeM &&
+                    `${f.sizeM.widthM.toFixed(1)} × ${f.sizeM.depthM.toFixed(1)} m`}{" "}
+                  · {f.blocks?.length} block{f.blocks?.length === 1 ? "" : "s"} ·
+                  scale {f.scale?.source === "stated" ? "read off the sheet" : "inferred from dimensions"}
+                  {f.facing ? ` · front: ${f.facing}` : " · front not stated on the plan"}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {usable.length > 0 && (
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-sm">
+            <span className="font-bold uppercase tracking-widest text-on-surface-variant">
+              Project
+            </span>
+            <input
+              value={project}
+              onChange={(e) => setProject(e.target.value)}
+              placeholder="Site address"
+              className="rounded-full border border-[#b89650] px-3 py-2"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <span className="font-bold uppercase tracking-widest text-on-surface-variant">
+              Detail
+            </span>
+            <select
+              value={detail}
+              onChange={(e) => setDetail(e.target.value as typeof detail)}
+              className="rounded-full border border-[#b89650] px-3 py-2"
+            >
+              <option value="plain">Plain</option>
+              <option value="modern">Modern</option>
+              <option value="detailed">Detailed</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={draw}
+            className="rounded-full bg-[#b89650] px-6 py-3 text-sm font-bold uppercase tracking-widest text-white"
+          >
+            Draw the pack
+          </button>
+        </div>
+      )}
+
+      {pack && (
+        <section className="mt-8">
+          <h2 className="font-serif text-2xl">
+            {pack.files.length} files ·{" "}
+            <span className={pack.report.passed ? "text-[#2a7]" : "text-[#a33]"}>
+              {pack.report.passed
+                ? "all checks passed"
+                : `${pack.report.failures.length} check${
+                    pack.report.failures.length === 1 ? "" : "s"
+                  } failed`}
+            </span>
+          </h2>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {drawings.map((d) => (
+              <button
+                key={d.name}
+                type="button"
+                onClick={() => {
+                  setShown(d.name);
+                  setZoom(1);
+                }}
+                className={`rounded-full border px-3 py-2 text-xs font-semibold ${
+                  current?.name === d.name
+                    ? "border-[#b89650] bg-[#b89650] text-white"
+                    : "border-[#b89650] text-[#7a6128]"
+                }`}
+              >
+                {d.name.replace(/\.dxf$/, "")}
+              </button>
+            ))}
+          </div>
+
+          {current && (
+            <>
+              <div className="mt-4 flex items-center gap-3 text-sm">
+                <span className="font-bold uppercase tracking-widest text-on-surface-variant">
+                  Zoom
+                </span>
+                <input
+                  type="range"
+                  min={0.25}
+                  max={4}
+                  step={0.05}
+                  value={zoom}
+                  onChange={(e) => setZoom(Number(e.target.value))}
+                  className="w-48"
+                />
+                <span>{zoom.toFixed(2)}×</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    download(
+                      current.name,
+                      current.body,
+                    )
+                  }
+                  className="ml-auto rounded-full border border-[#b89650] px-3 py-2 font-semibold text-[#7a6128]"
+                >
+                  Download .dxf
+                </button>
+              </div>
+              {/* The same bytes that download, rendered. A viewer
+                  that drew from anything else could show a drawing
+                  the file does not contain. */}
+              <div
+                className="tm-drawing mt-3 overflow-auto rounded-xl border border-outline-variant/30 bg-white p-3"
+                style={{ height: "72vh" }}
+              >
+                <div style={{ width: `${zoom * 100}%` }}
+                  dangerouslySetInnerHTML={{ __html: svg }}
+                />
+              </div>
+            </>
+          )}
+
+          {!pack.report.passed && (
+            <ul className="mt-4 space-y-1 text-sm text-[#a33]">
+              {pack.report.failures.map((f, i) => (
+                <li key={i}>{typeof f === "string" ? f : JSON.stringify(f)}</li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
+    </main>
+  );
+}
