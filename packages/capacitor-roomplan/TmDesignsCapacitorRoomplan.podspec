@@ -11,7 +11,11 @@ Pod::Spec.new do |s|
   s.author = { 'TM Architectural Designs' => 'inquiries@tmdesignsltd.com' }
   s.source = { :git => 'https://tm-architectural.co.uk/capacitor-roomplan.git', :tag => s.version.to_s }
   s.source_files = 'ios/Plugin/**/*.{swift,h,m}'
-  s.ios.deployment_target = '14.0'
+  # 15.0, not 14.0. Xcode 27 dropped iOS 14 outright -- "the range of
+  # supported deployment target versions is 15.0 to 27.2.x" -- so a pod
+  # asking for 14.0 fails the archive rather than merely warning. The
+  # app itself has targeted 15.0 all along; only the pods lagged.
+  s.ios.deployment_target = '15.0'
   s.dependency 'Capacitor'
   s.swift_versions = ['5.1']
   # RoomPlan is only linked at runtime behind #if canImport(RoomPlan) +
