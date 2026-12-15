@@ -88,12 +88,32 @@ export default function DropPage() {
    */
   const read = useCallback(async (file: File): Promise<Dropped> => {
     const base: Dropped = { name: file.name };
-    if (!/\.pdf$/i.test(file.name)) {
+    /*
+     * A shortcut is not the file it points at.
+     *
+     * Dragging an attachment out of Gmail's preview hands the
+     * browser a .url shortcut -- named after the PDF, 1 kB, and
+     * containing a link. The first version called that "only PDF
+     * plans can be traced", which is true and useless: the name
+     * on the card ends in .pdf, so the customer is told their PDF
+     * is not a PDF. Say what actually arrived.
+     */
+    if (/\.(url|webloc|lnk|desktop)$/i.test(file.name)) {
       return {
         ...base,
-        problem: /\.(jpe?g|png|heic|heif|webp)$/i.test(file.name)
+        problem:
+          "That is a shortcut, not the file. Dragging straight out of Gmail or Drive gives a link to the attachment rather than the attachment. Download the PDF first, then drop it here.",
+      };
+    }
+    /* By what it is, then by what it is called. A PDF saved
+     * without an extension is still a PDF, and the browser knows. */
+    const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    if (!isPdf) {
+      return {
+        ...base,
+        problem: /\.(jpe?g|png|heic|heif|webp)$/i.test(file.name) || file.type.startsWith("image/")
           ? "A photograph has no scale, so nothing can be measured from it. A PDF of the plan, or the dimensions typed in, is what this needs."
-          : "Only PDF plans can be traced.",
+          : `Not a PDF${file.type ? ` — the browser reads it as ${file.type}` : ""}.`,
       };
     }
     if (file.size > 40 * BYTES_PER_MB) {
@@ -136,8 +156,24 @@ export default function DropPage() {
 
     const ptPerM = best.cal.ptPerM;
     const metres = wallsToMetres(best.walls, ptPerM);
+    /*
+     * The biggest group of walls, not the first one found.
+     *
+     * splitPlansByGap returns the drawing's separate plans in no
+     * particular order, so taking [0] took whatever happened to
+     * come out first -- a title-block rule, a north point, a
+     * scale bar. That is how a real floor plan and an elevations
+     * sheet both came back as the same 4.0 by 1.0 m: neither
+     * answer was the building, both were debris.
+     *
+     * largestCluster is what Import has always used. The two
+     * pages are looking at the same PDFs; they should not be
+     * reading them differently.
+     */
     const clusters = splitPlansByGap(metres);
-    const group = clusters.length ? clusters[0] : metres;
+    const group = clusters.length
+      ? clusters.reduce((best, c) => (c.length > best.length ? c : best), clusters[0])
+      : metres;
     const rooms = roomsFromWalls(group);
     const blocks = rooms.length
       ? blocksFromRooms(rooms)
@@ -153,7 +189,19 @@ export default function DropPage() {
       largestPrintedDimensionM(best.page.texts),
     );
     if (complaint) {
-      return { ...base, pages: pages.length, problem: `The traced shape does not read as a building: ${complaint}.` };
+      /* Name the numbers. "Not a building" with no figures tells
+       * nobody which of the three things went wrong -- the sheet,
+       * the scale, or the walls -- and all three look identical
+       * from the outside. */
+      return {
+        ...base,
+        pages: pages.length,
+        problem:
+          `The traced shape does not read as a building: ${complaint}. ` +
+          `${best.walls.length} wall${best.walls.length === 1 ? "" : "s"} found on the busiest of ${pages.length} sheet${pages.length === 1 ? "" : "s"}, ` +
+          `in ${clusters.length} group${clusters.length === 1 ? "" : "s"}, at 1:${Math.round(best.cal.nearestScale)}. ` +
+          `If this is an elevations or section sheet, that is expected — the footprint comes from a floor plan.`,
+      };
     }
 
     const inMetres = (t: { at: { x: number; y: number }; value: string }) => ({
