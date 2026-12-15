@@ -4197,7 +4197,13 @@ test("the layer table carries the lineweight hierarchy", () => {
   assert.ok(weight("A-ELEV-GLAZ") > weight("A-ELEV-HATCH"));
 });
 
-test("the ground line runs past the building both sides", () => {
+test("the ground line stops where the building stops", () => {
+  /* It used to run 1.5 m past each corner, which is the
+   * convention and is wrong on these sheets: the wall, the verge
+   * and the ground all end at different x, and the eye takes the
+   * longest of them for the edge of the building. Charlie read
+   * the overhang as the floor sticking out, which is exactly what
+   * it looked like. */
   const { rows } = buildElevationView(SPEC);
   let leftMost = Infinity;
   let rightMost = -Infinity;
@@ -4213,8 +4219,11 @@ test("the ground line runs past the building both sides", () => {
       rightMost = Math.max(rightMost, x);
     }
   }
-  assert.ok(leftMost <= -1500, `ground line starts at ${leftMost}, wanted <= -1500`);
-  assert.ok(rightMost >= 9500, `ground line ends at ${rightMost}, wanted >= 9500`);
+  assert.ok(leftMost >= -1, `ground line starts at ${leftMost}, wanted 0`);
+  assert.ok(
+    rightMost <= SPEC.widthM * 1000 + 1,
+    `ground line ends at ${rightMost}, wanted the building width`,
+  );
 });
 
 test("every level the officer looks for is marked with its figure", () => {
@@ -5047,48 +5056,29 @@ test("window heads keep clear of the eaves", () => {
   }
 });
 
-test("a downpipe cannot be mistaken for the corner of the wall", () => {
+test("no downpipes are drawn", () => {
+  /* They were notation, not geometry: a full-height vertical a
+   * few hundred millimetres off the corner, which on a plain
+   * elevation reads the same as a corner, an expansion joint or a
+   * change of material. On a gable end it was the busiest thing
+   * on the sheet. The gutter stays -- that is what makes an eaves
+   * read as an eaves. */
   const specs = elevationSpecs(HOUSE);
   for (const side of ELEVATION_SIDES) {
     const spec = specs[side];
     const rows = buildElevationView(spec).rows;
-    const serv = rows.filter((r) => r.includes("A-ELEV-SERV"));
-
+    /* Looks for a vertical where a downpipe would be, rather than
+     * for the layer: the soil vent pipe and the flue share it and
+     * are a different question. */
     for (const x of spec.rwpAt ?? []) {
-      // Clear of the corner it runs beside.
-      const corner = Math.min(x, Math.abs(spec.widthM - x));
-      assert.ok(corner >= 0.45, `${side}: a pipe ${corner.toFixed(2)} off the corner`);
-    }
-    // Brackets and a shoe: horizontals and diagonals, which a wall
-    // line never has.
-    const horizontals = serv.filter((r) => {
-      const p = r.split("\n");
-      return (
-        r.startsWith("0\nLINE") &&
-        Math.abs(Number(p[p.indexOf("20") + 1]) - Number(p[p.indexOf("21") + 1])) < 1 &&
-        Math.abs(Number(p[p.indexOf("10") + 1]) - Number(p[p.indexOf("11") + 1])) > 10
-      );
-    });
-    assert.ok(horizontals.length >= 3, `${side}: only ${horizontals.length} bracket lines`);
-
-    /*
-     * The downpipe stops short of the ground rather than meeting
-     * it like a wall does. The soil stack is a different case and
-     * is excluded: that one really does go into the drain.
-     */
-    for (const x of spec.rwpAt ?? []) {
-      const near = serv.filter((r) => {
-        const p = r.split("\n");
-        const px = Number(p[p.indexOf("10") + 1]) / 1000;
-        return Math.abs(px - x) < 0.3;
+      const atPipe = rows.filter((r) => {
+        if (!r.includes("A-ELEV-SERV")) return false;
+        const parts = r.split("\n");
+        const x1 = Number(parts[parts.indexOf("10") + 1]);
+        const x2 = Number(parts[parts.indexOf("11") + 1]);
+        return Math.abs(x1 - x * 1000) < 150 && Math.abs(x2 - x * 1000) < 150;
       });
-      const lowest = Math.min(
-        ...near.flatMap((r) => {
-          const p = r.split("\n");
-          return [Number(p[p.indexOf("20") + 1]), Number(p[p.indexOf("21") + 1])];
-        }),
-      );
-      assert.ok(lowest > 0, `${side}: a downpipe reaches the ground line at ${lowest}`);
+      assert.equal(atPipe.length, 0, `${side}: a downpipe at ${x} m`);
     }
   }
 });
@@ -8037,67 +8027,6 @@ test("without an extension nothing is drawn", () => {
     assert.ok(!/PROPOSED EXTENSION/.test(f.body), `${f.name} drew one anyway`);
   }
 });
-
-test("a downpipe does not run through the extension", () => {
-  const specs = elevationSpecs({
-    ...HOUSE,
-    extension: { depthM: 3.5, widthM: 8.4, offsetM: 0 },
-  });
-  const { rows } = buildElevationView({ ...specs.rear, plain: true });
-  const wingEaves = specs.rear.wings![0].eavesM * 1000;
-
-  const verticals = rows
-    .filter((r) => r.startsWith("0\nLINE") && r.includes("A-ELEV-SERV"))
-    .map((r) => {
-      const p = r.split("\n");
-      return {
-        x: Number(p[p.indexOf("10") + 1]),
-        y1: Number(p[p.indexOf("20") + 1]),
-        y2: Number(p[p.indexOf("21") + 1]),
-        x2: Number(p[p.indexOf("11") + 1]),
-      };
-    })
-    .filter((l) => Math.abs(l.x - l.x2) < 1);
-
-  assert.ok(verticals.length >= 2, "no downpipes");
-  /*
-   * The pipe stops on the roof below. It used to carry on to a
-   * gully 300 above the ground, which on this drawing is inside
-   * the new kitchen -- an error that survives a check because
-   * each half of it is right.
-   */
-  for (const v of verticals) {
-    assert.ok(
-      Math.min(v.y1, v.y2) > wingEaves - 1,
-      `a pipe reaches ${Math.min(v.y1, v.y2)}, below the extension roof at ${wingEaves}`,
-    );
-  }
-});
-
-test("without an extension the pipe still reaches the ground", () => {
-  const specs = elevationSpecs(HOUSE);
-  const { rows } = buildElevationView({ ...specs.rear, plain: true });
-  const lows = rows
-    .filter((r) => r.startsWith("0\nLINE") && r.includes("A-ELEV-SERV"))
-    .map((r) => {
-      const p = r.split("\n");
-      return Math.min(
-        Number(p[p.indexOf("20") + 1]),
-        Number(p[p.indexOf("21") + 1]),
-      );
-    });
-  assert.ok(Math.min(...lows) < 100, "the pipe stops in mid-air");
-});
-
-/* ────────────────────────────────────────────────────────────────
- * Existing and proposed
- *
- * A planning application is a comparison. The officer is not being
- * asked whether the proposed house is acceptable but whether the
- * change from one to the other is, which cannot be judged from one
- * state alone -- hence every authority's validation list asking
- * for existing and proposed elevations as separate drawings.
- * ──────────────────────────────────────────────────────────────── */
 
 test("a pack with an extension carries both states", () => {
   const pack = buildDrawingPack({

@@ -1091,6 +1091,19 @@ export function buildElevationView(spec: ElevationSpec): {
    *                    less details". Detailed only.
    */
   const rainwater = true;
+  /*
+   * Gutters yes, downpipes no.
+   *
+   * The gutter is the line that makes an eaves read as an eaves,
+   * so it stays. A downpipe is a vertical the full height of the
+   * wall a few hundred millimetres in from the corner -- which on
+   * a plain elevation is indistinguishable from a corner, an
+   * expansion joint or a change of material, and on a gable end
+   * it was the busiest thing on the drawing. Charlie asked for
+   * them off; they are notation, not geometry, and nothing about
+   * the building is lost with them gone.
+   */
+  const downpipes = false;
   const figures = detail !== "plain";
   const simpleRoof = spec.simpleRoof ?? plain;
 
@@ -1401,13 +1414,23 @@ export function buildElevationView(spec: ElevationSpec): {
      * the plinth gives the base of the wall the second line it
      * reads with.
      */
+    /*
+     * The ground stops where the building stops.
+     *
+     * It ran 600 past each corner, which is the convention and is
+     * wrong here: on a gable end the wall, the verge and the
+     * ground all finish at different x, and the eye reads the
+     * longest of them as the edge of the building. Charlie's note
+     * was "the floor is overhanging" -- the floor was the only
+     * thing he could see sticking out.
+     */
     out.push(
-      line("A-ELEV-WALL", [-0.6, 0], [W + 0.6, 0]),
+      line("A-ELEV-WALL", [0, 0], [W, 0]),
       // The damp course, which is where the doors sit.
-      line("A-ELEV-ROOF", [-0.06, spec.dpcM], [W + 0.06, spec.dpcM]),
+      line("A-ELEV-ROOF", [0, spec.dpcM], [W, spec.dpcM]),
     );
   } else {
-    out.push(line("A-ELEV-WALL", [-1.5, 0], [W + 1.5, 0]));
+    out.push(line("A-ELEV-WALL", [0, 0], [W, 0]));
     for (let x = -1.4; x < W + 1.5; x += 0.35) {
       out.push(line("A-ELEV-HATCH", [x, 0], [x - 0.18, -0.18]));
     }
@@ -1623,7 +1646,7 @@ export function buildElevationView(spec: ElevationSpec): {
    * together -- but the answer was to keep the gutter, not to drop
    * both. They are on the building.
    */
-  for (const x of rainwater ? (spec.rwpAt ?? []) : []) {
+  for (const x of downpipes ? (spec.rwpAt ?? []) : []) {
     /*
      * ── A downpipe that cannot be read as a wall line ───────────
      *
