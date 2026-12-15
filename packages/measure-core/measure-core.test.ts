@@ -7740,11 +7740,16 @@ test("equally plausible files keep the order they arrived in", () => {
 });
 
 test("a hipped roof seen from the eaves side is a trapezoid", () => {
+  /* Asks for the hip rather than relying on the default, which is
+   * now a gable: a hip across every garage front put a diagonal on
+   * drawings of buildings that have none. The hip geometry below
+   * is still what a hip should look like when one is wanted. */
   const spec = garageFrontElevation({
     widthM: 9.6,
     depthM: 6,
     doors: 3,
     doorHeightM: 2.25,
+    roof: "hipped",
   });
   const { rows } = buildElevationView(spec);
   const dxf = String(elevationDxf(spec));
@@ -9453,4 +9458,77 @@ test("a photographed staircase passes", () => {
     validateRoom(room, 0).some((i) => i.path.includes("stairs")),
     false,
   );
+});
+
+/* ────────────────── A garage front is not a diagonal ───────────
+ *
+ * The garage builder defaulted to a hipped roof. A hip seen from
+ * the front is two long slopes rising to a short ridge, so every
+ * garage came out with a diagonal across its face -- correct for
+ * a hip, wrong for the gable Charlie's actually is, and the first
+ * thing anyone noticed about the drawing.
+ */
+test("a garage front has no diagonal unless it is hipped", () => {
+  const seg = (dxf: string) => {
+    const t = dxf.split(/\r?\n/);
+    const out: { layer: string; x1: number; y1: number; x2: number; y2: number }[] = [];
+    for (let i = 0; i < t.length; i += 1) {
+      if (t[i].trim() !== "LINE") continue;
+      const g: Record<string, string> = {};
+      for (let j = i + 1; j + 1 < t.length; j += 2) {
+        const c = t[j].trim();
+        if (c === "0") break;
+        g[c] = t[j + 1].trim();
+      }
+      out.push({ layer: g["8"], x1: +g["10"], y1: +g["20"], x2: +g["11"], y2: +g["21"] });
+    }
+    return out;
+  };
+  const front = (roof?: "gable" | "hipped") =>
+    buildDrawingPack({
+      type: "full",
+      detailLevel: "plain",
+      building: "garage",
+      garage: { widthM: 9, depthM: 6, doors: 3, ...(roof ? { roof } : {}) },
+      house: { widthM: 9, depthM: 6, storeys: 1 },
+      info: { project: "g" },
+    }).files.find((f) => f.name === "front-elevation.dxf")!.body;
+
+  const diagonals = (dxf: string) =>
+    seg(dxf).filter(
+      (l) => Math.abs(l.x1 - l.x2) > 300 && Math.abs(l.y1 - l.y2) > 300,
+    ).length;
+
+  assert.equal(diagonals(front()), 0, "the default garage front is square");
+  assert.equal(diagonals(front("gable")), 0, "a gable front is square");
+  assert.ok(diagonals(front("hipped")) > 0, "a hip still slopes when asked for");
+});
+
+test("nothing structural is drawn below ground on a garage", () => {
+  const dxf = buildDrawingPack({
+    type: "full",
+    detailLevel: "plain",
+    building: "garage",
+    garage: { widthM: 9, depthM: 6, doors: 3 },
+    house: { widthM: 9, depthM: 6, storeys: 1 },
+    info: { project: "g" },
+  }).files.find((f) => f.name === "front-elevation.dxf")!.body;
+  const t = dxf.split(/\r?\n/);
+  for (let i = 0; i < t.length; i += 1) {
+    if (t[i].trim() !== "LINE") continue;
+    const g: Record<string, string> = {};
+    for (let j = i + 1; j + 1 < t.length; j += 2) {
+      const c = t[j].trim();
+      if (c === "0") break;
+      g[c] = t[j + 1].trim();
+    }
+    /* The dimension layer carries the scale bar and the chains,
+     * which belong below the building. Everything that is the
+     * building itself stops at the ground. */
+    if (g["8"] === "A-ELEV-DIMS") continue;
+    assert.ok(
+      Math.min(+g["20"], +g["21"]) >= -1,
+      `${g["8"]} drops below ground level`,
+    );
+  }
 });

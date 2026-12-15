@@ -649,7 +649,23 @@ export function garageFrontElevation(brief: GarageBrief = {}): ElevationSpec {
   const pier = brief.pierM ?? 0.45;
   const depth = brief.depthM ?? 6.0;
   const pitch = brief.pitchDeg ?? 30;
-  const roof = brief.roof ?? "hipped";
+  /*
+   * A garage is a gable until someone says otherwise.
+   *
+   * This defaulted to hipped, and a hip is correct geometry drawn
+   * wrongly often: seen from the front, a hipped roof is two long
+   * slopes rising to a short ridge, so every garage came out with
+   * a big diagonal across its face. Charlie's was a gable, where
+   * that face is a plain rectangle, and the diagonal was the first
+   * thing anyone noticed about the drawing.
+   *
+   * Neither default is right for every garage. Gable is the more
+   * common on a domestic detached garage and, more to the point,
+   * it is the one whose mistake is visible: a gable drawn as a hip
+   * shouts, a hip drawn as a gable merely looks plain. Set
+   * `roof: "hipped"` on the brief where it is one.
+   */
+  const roof = brief.roof ?? "gable";
   const eaves = doorH + (brief.overDoorM ?? 0.3);
   const ridge =
     eaves + (depth / 2) * Math.tan((pitch * Math.PI) / 180);
