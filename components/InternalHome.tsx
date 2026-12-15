@@ -32,24 +32,19 @@ const IMAGES = [
 
 const TOOLS = [
   {
-    href: "/measure",
-    title: "Survey",
-    body: "The customer's measuring flow. Scan or type a room, then send it.",
-  },
-  {
     href: "/architect",
-    title: "Submissions",
-    body: "Every survey that has come in. Open one to check it and approve.",
+    title: "App outputs",
+    body: "Every survey the app has sent in. Open one to check it and approve.",
   },
   {
     href: "/architect/drop",
-    title: "Drop a drawing in",
+    title: "Manually upload a design",
     body: "A client's PDF goes in, a full pack comes out. Shown here, nothing to open elsewhere.",
   },
   {
     href: "/architect/import",
-    title: "Import a plan",
-    body: "A client's PDF from email, read as walls and rooms.",
+    title: "Plans sent via email",
+    body: "A drawing that arrived on a tagged job, read as walls and rooms.",
   },
   {
     href: "/architect/proposal",
@@ -65,11 +60,6 @@ const TOOLS = [
     href: "/architect/outputs",
     title: "Outputs",
     body: "Packs made from a tagged email or an app submission.",
-  },
-  {
-    href: "/status",
-    title: "Status",
-    body: "What a customer sees when they look up their submission.",
   },
 ];
 

@@ -3,7 +3,7 @@
 /**
  * app/architect/page.tsx
  *
- * Architect Verification Console — list view.
+ * App outputs — list view.
  *
  * Fetches submissions from the Google Apps Script `?action=list`
  * endpoint and renders them as a sortable card list. The Apps Script
@@ -17,6 +17,7 @@ import Link from "next/link";
 import {
   ENDPOINT_KEY,
   SECRET_KEY,
+  connectionSource,
   savedEndpoint,
   savedSecret,
 } from "@/lib/connection";
@@ -175,7 +176,7 @@ export default function ArchitectListPage() {
           TM Measure
         </p>
         <h1 className="font-headline mt-2 text-3xl text-on-surface md:text-4xl">
-          Architect Verification Console
+          App outputs
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-on-surface-variant">
           Review every customer submission. Open one to inspect measurements, photos and the floor plan, then approve to lock it for export.
@@ -196,7 +197,7 @@ export default function ArchitectListPage() {
           href="/architect/import"
           className="mt-4 ml-2 inline-block rounded-full border border-outline-variant/60 px-4 py-2 text-sm font-bold text-on-surface-variant"
         >
-          Import a client&apos;s plan
+          Plans sent via email
         </Link>
         {/* Elevations without a job behind them. Often what is
             wanted first is a façade of roughly the right size to
@@ -218,7 +219,14 @@ export default function ArchitectListPage() {
       </header>
 
       <main className="mx-auto max-w-5xl space-y-6 px-4 md:px-6">
-        {/* Endpoint configuration */}
+        {/* Endpoint and secret, only when the build has not got them.
+            They used to sit at the top of this page unconditionally:
+            two boxes asking for a URL and a password before anything
+            could be read, in front of someone who has been told
+            neither. Now the deployment carries both, so the form is
+            the fallback for a browser that has to be pointed
+            somewhere else -- not the front door. */}
+        {connectionSource() !== "build" && (
         <section className="rounded-xl border border-outline-variant/30 bg-surface-container-low p-5">
           <label className="font-label mb-2 block text-[10px] font-bold uppercase tracking-widest text-on-surface-variant">
             Apps Script endpoint
@@ -246,7 +254,7 @@ export default function ArchitectListPage() {
               onClick={saveEndpoint}
               className="rounded-full bg-primary px-5 py-2 text-xs font-bold uppercase tracking-widest text-on-primary"
             >
-              Save & load
+              Save &amp; load
             </button>
             {endpoint && (
               <button
@@ -264,6 +272,7 @@ export default function ArchitectListPage() {
             </p>
           )}
         </section>
+        )}
 
         {/* Status + filters */}
         <section className="flex flex-wrap items-center justify-between gap-3">

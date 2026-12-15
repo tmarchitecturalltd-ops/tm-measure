@@ -687,10 +687,16 @@ export default function ImportPage() {
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-10 md:px-6">
-      <Link href="/architect" className="text-sm font-bold text-primary">
-        &larr; Console
+      {/* Home, not the submissions list.
+          Back went to /architect, which is a different queue
+          entirely -- so leaving this page landed you somewhere you
+          had not been, and getting home took two more clicks. Every
+          other tool page goes to the index; this one was the
+          exception for no reason anyone could name. */}
+      <Link href="/" className="text-sm font-bold text-primary">
+        &larr; Home
       </Link>
-      <h1 className="font-headline mt-2 text-3xl">Import a client&apos;s plan</h1>
+      <h1 className="font-headline mt-2 text-3xl">Plans sent via email</h1>
       <p className="mt-1 text-sm text-on-surface-variant">
         Jobs arrive by email. Label a thread <code>TM/job</code> in Gmail and it
         appears here with its drawings.

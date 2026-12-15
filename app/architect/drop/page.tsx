@@ -363,7 +363,7 @@ export default function DropPage() {
       <Link href="/" className="text-sm font-bold uppercase tracking-widest text-[#7a6128]">
         ← Home
       </Link>
-      <h1 className="mt-3 font-serif text-4xl">Drop a drawing in</h1>
+      <h1 className="mt-3 font-serif text-4xl">Manually upload a design</h1>
       <p className="mt-2 max-w-2xl text-on-surface-variant">
         A client&rsquo;s PDF plan goes in; elevations, floor plans, a block
         plan and the sheets come out. Every drawing is shown here, so there
