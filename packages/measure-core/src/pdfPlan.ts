@@ -39,6 +39,19 @@ export type PdfPage = {
    * the difference between finding the wall and finding four lines.
    */
   paths: PdfPt[][];
+  /**
+   * How many images the sheet paints.
+   *
+   * A drawing exported as a picture -- scanned, or tiled into
+   * JPEGs by the CAD package on the way out -- has no linework to
+   * trace, however much it looks like a plan on screen. Without
+   * this the tracer finds the handful of vectors that survived
+   * (dimension lines, a north point, the title-block rules),
+   * measures those, and reports a 4 by 1 m building. Knowing a
+   * sheet is a picture is what lets the refusal name the real
+   * reason instead of blaming the geometry.
+   */
+  images?: number;
 };
 
 type Matrix = [number, number, number, number, number, number];

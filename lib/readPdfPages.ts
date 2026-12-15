@@ -87,8 +87,20 @@ export async function readPdfPages(bytes: Uint8Array): Promise<PdfPage[]> {
       sub = [];
     };
 
+    /* How many pictures the sheet paints. See PdfPage.images:
+     * a drawing exported as tiled JPEGs has no linework to find,
+     * and without this the refusal blames the geometry. */
+    let images = 0;
     for (let i = 0; i < ops.fnArray.length; i += 1) {
       const fn = ops.fnArray[i];
+      if (
+        fn === OPS.paintImageXObject ||
+        fn === OPS.paintInlineImageXObject ||
+        fn === OPS.paintImageMaskXObject ||
+        fn === OPS.paintJpegXObject
+      ) {
+        images += 1;
+      }
       const args = ops.argsArray[i] as unknown[];
 
       if (fn === OPS.save) stack.push(ctm);
@@ -170,7 +182,7 @@ export async function readPdfPages(bytes: Uint8Array): Promise<PdfPage[]> {
       });
     }
 
-    out.push({ lines, texts, paths });
+    out.push({ lines, texts, paths, images });
   }
 
   return out;

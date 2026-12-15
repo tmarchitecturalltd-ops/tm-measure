@@ -188,6 +188,32 @@ export default function DropPage() {
       blocks,
       largestPrintedDimensionM(best.page.texts),
     );
+    /*
+     * A picture of a drawing is not a drawing.
+     *
+     * Harry's Hill Farm Plan is the case: an Adobe export with 42
+     * JPEG tiles at 150 ppi and 337 path operators, nearly all of
+     * them dimension lines, leaders and title-block rules. It
+     * looks like a floor plan and reads like one to a person. To
+     * a tracer there are eleven vectors, and measuring those gave
+     * a 4 by 1 m building -- an answer that was never going to be
+     * right, delivered as though the geometry had merely been
+     * awkward.
+     *
+     * So the sheet is judged before the shape is. Few vectors and
+     * many images is a rasterised drawing, and no amount of
+     * detector tuning will find walls that are not there.
+     */
+    if ((best.page.images ?? 0) > 0 && best.walls.length < 40) {
+      return {
+        ...base,
+        pages: pages.length,
+        problem:
+          `This is a picture of a drawing, not a drawing: the sheet paints ${best.page.images} image${best.page.images === 1 ? "" : "s"} and carries only ${best.walls.length} traceable line${best.walls.length === 1 ? "" : "s"}. ` +
+          `Scans, photographs and CAD exports that rasterise the linework all look like this. ` +
+          `Ask for a vector PDF (printed straight from the CAD package), a DXF or a DWG — or enter the measurements by hand.`,
+      };
+    }
     if (complaint) {
       /* Name the numbers. "Not a building" with no figures tells
        * nobody which of the three things went wrong -- the sheet,
