@@ -187,3 +187,57 @@ export async function readPdfPages(bytes: Uint8Array): Promise<PdfPage[]> {
 
   return out;
 }
+
+/**
+ * A page rendered as a picture, for the drawings that have no lines.
+ *
+ * A scan, a phone photo and a CAD export that flattened its
+ * linework are all the same thing to a converter: pixels. There
+ * is no geometry to recover and no tracer will invent it. What
+ * can still be saved is the slow part of working from one, which
+ * is getting the image out of the PDF at a usable resolution and
+ * knowing how big it should be on the model -- after that, CAD's
+ * own underlay tools do the job properly.
+ *
+ * Rendered at 300 dpi rather than the 150-ish most scans carry,
+ * because an underlay you have to squint at costs more time than
+ * the file size saves.
+ */
+export async function renderPdfPagePng(
+  bytes: Uint8Array,
+  pageNumber = 1,
+  dpi = 300,
+): Promise<{ dataUrl: string; widthPx: number; heightPx: number; widthPt: number; heightPt: number } | null> {
+  const pdfjs = await import("pdfjs-dist");
+  const g = pdfjs as unknown as {
+    GlobalWorkerOptions: { workerPort: Worker | null; workerSrc: string };
+  };
+  if (!g.GlobalWorkerOptions.workerPort) {
+    g.GlobalWorkerOptions.workerPort = new Worker(
+      new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url),
+      { type: "module" },
+    );
+  }
+  const doc = await pdfjs.getDocument({ data: bytes, isEvalSupported: false } as never).promise;
+  if (pageNumber < 1 || pageNumber > doc.numPages) return null;
+  const page = await doc.getPage(pageNumber);
+  const base = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: dpi / 72 });
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  /* White behind it: a PDF page is transparent, and a transparent
+   * PNG underlaid in CAD on a dark background is unreadable. */
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport } as never).promise;
+  return {
+    dataUrl: canvas.toDataURL("image/png"),
+    widthPx: canvas.width,
+    heightPx: canvas.height,
+    widthPt: base.width,
+    heightPt: base.height,
+  };
+}

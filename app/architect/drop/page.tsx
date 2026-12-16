@@ -28,7 +28,7 @@
 
 import Link from "next/link";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { readPdfPages } from "@/lib/readPdfPages";
+import { readPdfPages, renderPdfPagePng } from "@/lib/readPdfPages";
 import { pdfToDxf } from "@tm-designs/measure-core";
 import {
   blocksFromRooms,
@@ -56,6 +56,10 @@ import {
 
 type Dropped = {
   name: string;
+  /** What arrived, once we have looked inside it. */
+  kind?: "vector" | "raster" | "image";
+  /** A picture to draw over, for the ones with no lines. */
+  underlay?: string;
   /**
    * The sheet itself, kept so it can be converted.
    *
@@ -121,11 +125,27 @@ export default function DropPage() {
      * without an extension is still a PDF, and the browser knows. */
     const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
     if (!isPdf) {
+      if (/\.(jpe?g|png|heic|heif|webp)$/i.test(file.name) || file.type.startsWith("image/")) {
+        /*
+         * An image is an underlay and nothing else.
+         *
+         * There is no geometry in it and no scale on it, so
+         * neither converting nor tracing is honest. What it is
+         * good for is going under a CAD drawing to draw over,
+         * and -- once the photo step exists -- telling us what
+         * the building looks like.
+         */
+        return {
+          ...base,
+          kind: "image",
+          underlay: URL.createObjectURL(file),
+          problem:
+            "A photograph has no lines and no scale, so there is nothing to convert. Use it as an underlay in CAD and scale it off a known dimension.",
+        };
+      }
       return {
         ...base,
-        problem: /\.(jpe?g|png|heic|heif|webp)$/i.test(file.name) || file.type.startsWith("image/")
-          ? "A photograph has no scale, so nothing can be measured from it. A PDF of the plan, or the dimensions typed in, is what this needs."
-          : `Not a PDF${file.type ? ` — the browser reads it as ${file.type}` : ""}.`,
+        problem: `Not a PDF${file.type ? ` — the browser reads it as ${file.type}` : ""}.`,
       };
     }
     if (file.size > 40 * BYTES_PER_MB) {
@@ -133,8 +153,9 @@ export default function DropPage() {
     }
 
     let pages: PdfPage[];
+    const bytes = new Uint8Array(await file.arrayBuffer());
     try {
-      pages = await readPdfPages(new Uint8Array(await file.arrayBuffer()));
+      pages = await readPdfPages(bytes);
     } catch {
       return { ...base, problem: "Could not be opened as a PDF." };
     }
@@ -224,8 +245,14 @@ export default function DropPage() {
      * detector tuning will find walls that are not there.
      */
     if ((best.page.images ?? 0) > 0 && best.walls.length < 40) {
+      /* No lines to convert, but the picture is still worth
+       * having out of the PDF at a resolution you can work over,
+       * which is otherwise a screenshot-and-crop job. */
+      const png = await renderPdfPagePng(bytes, pages.indexOf(best.page) + 1);
       return {
         ...base,
+        kind: "raster",
+        underlay: png?.dataUrl,
         pages: pages.length,
         page: best.page,
         pageCount: pages.length,
@@ -293,6 +320,7 @@ export default function DropPage() {
     return {
       ...base,
       pages: pages.length,
+      kind: "vector",
       page: best.page,
       pageCount: pages.length,
       scale: { perMetre: ptPerM, source: best.cal.source ?? "measured" },
@@ -424,13 +452,15 @@ export default function DropPage() {
         className="mt-6 cursor-pointer rounded-2xl border-2 border-dashed border-[#b89650] bg-[#faf7f0] px-6 py-12 text-center"
       >
         <p className="font-bold uppercase tracking-widest text-[#7a6128]">
-          Drop PDFs here
+          Drop PDFs or photos here
         </p>
-        <p className="mt-1 text-sm text-on-surface-variant">or tap to choose</p>
+        <p className="mt-1 text-sm text-on-surface-variant">
+          or tap to choose
+        </p>
         <input
           ref={inputRef}
           type="file"
-          accept="application/pdf,.pdf"
+          accept="application/pdf,.pdf,image/*"
           multiple
           className="hidden"
           onChange={(e) => {
@@ -471,6 +501,24 @@ export default function DropPage() {
                     {f.page.lines.length} lines at 1:
                     {Math.round(1000 / (f.scale.perMetre / (72 / 25.4)))}
                     {f.scale.source === "stated" ? " (read off the sheet)" : " (inferred)"}
+                  </span>
+                </div>
+              )}
+              {/* A picture to work over, for the files with no
+                  lines in them. Getting a usable image out of a
+                  PDF is otherwise a screenshot and a crop, and
+                  what comes out of that is worse. */}
+              {f.underlay && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <a
+                    href={f.underlay}
+                    download={f.name.replace(/\.[^.]+$/, "") + "-underlay.png"}
+                    className="rounded-full border border-[#b89650] px-4 py-2 text-xs font-bold uppercase tracking-widest text-[#7a6128]"
+                  >
+                    Download underlay
+                  </a>
+                  <span className="text-xs text-on-surface-variant">
+                    300 dpi, to trace over in CAD
                   </span>
                 </div>
               )}
