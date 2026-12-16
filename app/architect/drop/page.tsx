@@ -88,6 +88,19 @@ export default function DropPage() {
   const [files, setFiles] = useState<Dropped[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [pack, setPack] = useState<DrawingPack | null>(null);
+  /**
+   * One drawing on the page, whatever made it.
+   *
+   * A converted PDF and a generated elevation are different
+   * jobs with the same ending: a DXF the person wants to look at
+   * before they download it. Convert used to save the file
+   * straight to disk, which meant opening it somewhere else to
+   * find out whether it was any good -- the exact trip this page
+   * exists to remove.
+   */
+  const [view, setView] = useState<{ name: string; dxf: string } | null>(null);
+  /** Known width, in metres, for the files that carry no scale. */
+  const [widths, setWidths] = useState<Record<string, string>>({});
   const [shown, setShown] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [detail, setDetail] = useState<"plain" | "modern" | "detailed">("plain");
@@ -475,15 +488,45 @@ export default function DropPage() {
    */
   const convert = useCallback((f: Dropped) => {
     if (!f.page || !f.scale) return;
-    const dxf = pdfToDxf(f.page, { ptPerM: f.scale.perMetre });
-    const blob = new Blob([dxf], { type: "application/dxf" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = f.name.replace(/\.pdf$/i, "") + ".dxf";
-    a.click();
-    URL.revokeObjectURL(url);
+    setPack(null);
+    setView({
+      name: f.name.replace(/\.pdf$/i, "") + ".dxf",
+      dxf: pdfToDxf(f.page, { ptPerM: f.scale.perMetre }),
+    });
   }, []);
+
+  /**
+   * An elevation for the files with nothing in them to convert.
+   *
+   * A scan and a photograph carry no geometry, so there is
+   * nothing to turn into a drawing -- but one real dimension is
+   * enough to draw the building at the right size, and that is
+   * the number Harry says he will always have. Everything else
+   * is the practice's own defaults, plainly drawn.
+   */
+  const drawFrom = useCallback((f: Dropped) => {
+    const widthM = Number(widths[f.name]);
+    if (!widthM || widthM <= 0) return;
+    const built = buildDrawingPack({
+      type: "elevations",
+      detailLevel: "plain",
+      house: {
+        widthM,
+        /* Depth only sets the roof's rise, and two thirds of the
+         * width is the usual proportion on a house of this kind.
+         * It is replaced the moment anyone types a real one. */
+        depthM: Math.max(3, widthM * 0.7),
+        storeys: 2,
+        storeyHeightM: 2.5,
+        pitchDeg: 35,
+        roof: "gable",
+      },
+      info: { project: f.name.replace(/\.[^.]+$/, "") },
+    });
+    setPack(null);
+    const front = built.files.find((x) => x.name === "front-elevation.dxf");
+    if (front) setView({ name: "front-elevation.dxf", dxf: front.body });
+  }, [widths]);
 
   const download = useCallback((name: string, text: string) => {
     const blob = new Blob([text], { type: "application/dxf" });
@@ -574,6 +617,36 @@ export default function DropPage() {
                   lines in them. Getting a usable image out of a
                   PDF is otherwise a screenshot and a crop, and
                   what comes out of that is worse. */}
+              {/* One dimension is enough to draw the building at
+                  the right size. Offered wherever there is nothing
+                  to convert, which is where it is the only route
+                  left. */}
+              {!(f.page && f.page.lines.length > 0 && f.scale) && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-2 text-xs">
+                    <span className="font-bold uppercase tracking-widest text-on-surface-variant">
+                      Width across the front
+                    </span>
+                    <input
+                      inputMode="decimal"
+                      value={widths[f.name] ?? ""}
+                      onChange={(e) =>
+                        setWidths((w) => ({ ...w, [f.name]: e.target.value }))
+                      }
+                      placeholder="m"
+                      className="w-20 rounded-full border border-[#b89650] px-3 py-2"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => drawFrom(f)}
+                    disabled={!Number(widths[f.name])}
+                    className="rounded-full bg-[#b89650] px-4 py-2 text-xs font-bold uppercase tracking-widest text-white disabled:opacity-40"
+                  >
+                    Draw the elevation
+                  </button>
+                </div>
+              )}
               {f.underlay && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <a
@@ -640,6 +713,45 @@ export default function DropPage() {
             Draw the pack
           </button>
         </div>
+      )}
+
+      {/* The drawing, on the page.
+          Whatever made it -- a PDF converted line for line, or an
+          elevation drawn from one dimension -- it ends here,
+          rendered from the same bytes the button downloads. */}
+      {view && (
+        <section className="mt-8">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="font-serif text-2xl">{view.name}</h2>
+            <button
+              type="button"
+              onClick={() => download(view.name, view.dxf)}
+              className="rounded-full bg-[#b89650] px-5 py-2 text-xs font-bold uppercase tracking-widest text-white"
+            >
+              Download .dxf
+            </button>
+            <button
+              type="button"
+              onClick={() => setView(null)}
+              className="rounded-full border border-[#b89650] px-4 py-2 text-xs font-semibold text-[#7a6128]"
+            >
+              Close
+            </button>
+          </div>
+          <div
+            className="tm-drawing mt-3 overflow-auto rounded-xl border border-outline-variant/30 bg-white p-3"
+            style={{ height: "72vh" }}
+            dangerouslySetInnerHTML={{
+              __html: (() => {
+                try {
+                  return dxfToSvg(view.dxf);
+                } catch {
+                  return "<p>Nothing to draw.</p>";
+                }
+              })(),
+            }}
+          />
+        </section>
       )}
 
       {pack && (
