@@ -179,11 +179,34 @@ export default function DropPage() {
       if (!best || walls.length > best.walls.length) best = { page, walls, cal };
     }
     if (!best) {
+      /*
+       * No scale, but still a picture worth having.
+       *
+       * This branch returned a flat refusal, which was the same
+       * mistake one level up: an underlay needs no scale, so
+       * bailing out before rendering one threw away the only
+       * useful thing left in the file. A Rightmove print or a
+       * scan lands here every time, and those are most of what
+       * arrives.
+       *
+       * The busiest page by picture count, because a printed
+       * listing leads with photographs of the kitchen and keeps
+       * the floor plan several pages in.
+       */
+      let pick = 0;
+      pages.forEach((pg, i) => {
+        if ((pg.images ?? 0) > (pages[pick].images ?? 0)) pick = i;
+      });
+      const png = await renderPdfPagePng(bytes, pick + 1);
       return {
         ...base,
+        kind: "raster",
+        underlay: png?.dataUrl,
         pages: pages.length,
-        problem:
-          "No scale could be read. The sheet states no scale and carries no dimensions to infer one from.",
+        pageCount: pages.length,
+        problem: png
+          ? `No scale and no linework — this is a picture of a drawing. Page ${pick + 1} of ${pages.length} is the one with the artwork on it; take the underlay and scale it in CAD off a dimension you know.`
+          : "No scale could be read, and the page could not be rendered either.",
       };
     }
 
