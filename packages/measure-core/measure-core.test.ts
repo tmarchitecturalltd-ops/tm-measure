@@ -9545,8 +9545,11 @@ test("text can be left out, and nothing else changes", () => {
 test("a facade and one dimension draw the house in the photograph", () => {
   const house = facadeToHouse(MENDIP_ROAD, 5.4);
 
-  // No stack on this unit. It used to be drawn unconditionally.
-  assert.equal(house.chimney, false);
+  /* There is a stack, on the party wall -- see the test below.
+   * It was drawn unconditionally before, which is the thing
+   * that changed; whether this house has one is read off the
+   * photograph like everything else. */
+  assert.equal(house.chimney, true);
 
   /* Two floors under a 5 m eaves, so roughly 2.3 a storey --
    * not the practice's 2.5, which would push every window up. */
@@ -9682,4 +9685,28 @@ test("a front door is a door-sized hole", () => {
   )!;
   const w = door.u1 - door.u0;
   assert.ok(w > 0.75 && w < 1.3, `a ${(w * 1000).toFixed(0)} mm front door`);
+});
+
+test("a terrace carries its stack on the party wall", () => {
+  /* Three quarters along is where a detached house puts it,
+   * over an internal breast. A terrace shares one with next
+   * door, so from this unit's elevation it stands at the edge --
+   * and half of it belongs to the neighbour, which is why it
+   * oversails the wall. */
+  const house = facadeToHouse(MENDIP_ROAD, 5.4);
+  assert.equal(house.chimney, true, "the photograph shows a stack");
+  assert.ok(
+    house.chimneyAtM != null && house.chimneyAtM < 5.4 * 0.2,
+    `stack at ${house.chimneyAtM} m along a 5.4 m front`,
+  );
+
+  const detached = facadeToHouse(
+    { ...MENDIP_ROAD, attached: "detached", chimneyAtFrac: undefined },
+    9,
+  );
+  assert.equal(
+    detached.chimneyAtM,
+    undefined,
+    "a detached house keeps the drawing's own position",
+  );
 });

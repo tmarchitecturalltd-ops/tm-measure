@@ -66,6 +66,14 @@ export type Facade = {
   /** Degrees. A shallow post-war roof is 22-30, Victorian 40-45. */
   pitchDeg?: number;
   chimney: boolean;
+  /**
+   * Where the stack stands, as a fraction of the frontage.
+   *
+   * Near 0 or 1 on a terrace or a semi, because it is on the
+   * party wall. Around 0.7 on a detached house with an internal
+   * breast. Left out, the drawing uses the detached position.
+   */
+  chimneyAtFrac?: number;
   openings: FacadeOpening[];
   /** Walls, for the note and the hatching. */
   material?: "brick" | "render" | "part-render" | "stone" | "timber";
@@ -139,6 +147,9 @@ export function facadeToHouse(
     pitchDeg: facade.pitchDeg ?? (facade.roof === "flat" ? 0 : 30),
     roof: facade.roof,
     chimney: facade.chimney,
+    ...(facade.chimneyAtFrac != null
+      ? { chimneyAtM: facade.chimneyAtFrac * widthM }
+      : {}),
     faceOpenings: { front: openings },
   };
 }
@@ -157,7 +168,17 @@ export const MENDIP_ROAD: Facade = {
   eavesFrac: 0.93,
   roof: "gable",
   pitchDeg: 25,
-  chimney: false,
+  /*
+   * There is a stack, and it is on the party wall.
+   *
+   * I took it off after misreading a note. The photograph shows
+   * one standing over the joint with the left-hand neighbour --
+   * which is where a terrace puts them, shared between the pair,
+   * so from this unit's elevation it stands at the edge and not
+   * three quarters along the way a detached house's does.
+   */
+  chimney: true,
+  chimneyAtFrac: 0.02,
   material: "brick",
   attached: "terrace",
   /*

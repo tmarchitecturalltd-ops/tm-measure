@@ -69,6 +69,8 @@ export type HouseElevations = {
   frontFaces?: "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
   /** A stack on the ridge. True unless the building has none. */
   chimney?: boolean;
+  /** Where it stands along the front, in metres. */
+  chimneyAtM?: number;
   materials?: ElevationSpec["materials"];
   /**
    * The building as blocks, when it is not a box.
@@ -477,6 +479,7 @@ export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, Elev
        * thing the owner sees.
        */
       chimney: house.chimney ?? true,
+      ...(house.chimneyAtM != null ? { chimneyAtM: house.chimneyAtM } : {}),
     };
   };
 

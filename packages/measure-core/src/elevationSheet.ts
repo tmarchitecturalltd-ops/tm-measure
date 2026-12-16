@@ -83,6 +83,14 @@ export type ElevSheetOpening = {
   detailLevel?: "plain" | "modern" | "detailed";
   /** A stack on the ridge; omit for a house that has none. */
   chimney?: boolean;
+  /**
+   * Where the stack stands along the face, in metres.
+   *
+   * A detached house carries it about three quarters along, over
+   * the breast. A terrace or a semi carries it on the party
+   * wall, so from one unit's elevation it is at the edge.
+   */
+  chimneyAtM?: number;
   /** Metres from the left of the face. */
   u0: number;
   u1: number;
@@ -285,6 +293,14 @@ export type ElevationSpec = {
   detailLevel?: "plain" | "modern" | "detailed";
   /** A stack on the ridge; omit for a house that has none. */
   chimney?: boolean;
+  /**
+   * Where the stack stands along the face, in metres.
+   *
+   * A detached house carries it about three quarters along, over
+   * the breast. A terrace or a semi carries it on the party
+   * wall, so from one unit's elevation it stands at the edge.
+   */
+  chimneyAtM?: number;
   /**
    * Draw the roof as a plane rather than as a roof.
    *
@@ -1395,7 +1411,21 @@ export function buildElevationView(spec: ElevationSpec): {
       view === "eaves-side"
         ? 0
         : (stackW / 2) * Math.tan((pitch * Math.PI) / 180);
-    const at = view === "eaves-side" ? W * 0.72 : W / 2;
+    /*
+     * On a terrace or a semi the stack is on the party wall.
+     *
+     * 0.72 of the way along is where a stack sits on a detached
+     * house with an internal chimney breast. On the Mendip
+     * terrace it is on the party line, shared with next door --
+     * which is both where it is and why one unit's elevation
+     * shows it at the edge rather than three quarters along.
+     */
+    const at =
+      view === "eaves-side"
+        ? spec.chimneyAtM != null
+          ? spec.chimneyAtM
+          : W * 0.72
+        : W / 2;
     out.push(...chimney(at, ridge - drop, stackW, 0.95 + drop));
   }
 
