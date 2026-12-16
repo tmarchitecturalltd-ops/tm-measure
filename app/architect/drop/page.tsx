@@ -153,9 +153,21 @@ export default function DropPage() {
     }
 
     let pages: PdfPage[];
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    /*
+     * A copy per read, because pdf.js eats the first one.
+     *
+     * getDocument transfers the buffer to its worker rather than
+     * copying it, which detaches it on this side: after
+     * readPdfPages returns, `bytes` is a zero-length view. The
+     * render call then got nothing and failed, and because the
+     * failure was caught and turned into "the page could not be
+     * rendered either", it looked like a canvas problem. It was
+     * the oldest one in the book -- the data was gone.
+     */
+    const original = await file.arrayBuffer();
+    const fresh = () => new Uint8Array(original.slice(0));
     try {
-      pages = await readPdfPages(bytes);
+      pages = await readPdfPages(fresh());
     } catch {
       return { ...base, problem: "Could not be opened as a PDF." };
     }
@@ -197,7 +209,11 @@ export default function DropPage() {
       pages.forEach((pg, i) => {
         if ((pg.images ?? 0) > (pages[pick].images ?? 0)) pick = i;
       });
-      const png = await renderPdfPagePng(bytes, pick + 1).catch(() => null);
+      let renderError = "";
+      const png = await renderPdfPagePng(fresh(), pick + 1).catch((e) => {
+        renderError = e instanceof Error ? e.message : String(e);
+        return null;
+      });
       return {
         ...base,
         kind: "raster",
@@ -206,7 +222,7 @@ export default function DropPage() {
         pageCount: pages.length,
         problem: png
           ? `No scale and no linework — this is a picture of a drawing. Page ${pick + 1} of ${pages.length} is the one with the artwork on it; take the underlay and scale it in CAD off a dimension you know.`
-          : "No scale could be read, and the page could not be rendered either.",
+          : `No scale could be read, and page ${pick + 1} would not render${renderError ? ` — ${renderError}` : ""}.`,
       };
     }
 
@@ -272,7 +288,7 @@ export default function DropPage() {
        * having out of the PDF at a resolution you can work over,
        * which is otherwise a screenshot-and-crop job. */
       const png = await renderPdfPagePng(
-        bytes,
+        fresh(),
         pages.indexOf(best.page) + 1,
       ).catch(() => null);
       return {
