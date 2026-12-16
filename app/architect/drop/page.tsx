@@ -197,7 +197,7 @@ export default function DropPage() {
       pages.forEach((pg, i) => {
         if ((pg.images ?? 0) > (pages[pick].images ?? 0)) pick = i;
       });
-      const png = await renderPdfPagePng(bytes, pick + 1);
+      const png = await renderPdfPagePng(bytes, pick + 1).catch(() => null);
       return {
         ...base,
         kind: "raster",
@@ -271,7 +271,10 @@ export default function DropPage() {
       /* No lines to convert, but the picture is still worth
        * having out of the PDF at a resolution you can work over,
        * which is otherwise a screenshot-and-crop job. */
-      const png = await renderPdfPagePng(bytes, pages.indexOf(best.page) + 1);
+      const png = await renderPdfPagePng(
+        bytes,
+        pages.indexOf(best.page) + 1,
+      ).catch(() => null);
       return {
         ...base,
         kind: "raster",
@@ -359,11 +362,35 @@ export default function DropPage() {
       if (!list?.length) return;
       setPack(null);
       const out: Dropped[] = [];
-      for (const f of Array.from(list)) {
-        setBusy(`Reading ${f.name}…`);
-        out.push(await read(f));
+      try {
+        for (const f of Array.from(list)) {
+          setBusy(`Reading ${f.name}… (large sheets take a few seconds)`);
+          try {
+            out.push(await read(f));
+          } catch (err) {
+            /*
+             * A throw used to strand the page on "Reading…".
+             *
+             * read() was written to record its failures rather
+             * than throw them, so nothing here caught the ones it
+             * could not foresee -- a canvas the browser refuses
+             * to allocate, a worker that dies on a 2 MB JPEG.
+             * The spinner then sat there indefinitely, which
+             * reads as the file being enormous rather than the
+             * code being broken, so the natural response is to
+             * wait longer.
+             */
+            out.push({
+              name: f.name,
+              problem: `Could not be read: ${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            });
+          }
+        }
+      } finally {
+        setBusy(null);
       }
-      setBusy(null);
       setFiles((prev) => [...prev, ...out]);
     },
     [read],
@@ -459,10 +486,10 @@ export default function DropPage() {
       </Link>
       <h1 className="mt-3 font-serif text-4xl">Manually upload a design</h1>
       <p className="mt-2 max-w-2xl text-on-surface-variant">
-        Convert a client&rsquo;s PDF straight to DXF, so an approved
-        drawing can be edited rather than redrawn &mdash; or trace a floor
-        plan and have a full pack drawn from it. Vector PDFs only: a scan
-        has no lines to convert.
+        A drawing with real linework in it converts straight to DXF, so an
+        approved scheme can be edited rather than redrawn. A scan, a photo
+        or a flattened export has no lines to convert, and comes back as an
+        underlay to trace over.
       </p>
 
       <div

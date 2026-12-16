@@ -222,7 +222,24 @@ export async function renderPdfPagePng(
   if (pageNumber < 1 || pageNumber > doc.numPages) return null;
   const page = await doc.getPage(pageNumber);
   const base = page.getViewport({ scale: 1 });
-  const viewport = page.getViewport({ scale: dpi / 72 });
+  /*
+   * Ask for the dpi, settle for what the browser will allocate.
+   *
+   * Canvas has a hard ceiling -- around 16k on a side and a total
+   * area limit well below that on mobile Safari -- and asking for
+   * more does not throw, it hands back a canvas that silently
+   * refuses to draw. An A1 sheet at 300 dpi is 7000 by 10000,
+   * which is inside the limit on a desktop and outside it on a
+   * phone, so the dpi is reduced to fit rather than gambled on.
+   */
+  const MAX_SIDE = 6000;
+  const want = dpi / 72;
+  const scale = Math.min(
+    want,
+    MAX_SIDE / base.width,
+    MAX_SIDE / base.height,
+  );
+  const viewport = page.getViewport({ scale });
   const canvas = document.createElement("canvas");
   canvas.width = Math.ceil(viewport.width);
   canvas.height = Math.ceil(viewport.height);
