@@ -9555,7 +9555,12 @@ test("a facade and one dimension draw the house in the photograph", () => {
     `storey height ${house.storeyHeightM}`,
   );
 
-  // Two windows a floor and a door, not three and a porch.
+  /* One window a floor and a door, read off the street
+   * photograph: the subject is the unit between the ivy-covered
+   * downpipe and the second door, and the window I first put
+   * above the door belongs to the neighbour. A terrace repeats,
+   * so the party line is the only thing saying where one house
+   * stops -- windows do not. */
   const front = house.faceOpenings.front;
   assert.equal(front.filter((o) => o.kind === "door").length, 1);
   /* Which floor an opening is on is read off its sill rather
@@ -9564,11 +9569,18 @@ test("a facade and one dimension draw the house in the photograph", () => {
    * keep in step. First floor sills clear 2 m here. */
   const upstairs = front.filter((o) => o.sillM > 2);
   const downstairs = front.filter((o) => o.sillM <= 2 && o.kind !== "door");
-  assert.equal(upstairs.length, 2);
-  assert.equal(downstairs.length, 2);
+  assert.equal(upstairs.length, 1);
+  assert.equal(downstairs.length, 1);
+
+  // The upstairs window is over the window, not over the door.
+  const door = front.find((o) => o.kind === "door")!;
+  const above = upstairs[0];
+  assert.ok(
+    (above.u0 + above.u1) / 2 < door.u0,
+    "the first-floor window sits over the door",
+  );
 
   // The door is at the end, not the middle.
-  const door = front.find((o) => o.kind === "door")!;
   assert.ok(
     (door.u0 + door.u1) / 2 > 5.4 * 0.7,
     "the door is in the right-hand third",

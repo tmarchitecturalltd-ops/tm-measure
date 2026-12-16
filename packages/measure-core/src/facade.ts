@@ -38,6 +38,24 @@ export type FacadeOpening = {
   floor: number;
   /** Panes across and down, for the glazing bars. */
   panes?: { across: number; down: number };
+  /**
+   * The joinery pattern, where the photograph shows one.
+   *
+   * This is the part Charlie spends five minutes a door on, and
+   * the part a photograph is unambiguous about: a casement with
+   * top lights and a half-glazed door are visibly not a plain
+   * rectangle. It is drawn as the opening's own geometry, so it
+   * survives a plain drawing -- the pattern is the building,
+   * not annotation about it.
+   */
+  style?:
+    | "victorian"
+    | "six-panel"
+    | "half-glazed"
+    | "sash-1over1"
+    | "sash-2over2"
+    | "sash-6over6"
+    | "casement-toplight";
 };
 
 export type Facade = {
@@ -103,6 +121,7 @@ export function facadeToHouse(
       sillM: isDoor ? floorM : floorM + 0.9,
       headM: floorM + 2.1,
       kind: isDoor ? "door" : "casement",
+      ...(o.style ? { style: o.style } : {}),
       floor: o.floor,
       ...(o.panes ? { panesAcross: o.panes.across, panesDown: o.panes.down } : {}),
     } as ElevSheetOpening;
@@ -135,25 +154,46 @@ export function facadeToHouse(
  */
 export const MENDIP_ROAD: Facade = {
   storeys: 2,
-  /* Eaves a shade below the frontage: 5.4 m wide, about 5.0 to
-   * the gutter. My first reading of 0.68 put the storey height
-   * under 1.7 m, which the clamp caught and dragged to its 2.1 m
-   * floor -- the clamp doing its job and masking a bad reading,
-   * which is the failure mode to watch for in a photo reader. */
   eavesFrac: 0.93,
   roof: "gable",
   pitchDeg: 25,
   chimney: false,
   material: "brick",
   attached: "terrace",
+  /*
+   * ── Read off the street photograph ──────────────────────────
+   *
+   * The subject is the unit between the ivy-covered downpipe and
+   * the second front door. Within it: one wide casement and the
+   * door at ground, and one casement above -- sitting over the
+   * window, NOT over the door. My first reading gave it two
+   * windows a floor and put one above the door, which is the
+   * neighbour's.
+   *
+   * That is the mistake a photo reader will keep making, because
+   * a terrace repeats and the unit boundaries are the only thing
+   * telling you where one house stops. The downpipe and the
+   * party-wall joint mark them; the windows do not.
+   *
+   * Above the doors there is blank brick to the eaves.
+   */
   openings: [
-    { kind: "window", atFrac: 0.27, widthFrac: 0.34, floor: 1, panes: { across: 3, down: 1 } },
-    { kind: "window", atFrac: 0.72, widthFrac: 0.3, floor: 1, panes: { across: 3, down: 1 } },
-    { kind: "window", atFrac: 0.27, widthFrac: 0.34, floor: 0, panes: { across: 3, down: 1 } },
-    { kind: "window", atFrac: 0.62, widthFrac: 0.22, floor: 0, panes: { across: 2, down: 1 } },
-    /* 0.9 m on a 5.4 m frontage. My first reading said 0.1,
-     * which is a 540 mm door -- narrower than any front door
-     * made, and the drawing happily drew it. */
-    { kind: "door", atFrac: 0.85, widthFrac: 0.167, floor: 0 },
+    {
+      kind: "window",
+      atFrac: 0.39,
+      widthFrac: 0.37,
+      floor: 1,
+      panes: { across: 3, down: 1 },
+      style: "casement-toplight",
+    },
+    {
+      kind: "window",
+      atFrac: 0.39,
+      widthFrac: 0.37,
+      floor: 0,
+      panes: { across: 3, down: 1 },
+      style: "casement-toplight",
+    },
+    { kind: "door", atFrac: 0.8, widthFrac: 0.167, floor: 0, style: "half-glazed" },
   ],
 };
