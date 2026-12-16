@@ -9558,8 +9558,14 @@ test("a facade and one dimension draw the house in the photograph", () => {
   // Two windows a floor and a door, not three and a porch.
   const front = house.faceOpenings.front;
   assert.equal(front.filter((o) => o.kind === "door").length, 1);
-  assert.equal(front.filter((o) => o.floor === 1).length, 2);
-  assert.equal(front.filter((o) => o.floor === 0 && o.kind !== "door").length, 2);
+  /* Which floor an opening is on is read off its sill rather
+   * than carried as a field: the sheet works in heights, and a
+   * floor number it does not use would be a second truth to
+   * keep in step. First floor sills clear 2 m here. */
+  const upstairs = front.filter((o) => o.sillM > 2);
+  const downstairs = front.filter((o) => o.sillM <= 2 && o.kind !== "door");
+  assert.equal(upstairs.length, 2);
+  assert.equal(downstairs.length, 2);
 
   // The door is at the end, not the middle.
   const door = front.find((o) => o.kind === "door")!;
