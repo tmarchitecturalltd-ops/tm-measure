@@ -9593,3 +9593,81 @@ test("a bad eaves reading is not quietly rescued by the clamp", () => {
   const real = facadeToHouse(MENDIP_ROAD, 5.4);
   assert.notEqual(real.storeyHeightM, 2.1, "a good reading clears the floor");
 });
+
+/* ───────────────────── A canopy belongs to its door ────────────
+ *
+ * Found by looking at the drawing, not by any check: the canopy
+ * was 2 m wide whatever the door was and floated 350 above the
+ * head, so over a 900 door at the end of a terrace it was a slab
+ * in mid-air lying across the window beside it. Every numeric
+ * gate passed while it did that.
+ */
+test("the canopy sits on the door and clear of its neighbours", () => {
+  const house = facadeToHouse(MENDIP_ROAD, 5.4);
+  const spec = {
+    ...elevationSpecs({ ...house, widthM: 5.4 }).front,
+    openings: house.faceOpenings.front,
+    canopy: true,
+    widthM: 5.4,
+  };
+  const rows = buildElevationView(spec as never).rows;
+
+  const door = house.faceOpenings.front.find((o) => o.kind === "door")!;
+  const cx = ((door.u0 + door.u1) / 2) * 1000;
+  const head = door.headM * 1000;
+
+  /* The canopy is the roof-layer work sitting just above the
+   * door head and below the first-floor sills. */
+  const canopy = rows
+    .filter((r) => r.includes("A-ELEV-ROOF"))
+    .map((r) => {
+      const p = r.split("\n");
+      return {
+        x1: Number(p[p.indexOf("10") + 1]),
+        y1: Number(p[p.indexOf("20") + 1]),
+        x2: Number(p[p.indexOf("11") + 1]),
+        y2: Number(p[p.indexOf("21") + 1]),
+      };
+    })
+    .filter((l) => l.y1 > head && l.y1 < head + 700 && l.y2 > head && l.y2 < head + 700);
+
+  assert.ok(canopy.length >= 4, "a canopy was drawn");
+
+  const xs = canopy.flatMap((l) => [l.x1, l.x2]);
+  const left = Math.min(...xs);
+  const right = Math.max(...xs);
+
+  // Centred on the door, not on the house.
+  assert.ok(
+    Math.abs((left + right) / 2 - cx) < 60,
+    `canopy centre ${(left + right) / 2} against door ${cx}`,
+  );
+  // Wider than the door, and not by a lot.
+  const doorW = (door.u1 - door.u0) * 1000;
+  assert.ok(right - left >= doorW, "narrower than the door it covers");
+  assert.ok(right - left <= doorW + 700, "wider than a canopy ever is");
+  // Inside the building.
+  assert.ok(left >= -1 && right <= 5400 + 1, "the canopy leaves the wall");
+  // Clear of every other opening on the same floor.
+  for (const other of house.faceOpenings.front) {
+    if (other === door) continue;
+    if (other.sillM > door.headM) continue;
+    const o0 = other.u0 * 1000;
+    const o1 = other.u1 * 1000;
+    assert.ok(
+      right <= o0 + 1 || left >= o1 - 1,
+      `the canopy lies across an opening at ${o0}-${o1}`,
+    );
+  }
+});
+
+test("a front door is a door-sized hole", () => {
+  /* 0.1 of a 5.4 m frontage is 540 mm. My reading, not the
+   * code's -- but the drawing accepted it without comment, and
+   * a photo reader will produce worse. */
+  const door = facadeToHouse(MENDIP_ROAD, 5.4).faceOpenings.front.find(
+    (o) => o.kind === "door",
+  )!;
+  const w = door.u1 - door.u0;
+  assert.ok(w > 0.75 && w < 1.3, `a ${(w * 1000).toFixed(0)} mm front door`);
+});

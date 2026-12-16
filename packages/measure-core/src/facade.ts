@@ -151,6 +151,9 @@ export const MENDIP_ROAD: Facade = {
     { kind: "window", atFrac: 0.72, widthFrac: 0.3, floor: 1, panes: { across: 3, down: 1 } },
     { kind: "window", atFrac: 0.27, widthFrac: 0.34, floor: 0, panes: { across: 3, down: 1 } },
     { kind: "window", atFrac: 0.62, widthFrac: 0.22, floor: 0, panes: { across: 2, down: 1 } },
-    { kind: "door", atFrac: 0.85, widthFrac: 0.1, floor: 0 },
+    /* 0.9 m on a 5.4 m frontage. My first reading said 0.1,
+     * which is a 540 mm door -- narrower than any front door
+     * made, and the drawing happily drew it. */
+    { kind: "door", atFrac: 0.85, widthFrac: 0.167, floor: 0 },
   ],
 };

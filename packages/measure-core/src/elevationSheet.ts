@@ -1591,16 +1591,55 @@ export function buildElevationView(spec: ElevationSpec): {
     : undefined;
   let canopyHole: { x0: number; y0: number; x1: number; y1: number } | null = null;
   if (door) {
+    /*
+     * A canopy belongs to its door.
+     *
+     * It was 2 m wide whatever the door was, and floated 350
+     * above the head. Over a 900 door at the end of a 5.4 m
+     * terrace that put a 2 m slab in mid-air, overlapping the
+     * window beside it and oversailing the corner -- it read as
+     * a separate object somebody had left on the wall.
+     *
+     * So it is sized from the door and sits just above its head,
+     * and it is kept inside the frontage, because a canopy that
+     * leaves the building is worse than no canopy.
+     */
     const cx = (door.u0 + door.u1) / 2;
-    const y0 = door.headM + 0.35;
-    const y1 = door.headM + 0.75;
+    const doorW = Math.abs(door.u1 - door.u0);
+    const halfWanted = doorW / 2 + 0.3;
+    /*
+     * And it stops short of whatever is next to the door.
+     *
+     * On the Mendip terrace the door is 900 from a window, so a
+     * canopy 300 wider each side crossed its reveal by 100 and
+     * sat on top of it. Overlapping an opening is the one thing
+     * that cannot be read as a shallow canopy -- it reads as a
+     * mistake.
+     */
+    let clear = Math.min(cx, Math.max(0, W - cx));
+    for (const other of spec.openings) {
+      if (other === door) continue;
+      if (other.sillM > door.headM || other.headM < door.sillM - 0.5) continue;
+      const gap =
+        other.u1 <= door.u0
+          ? cx - other.u1
+          : other.u0 >= door.u1
+            ? other.u0 - cx
+            : 0;
+      if (gap > 0) clear = Math.min(clear, gap - 0.05);
+    }
+    const half = Math.max(doorW / 2, Math.min(halfWanted, clear));
+    const y0 = door.headM + 0.12;
+    const y1 = y0 + 0.4;
+    /* The face is set back from the edge, as a canopy is. */
+    const top = Math.max(0.12, half - 0.25);
     out.push(
-      line("A-ELEV-ROOF", [cx - 1.0, y0], [cx + 1.0, y0]),
-      line("A-ELEV-ROOF", [cx - 1.0, y0], [cx - 0.75, y1]),
-      line("A-ELEV-ROOF", [cx + 1.0, y0], [cx + 0.75, y1]),
-      line("A-ELEV-ROOF", [cx - 0.75, y1], [cx + 0.75, y1]),
+      line("A-ELEV-ROOF", [cx - half, y0], [cx + half, y0]),
+      line("A-ELEV-ROOF", [cx - half, y0], [cx - top, y1]),
+      line("A-ELEV-ROOF", [cx + half, y0], [cx + top, y1]),
+      line("A-ELEV-ROOF", [cx - top, y1], [cx + top, y1]),
     );
-    canopyHole = { x0: cx - 1.0, y0: y0 - 0.06, x1: cx + 1.0, y1 };
+    canopyHole = { x0: cx - half, y0: y0 - 0.06, x1: cx + half, y1 };
   }
 
   /*
