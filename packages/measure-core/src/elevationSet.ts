@@ -67,6 +67,8 @@ export type HouseElevations = {
   fflAboveDpcM?: number;
   /** Which way the front faces, for the orientation in each title. */
   frontFaces?: "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
+  /** A stack on the ridge. True unless the building has none. */
+  chimney?: boolean;
   materials?: ElevationSpec["materials"];
   /**
    * The building as blocks, when it is not a box.
@@ -465,8 +467,16 @@ export function elevationSpecs(house: HouseElevations): Record<ElevSetSide, Elev
             return main ? wingsFor(seen, main.id) : [];
           })()
         : wingFor(side, house, widthM),
-      // Every house this practice draws has a stack on the ridge.
-      chimney: true,
+      /*
+       * A stack on the ridge unless told otherwise.
+       *
+       * This was unconditional, which is right for the older
+       * stock and wrong for everything built since the war --
+       * and it is the kind of wrong that reads instantly,
+       * because a chimney on a house that has none is the first
+       * thing the owner sees.
+       */
+      chimney: house.chimney ?? true,
     };
   };
 

@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 import { scaleFromText } from "./src/pdfPlan.ts";
 import { pdfToDxf } from "./src/pdfToDxf.ts";
+import { facadeToHouse, MENDIP_ROAD } from "./src/facade.ts";
 import { blockPlanDxf, buildBlockPlan } from "./src/blockPlan.ts";
 import { buildSectionView, sectionDxf } from "./src/section.ts";
 import { buildRoofPlan, roofPlanDxf } from "./src/roofPlan.ts";
@@ -9532,4 +9533,57 @@ test("text can be left out, and nothing else changes", () => {
     (without.match(/0\nLINE\n/g) ?? []).length,
     (withText.match(/0\nLINE\n/g) ?? []).length,
   );
+});
+
+/* ──────────────── A photograph settles everything but size ─────
+ *
+ * Harry dropped the Mendip Road listing in, typed the width, and
+ * got a drawing of a different house: three windows a floor, a
+ * central door with a porch, a chimney. Every difference came
+ * from a default, because the width was all the generator knew.
+ */
+test("a facade and one dimension draw the house in the photograph", () => {
+  const house = facadeToHouse(MENDIP_ROAD, 5.4);
+
+  // No stack on this unit. It used to be drawn unconditionally.
+  assert.equal(house.chimney, false);
+
+  /* Two floors under a 5 m eaves, so roughly 2.3 a storey --
+   * not the practice's 2.5, which would push every window up. */
+  assert.ok(
+    house.storeyHeightM! > 2.2 && house.storeyHeightM! < 2.45,
+    `storey height ${house.storeyHeightM}`,
+  );
+
+  // Two windows a floor and a door, not three and a porch.
+  const front = house.faceOpenings.front;
+  assert.equal(front.filter((o) => o.kind === "door").length, 1);
+  assert.equal(front.filter((o) => o.floor === 1).length, 2);
+  assert.equal(front.filter((o) => o.floor === 0 && o.kind !== "door").length, 2);
+
+  // The door is at the end, not the middle.
+  const door = front.find((o) => o.kind === "door")!;
+  assert.ok(
+    (door.u0 + door.u1) / 2 > 5.4 * 0.7,
+    "the door is in the right-hand third",
+  );
+
+  // Everything inside the frontage.
+  for (const o of front) {
+    assert.ok(o.u0 >= 0 && o.u1 <= 5.4, "an opening falls off the wall");
+  }
+});
+
+test("a bad eaves reading is not quietly rescued by the clamp", () => {
+  /* My first reading of the photo put the eaves at 0.68 of the
+   * frontage, which gives a 1.6 m storey. The clamp pulled it to
+   * its 2.1 m floor and the drawing looked plausible -- a limit
+   * doing its job and hiding a wrong number, which is exactly
+   * how a photo reader would go wrong without anyone noticing.
+   * The clamp stays; this records that landing on it means the
+   * reading, not the building, is unusual. */
+  const squashed = facadeToHouse({ ...MENDIP_ROAD, eavesFrac: 0.68 }, 5.4);
+  assert.equal(squashed.storeyHeightM, 2.1, "clamped, not believed");
+  const real = facadeToHouse(MENDIP_ROAD, 5.4);
+  assert.notEqual(real.storeyHeightM, 2.1, "a good reading clears the floor");
 });
