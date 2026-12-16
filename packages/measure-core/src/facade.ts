@@ -27,6 +27,7 @@
 
 import type { ElevSheetOpening } from "./elevationSheet.ts";
 import type { HouseElevations } from "./elevationSet.ts";
+import type { MassBlock, MassRoof } from "./massing.ts";
 
 export type FacadeOpening = {
   kind: "window" | "door";
@@ -58,6 +59,54 @@ export type FacadeOpening = {
     | "casement-toplight";
 };
 
+/**
+ * One plane of a front, with its own height and its own openings.
+ *
+ * ── Why a facade is a list and not a rectangle ──────────────
+ *
+ * Salvington Road steps: a three-storey brick block set back
+ * behind a two-storey front. I saw that, wrote it down, and then
+ * described the building as `storeys: 2` with one flat list of
+ * windows -- because Facade had nowhere to put a second plane.
+ * The observation was made and silently dropped, which is worse
+ * than not seeing it, since nothing in the output says a plane
+ * went missing.
+ *
+ * Bays are spans of the frontage, left to right as fractions, so
+ * they survive not knowing the width. Each becomes a block in the
+ * massing model that already draws outriggers and side wings, so
+ * the drawing side needs nothing new.
+ */
+export type FacadeBay = {
+  /** Where the bay starts and ends across the front, 0 to 1. */
+  fromFrac: number;
+  toFrac: number;
+  storeys: number;
+  /** Eaves or parapet, as a multiple of the whole frontage. */
+  eavesFrac?: number;
+  /**
+   * How far this plane sits behind the front one, in metres.
+   *
+   * Zero is the front plane. A set-back block reads as a
+   * separate volume rather than a flat wall with different
+   * windows on it, which is most of what makes a modern block
+   * look like itself.
+   */
+  setbackM?: number;
+  material?: Facade["material"];
+  /** Positions are fractions of the WHOLE front, not of the bay. */
+  openings: FacadeOpening[];
+  /**
+   * What was counted in the photograph, before anything was placed.
+   *
+   * On Salvington I estimated a rhythm and wrote fractions that
+   * looked plausible instead of counting. Stating the count
+   * first and checking the openings against it turns that from
+   * an opinion into something that can fail.
+   */
+  counted?: { windows: number; doors: number };
+};
+
 export type Facade = {
   storeys: number;
   /** Eaves height as a multiple of the frontage. */
@@ -79,7 +128,41 @@ export type Facade = {
   material?: "brick" | "render" | "part-render" | "stone" | "timber";
   /** Whether the building continues past the frame. */
   attached?: "detached" | "semi" | "terrace";
+  /**
+   * The planes of the front, where there is more than one.
+   *
+   * Left out, the building is a single plane and the fields
+   * above describe it, which is every house drawn so far.
+   */
+  bays?: FacadeBay[];
 };
+
+/**
+ * What the reading says it saw, against what it placed.
+ *
+ * Returns the bays whose opening count does not match what was
+ * counted in the photograph. A drawing quietly carrying eleven
+ * windows where the picture has thirteen should fail, not pass.
+ */
+export function countMismatches(
+  facade: Facade,
+): { bay: number; counted: { windows: number; doors: number }; placed: { windows: number; doors: number } }[] {
+  const out: ReturnType<typeof countMismatches> = [];
+  (facade.bays ?? []).forEach((bay, i) => {
+    if (!bay.counted) return;
+    const placed = {
+      windows: bay.openings.filter((o) => o.kind === "window").length,
+      doors: bay.openings.filter((o) => o.kind === "door").length,
+    };
+    if (
+      placed.windows !== bay.counted.windows ||
+      placed.doors !== bay.counted.doors
+    ) {
+      out.push({ bay: i, counted: bay.counted, placed });
+    }
+  });
+  return out;
+}
 
 /**
  * A facade and one real dimension, as something the generator can draw.
@@ -119,7 +202,10 @@ export function facadeToHouse(
    * door. The photo could give them, but the floor level has to
    * be right first, and that comes from the eaves.
    */
-  const openings: ElevSheetOpening[] = facade.openings.map((o) => {
+  const sourceOpenings = facade.bays?.length
+    ? facade.bays.flatMap((b) => b.openings)
+    : facade.openings;
+  const openings: ElevSheetOpening[] = sourceOpenings.map((o) => {
     const half = (o.widthFrac * widthM) / 2;
     const floorM = 0.4 + o.floor * storeyHeightM;
     const isDoor = o.kind === "door";
@@ -135,8 +221,34 @@ export function facadeToHouse(
     } as ElevSheetOpening;
   });
 
+  /*
+   * The bays, as blocks the massing model can draw.
+   *
+   * x runs across the front, z away from the viewer, so a
+   * set-back plane simply starts further along z. Depth is the
+   * same unknown it always is and only affects the roof, so
+   * every block gets the same one.
+   */
+  const blocks: MassBlock[] = (facade.bays ?? []).map((bay, i) => {
+    const z0 = bay.setbackM ?? 0;
+    return {
+      id: `bay-${i + 1}`,
+      x0: bay.fromFrac * widthM,
+      x1: bay.toFrac * widthM,
+      z0,
+      z1: z0 + (depthM ?? Math.max(3, widthM * 0.7)),
+      storeys: Math.max(1, Math.round(bay.storeys)),
+      ...(bay.eavesFrac ? { eavesM: bay.eavesFrac * widthM } : {}),
+      /* The massing model knows gable, hipped, flat and lean-to.
+       * A mono pitch is a lean-to by another name; nothing else
+       * in the facade vocabulary needs translating. */
+      roof: (facade.roof === "mono" ? "lean-to" : facade.roof) as MassRoof,
+    };
+  });
+
   return {
     widthM,
+    ...(blocks.length > 1 ? { blocks } : {}),
     /* Depth is the one thing neither the photo nor the frontage
      * can give. It only sets how far the roof rises, so a
      * sensible proportion is better than refusing to draw --

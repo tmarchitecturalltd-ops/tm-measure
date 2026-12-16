@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 import { scaleFromText } from "./src/pdfPlan.ts";
 import { pdfToDxf } from "./src/pdfToDxf.ts";
-import { facadeToHouse, MENDIP_ROAD } from "./src/facade.ts";
+import { countMismatches, facadeToHouse, MENDIP_ROAD } from "./src/facade.ts";
 import { blockPlanDxf, buildBlockPlan } from "./src/blockPlan.ts";
 import { buildSectionView, sectionDxf } from "./src/section.ts";
 import { buildRoofPlan, roofPlanDxf } from "./src/roofPlan.ts";
@@ -9709,4 +9709,92 @@ test("a terrace carries its stack on the party wall", () => {
     undefined,
     "a detached house keeps the drawing's own position",
   );
+});
+
+/* ───────────── A front can be more than one plane ──────────────
+ *
+ * Salvington Road steps: a three-storey block set back behind a
+ * two-storey front. I saw it, wrote it down, then described the
+ * building as two storeys on one plane -- because the type had
+ * nowhere to put the second. An observation dropped in silence
+ * is worse than one not made, since the drawing says nothing
+ * about what went missing.
+ */
+test("bays become blocks the massing model can draw", () => {
+  const house = facadeToHouse(
+    {
+      storeys: 2,
+      roof: "flat",
+      chimney: false,
+      openings: [],
+      bays: [
+        {
+          fromFrac: 0,
+          toFrac: 0.35,
+          storeys: 3,
+          eavesFrac: 0.58,
+          setbackM: 1.2,
+          openings: [
+            { kind: "window", atFrac: 0.1, widthFrac: 0.06, floor: 2 },
+            { kind: "window", atFrac: 0.1, widthFrac: 0.06, floor: 1 },
+          ],
+          counted: { windows: 2, doors: 0 },
+        },
+        {
+          fromFrac: 0.35,
+          toFrac: 1,
+          storeys: 2,
+          eavesFrac: 0.4,
+          openings: [{ kind: "door", atFrac: 0.5, widthFrac: 0.07, floor: 0 }],
+          counted: { windows: 0, doors: 1 },
+        },
+      ],
+    },
+    15,
+  );
+
+  assert.equal(house.blocks?.length, 2, "two planes survived the journey");
+  const [back, front] = house.blocks!;
+  assert.ok(back.z0 > front.z0, "the taller block is set back");
+  assert.equal(back.storeys, 3);
+  assert.equal(front.storeys, 2);
+  assert.ok(
+    Math.abs(back.x1 - 15 * 0.35) < 0.01,
+    "the bay spans the fraction of the front it was given",
+  );
+  // Openings from every bay reach the drawing.
+  assert.equal(house.faceOpenings.front.length, 3);
+});
+
+test("a count that does not match what was placed is reported", () => {
+  /* On Salvington I estimated a rhythm rather than counting, and
+   * nothing could tell. Saying the number first makes it fail. */
+  const honest = {
+    storeys: 2,
+    roof: "flat" as const,
+    chimney: false,
+    openings: [],
+    bays: [
+      {
+        fromFrac: 0,
+        toFrac: 1,
+        storeys: 2,
+        openings: [
+          { kind: "window" as const, atFrac: 0.2, widthFrac: 0.1, floor: 0 },
+          { kind: "window" as const, atFrac: 0.5, widthFrac: 0.1, floor: 0 },
+        ],
+        counted: { windows: 2, doors: 0 },
+      },
+    ],
+  };
+  assert.equal(countMismatches(honest).length, 0);
+
+  const short = {
+    ...honest,
+    bays: [{ ...honest.bays[0], counted: { windows: 3, doors: 0 } }],
+  };
+  const bad = countMismatches(short);
+  assert.equal(bad.length, 1);
+  assert.equal(bad[0].counted.windows, 3);
+  assert.equal(bad[0].placed.windows, 2);
 });
