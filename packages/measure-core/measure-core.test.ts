@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 import { scaleFromText } from "./src/pdfPlan.ts";
+import { pdfToDxf } from "./src/pdfToDxf.ts";
 import { blockPlanDxf, buildBlockPlan } from "./src/blockPlan.ts";
 import { buildSectionView, sectionDxf } from "./src/section.ts";
 import { buildRoofPlan, roofPlanDxf } from "./src/roofPlan.ts";
@@ -9460,4 +9461,75 @@ test("nothing structural is drawn below ground on a garage", () => {
       `${g["8"]} drops below ground level`,
     );
   }
+});
+
+/* ───────────────── A PDF converted, not interpreted ────────────
+ *
+ * The generator draws TM's own building from a model. This draws
+ * whatever the PDF drew, where it drew it, at the drawing's own
+ * scale -- which is what lets someone else's approved scheme be
+ * edited rather than redrawn.
+ */
+test("a converted PDF keeps its geometry, scale and axis", () => {
+  // 1:100: a metre is 10 mm of paper, 28.35 points.
+  const ptPerM = 28.3465;
+  const page = {
+    lines: [
+      // A 5 m horizontal run along the bottom.
+      { a: { x: 0, y: 0 }, b: { x: 5 * ptPerM, y: 0 } },
+      // A 3 m vertical, going UP the page.
+      { a: { x: 0, y: 0 }, b: { x: 0, y: 3 * ptPerM } },
+      // A dot: same point twice.
+      { a: { x: 10, y: 10 }, b: { x: 10, y: 10 } },
+    ],
+    texts: [{ at: { x: 0, y: 0 }, value: "EXISTING FRONT ELEVATION" }],
+    paths: [],
+  };
+  const dxf = pdfToDxf(page as never, { ptPerM });
+
+  const segs = [...dxf.matchAll(
+    /0\nLINE\n8\n([^\n]+)\n10\n([-\d.]+)\n20\n([-\d.]+)\n30\n0\n11\n([-\d.]+)\n21\n([-\d.]+)/g,
+  )].map((m) => ({ layer: m[1], x1: +m[2], y1: +m[3], x2: +m[4], y2: +m[5] }));
+
+  assert.equal(segs.length, 2, "the zero-length segment is dropped");
+
+  const horizontal = segs.find((s) => Math.abs(s.y1 - s.y2) < 0.01)!;
+  assert.ok(
+    Math.abs(Math.abs(horizontal.x2 - horizontal.x1) - 5000) < 1,
+    `5 m came out as ${Math.abs(horizontal.x2 - horizontal.x1)} mm`,
+  );
+
+  const vertical = segs.find((s) => Math.abs(s.x1 - s.x2) < 0.01)!;
+  assert.ok(
+    Math.abs(Math.max(vertical.y1, vertical.y2) - 3000) < 1,
+    `3 m came out as ${Math.max(vertical.y1, vertical.y2)} mm`,
+  );
+  /* Up the page in the PDF is up in the DXF. The generator
+   * negates y because its own model runs downwards; doing that
+   * here would mirror somebody's approved drawing. */
+  assert.ok(vertical.y1 >= 0 && vertical.y2 >= 0, "the drawing is not flipped");
+
+  assert.match(dxf, /EXISTING FRONT ELEVATION/);
+  assert.match(dxf, /\$INSUNITS\n70\n4/, "millimetres, so CAD opens it to size");
+
+  // 2.5 mm of paper at 1:100 is 250 mm on the model.
+  const h = Number(/40\n([-\d.]+)\n1\nEXISTING/.exec(dxf)![1]);
+  assert.ok(Math.abs(h - 250) < 2, `text height came out ${h} mm`);
+});
+
+test("text can be left out, and nothing else changes", () => {
+  const ptPerM = 28.3465;
+  const page = {
+    lines: [{ a: { x: 0, y: 0 }, b: { x: 100, y: 0 } }],
+    texts: [{ at: { x: 0, y: 0 }, value: "TITLE BLOCK" }],
+    paths: [],
+  };
+  const withText = pdfToDxf(page as never, { ptPerM });
+  const without = pdfToDxf(page as never, { ptPerM, withText: false });
+  assert.match(withText, /TITLE BLOCK/);
+  assert.doesNotMatch(without, /TITLE BLOCK/);
+  assert.equal(
+    (without.match(/0\nLINE\n/g) ?? []).length,
+    (withText.match(/0\nLINE\n/g) ?? []).length,
+  );
 });

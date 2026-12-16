@@ -29,6 +29,7 @@
 import Link from "next/link";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { readPdfPages } from "@/lib/readPdfPages";
+import { pdfToDxf } from "@tm-designs/measure-core";
 import {
   blocksFromRooms,
   blocksFromWalls,
@@ -55,6 +56,17 @@ import {
 
 type Dropped = {
   name: string;
+  /**
+   * The sheet itself, kept so it can be converted.
+   *
+   * Tracing and converting are different jobs with different
+   * requirements: tracing needs a closed footprint, converting
+   * needs only vectors and a scale. Holding the page means an
+   * elevations sheet -- useless to the tracer, and most of what
+   * Charlie sends -- can still come out as a DXF.
+   */
+  page?: PdfPage;
+  pageCount?: number;
   /** Why we cannot use it, when we cannot. */
   problem?: string;
   pages?: number;
@@ -180,7 +192,14 @@ export default function DropPage() {
       : blocksFromWalls(group);
 
     if (!blocks.length) {
-      return { ...base, pages: pages.length, problem: "No closed footprint could be found." };
+      return {
+        ...base,
+        pages: pages.length,
+        page: best.page,
+        pageCount: pages.length,
+        scale: { perMetre: ptPerM, source: best.cal.source ?? "measured" },
+        problem: "No closed footprint could be found.",
+      };
     }
     /* looksLikeABuilding returns the complaint, or null when it
      * is happy -- so a truthy result is the refusal. */
@@ -208,6 +227,9 @@ export default function DropPage() {
       return {
         ...base,
         pages: pages.length,
+        page: best.page,
+        pageCount: pages.length,
+        scale: { perMetre: ptPerM, source: best.cal.source ?? "measured" },
         problem:
           `This is a picture of a drawing, not a drawing: the sheet paints ${best.page.images} image${best.page.images === 1 ? "" : "s"} and carries only ${best.walls.length} traceable line${best.walls.length === 1 ? "" : "s"}. ` +
           `Scans, photographs and CAD exports that rasterise the linework all look like this. ` +
@@ -271,6 +293,8 @@ export default function DropPage() {
     return {
       ...base,
       pages: pages.length,
+      page: best.page,
+      pageCount: pages.length,
       scale: { perMetre: ptPerM, source: best.cal.source ?? "measured" },
       blocks: turned,
       sizeM: { widthM: x1 - x0, depthM: z1 - z0 },
@@ -348,6 +372,25 @@ export default function DropPage() {
     }
   }, [current]);
 
+  /**
+   * The sheet as a DXF, exactly as drawn.
+   *
+   * Not a pack, not a model -- the lines that are on the page, at
+   * the page's own scale, so somebody else's approved drawing can
+   * be opened in CAD and edited rather than redrawn.
+   */
+  const convert = useCallback((f: Dropped) => {
+    if (!f.page || !f.scale) return;
+    const dxf = pdfToDxf(f.page, { ptPerM: f.scale.perMetre });
+    const blob = new Blob([dxf], { type: "application/dxf" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = f.name.replace(/\.pdf$/i, "") + ".dxf";
+    a.click();
+    URL.revokeObjectURL(url);
+  }, []);
+
   const download = useCallback((name: string, text: string) => {
     const blob = new Blob([text], { type: "application/dxf" });
     const url = URL.createObjectURL(blob);
@@ -365,9 +408,10 @@ export default function DropPage() {
       </Link>
       <h1 className="mt-3 font-serif text-4xl">Manually upload a design</h1>
       <p className="mt-2 max-w-2xl text-on-surface-variant">
-        A client&rsquo;s PDF plan goes in; elevations, floor plans, a block
-        plan and the sheets come out. Every drawing is shown here, so there
-        is nothing to open elsewhere.
+        Convert a client&rsquo;s PDF straight to DXF, so an approved
+        drawing can be edited rather than redrawn &mdash; or trace a floor
+        plan and have a full pack drawn from it. Vector PDFs only: a scan
+        has no lines to convert.
       </p>
 
       <div
@@ -408,6 +452,28 @@ export default function DropPage() {
               }`}
             >
               <p className="font-bold">{f.name}</p>
+              {/* Convert, whatever the tracer made of it.
+                  Tracing needs a closed footprint; converting needs
+                  only vectors and a scale. An elevations sheet has
+                  no footprint and is most of what arrives, so the
+                  button sits on the card rather than behind a
+                  successful trace. */}
+              {f.page && (f.page.lines.length > 0) && f.scale && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => convert(f)}
+                    className="rounded-full bg-[#b89650] px-4 py-2 text-xs font-bold uppercase tracking-widest text-white"
+                  >
+                    Convert to DXF
+                  </button>
+                  <span className="text-xs text-on-surface-variant">
+                    {f.page.lines.length} lines at 1:
+                    {Math.round(1000 / (f.scale.perMetre / (72 / 25.4)))}
+                    {f.scale.source === "stated" ? " (read off the sheet)" : " (inferred)"}
+                  </span>
+                </div>
+              )}
               {f.problem ? (
                 <p className="mt-1 text-sm text-[#a33]">{f.problem}</p>
               ) : (
