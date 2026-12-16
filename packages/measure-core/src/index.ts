@@ -42,6 +42,7 @@ export * from "./drawingPack";
 export * from "./jobIntake";
 export * from "./zipPack";
 export * from "./facade";
+export * from "./wallPlane";
 export * from "./massing";
 export * from "./pdfToDxf";
 export * from "./footprint";

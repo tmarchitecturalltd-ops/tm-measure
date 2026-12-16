@@ -19,7 +19,8 @@ import assert from "node:assert/strict";
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 import { scaleFromText } from "./src/pdfPlan.ts";
 import { pdfToDxf } from "./src/pdfToDxf.ts";
-import { countMismatches, facadeToHouse, MENDIP_ROAD } from "./src/facade.ts";
+import { countMismatches, facadeToHouse, facadeToPlanes, MENDIP_ROAD } from "./src/facade.ts";
+import { planeElevationDxf, strayOpenings, visibleSpans } from "./src/wallPlane.ts";
 import { blockPlanDxf, buildBlockPlan } from "./src/blockPlan.ts";
 import { buildSectionView, sectionDxf } from "./src/section.ts";
 import { buildRoofPlan, roofPlanDxf } from "./src/roofPlan.ts";
@@ -9797,4 +9798,88 @@ test("a count that does not match what was placed is reported", () => {
   assert.equal(bad.length, 1);
   assert.equal(bad[0].counted.windows, 3);
   assert.equal(bad[0].placed.windows, 2);
+});
+
+/* ───────────── An elevation as planes, not as a house ──────────
+ *
+ * Salvington went in as five bays, the massing drew all five,
+ * and the openings landed only on the tallest -- because they
+ * belonged to the face rather than to the volume they are cut
+ * into. Counts matched, every gate passed, four fifths of the
+ * windows were missing and nothing said so.
+ */
+test("every plane keeps its own openings", () => {
+  const facade = {
+    storeys: 2, roof: "flat" as const, chimney: false, openings: [],
+    bays: [
+      { fromFrac: 0, toFrac: 0.3, storeys: 3, eavesFrac: 0.5, setbackM: 0,
+        openings: [
+          { kind: "window" as const, atFrac: 0.1, widthFrac: 0.05, floor: 2 },
+          { kind: "window" as const, atFrac: 0.2, widthFrac: 0.05, floor: 1 },
+        ] },
+      { fromFrac: 0.3, toFrac: 1, storeys: 2, eavesFrac: 0.35, setbackM: 0.8,
+        openings: [
+          { kind: "window" as const, atFrac: 0.5, widthFrac: 0.06, floor: 1 },
+          { kind: "door" as const, atFrac: 0.7, widthFrac: 0.06, floor: 0 },
+        ] },
+    ],
+  };
+  const planes = facadeToPlanes(facade, 16);
+  assert.equal(planes.length, 2);
+  assert.equal(planes[0].openings.length, 2, "the tall plane kept its two");
+  assert.equal(planes[1].openings.length, 2, "and the other plane kept its own");
+  assert.equal(strayOpenings(planes).length, 0, "all inside their planes");
+
+  /* The count that matters: every opening described reaches the
+   * drawing. This is the assertion whose absence let four bays
+   * disappear in silence. */
+  const dxf = planeElevationDxf(planes, { project: "t", widthM: 16 });
+  const glazed = (dxf.match(/8\nA-ELEV-GLAZ\n/g) ?? []).length;
+  const doors = (dxf.match(/8\nA-ELEV-DOOR\n/g) ?? []).length;
+  assert.ok(glazed > 0 && doors > 0, "both kinds drew");
+  // Each opening is a box, a frame and (windows) a cill: 8+ rows.
+  assert.ok(glazed >= 3 * 8, `only ${glazed} rows for three windows`);
+});
+
+test("a plane behind a taller one is hidden where it is covered", () => {
+  const planes = [
+    { id: "front", x0: 0, x1: 4, baseM: 0, topM: 6, setbackM: 0,
+      material: "brick" as const, top: "parapet" as const, openings: [] },
+    { id: "back", x0: 2, x1: 10, baseM: 0, topM: 6, setbackM: 1.5,
+      material: "brick" as const, top: "parapet" as const, openings: [] },
+  ];
+  const spans = visibleSpans(planes[1], planes);
+  assert.equal(spans.length, 1);
+  assert.ok(Math.abs(spans[0].x0 - 4) < 0.01, "starts where the front one ends");
+  assert.ok(Math.abs(spans[0].x1 - 10) < 0.01);
+
+  /* A LOWER thing in front hides the bottom of a wall, not the
+   * top -- and the top is what makes the wall read as taller.
+   * Hiding on x alone would delete a perfectly visible storey. */
+  const lower = [
+    { ...planes[0], topM: 3 },
+    planes[1],
+  ];
+  assert.equal(
+    visibleSpans(lower[1], lower)[0].x0,
+    2,
+    "the tall wall behind a low wing is still drawn full width",
+  );
+});
+
+test("an opening that does not fit its plane is reported", () => {
+  const planes = [
+    { id: "p", x0: 0, x1: 5, baseM: 0, topM: 5, setbackM: 0,
+      material: "brick" as const, top: "eaves" as const,
+      openings: [
+        { kind: "window" as const, u0: 4.5, u1: 6.0, sillM: 1, headM: 2.5 },
+        { kind: "window" as const, u0: 1, u1: 2, sillM: 4.5, headM: 6.5 },
+        { kind: "window" as const, u0: 2, u1: 2, sillM: 1, headM: 2 },
+      ] },
+  ];
+  const stray = strayOpenings(planes);
+  assert.equal(stray.length, 3);
+  assert.match(stray[0].why, /span/);
+  assert.match(stray[1].why, /above or below/);
+  assert.match(stray[2].why, /no size/);
 });

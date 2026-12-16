@@ -28,6 +28,7 @@
 import type { ElevSheetOpening } from "./elevationSheet.ts";
 import type { HouseElevations } from "./elevationSet.ts";
 import type { MassBlock, MassRoof } from "./massing.ts";
+import type { PlaneMaterial, PlaneOpening, WallPlane } from "./wallPlane.ts";
 
 export type FacadeOpening = {
   kind: "window" | "door";
@@ -330,3 +331,77 @@ export const MENDIP_ROAD: Facade = {
     { kind: "door", atFrac: 0.8, widthFrac: 0.167, floor: 0, style: "half-glazed" },
   ],
 };
+
+
+/**
+ * A facade as wall planes.
+ *
+ * The bays already say what each plane is; this turns them into
+ * the planes the drawing works in. One typed width is still the
+ * only real dimension, and everything else is a fraction of it.
+ *
+ * Openings travel WITH their bay. That is the whole point: the
+ * previous route handed every opening to the elevation as one
+ * list belonging to the face, and the drawing gave them to the
+ * tallest block, so four bays of windows vanished without a
+ * word.
+ */
+export function facadeToPlanes(facade: Facade, widthM: number): WallPlane[] {
+  const bays = facade.bays?.length
+    ? facade.bays
+    : [
+        {
+          fromFrac: 0,
+          toFrac: 1,
+          storeys: facade.storeys,
+          eavesFrac: facade.eavesFrac,
+          setbackM: 0,
+          material: facade.material,
+          openings: facade.openings,
+        } as FacadeBay,
+      ];
+
+  return bays.map((bay, i) => {
+    const storeys = Math.max(1, Math.round(bay.storeys));
+    const topM = bay.eavesFrac
+      ? bay.eavesFrac * widthM
+      : 0.4 + storeys * 2.5;
+    /* Floor heights follow the plane's own top, so a three-storey
+     * block beside a two-storey one does not inherit the other's
+     * storey height and put its windows at the wrong level. */
+    const storeyHeightM = Math.max(2.1, Math.min(3.4, (topM - 0.4) / storeys));
+
+    const openings: PlaneOpening[] = bay.openings.map((o) => {
+      const half = (o.widthFrac * widthM) / 2;
+      const floorM = 0.4 + o.floor * storeyHeightM;
+      const isDoor = o.kind === "door";
+      return {
+        kind: o.kind,
+        u0: o.atFrac * widthM - half,
+        u1: o.atFrac * widthM + half,
+        sillM: isDoor ? floorM : floorM + 0.9,
+        headM: floorM + 2.1,
+        ...(o.style ? { style: o.style } : {}),
+        ...(o.panes ? { panes: o.panes } : {}),
+      };
+    });
+
+    /* part-render describes a whole building, not a plane: it
+     * is what you say when the bays differ, which is exactly
+     * what bays are now for. A plane is one material. */
+    const named = bay.material ?? facade.material ?? "brick";
+    const material: PlaneMaterial =
+      named === "part-render" ? "render" : (named as PlaneMaterial);
+    return {
+      id: `bay-${i + 1}`,
+      x0: bay.fromFrac * widthM,
+      x1: bay.toFrac * widthM,
+      baseM: 0,
+      topM,
+      setbackM: bay.setbackM ?? 0,
+      material,
+      top: facade.roof === "flat" ? "parapet" : "eaves",
+      openings,
+    };
+  });
+}
