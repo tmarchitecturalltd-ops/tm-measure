@@ -60,6 +60,8 @@ type Dropped = {
   kind?: "vector" | "raster" | "image";
   /** A picture to draw over, for the ones with no lines. */
   underlay?: string;
+  /** Every page that carried vectors, so a sheet can be chosen. */
+  sheets?: { index: number; page: PdfPage; lines: number; ptPerM: number | null }[];
   /**
    * The sheet itself, kept so it can be converted.
    *
@@ -101,6 +103,19 @@ export default function DropPage() {
   const [view, setView] = useState<{ name: string; dxf: string } | null>(null);
   /** Known width, in metres, for the files that carry no scale. */
   const [widths, setWidths] = useState<Record<string, string>>({});
+  /**
+   * The scale to convert at, per file, where it is not read.
+   *
+   * A CAD export often states its scale only in outlined text,
+   * which is not text any more -- the 1432 sheet carried six
+   * readable characters in the whole file. The drawing was
+   * perfect and the page refused it, because it could not answer
+   * a question the person holding the drawing can answer in a
+   * second.
+   */
+  const [scales, setScales] = useState<Record<string, string>>({});
+  /** Which sheet of a multi-page set to convert. */
+  const [sheetOf, setSheetOf] = useState<Record<string, number>>({});
   const [shown, setShown] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [detail, setDetail] = useState<"plain" | "modern" | "detailed">("plain");
@@ -193,6 +208,24 @@ export default function DropPage() {
      * taking page one reliably traces a title block. The sheet
      * with the most walls on it is the plan.
      */
+    /*
+     * Every page that has line work on it, kept.
+     *
+     * Tracing wants one sheet and will take the busiest. Converting
+     * wants whichever sheet the person actually asked for, and a
+     * nine-page set has nine answers. The two needs were being
+     * served by one guess.
+     */
+    const sheets = pages.map((page, index) => {
+      const cal = calibrateScale(page);
+      return {
+        index,
+        page,
+        lines: page.lines.length,
+        ptPerM: cal?.ptPerM ?? null,
+      };
+    }).filter((sh) => sh.lines > 0);
+
     let best:
       | { page: PdfPage; walls: ReturnType<typeof detectWalls>; cal: Calibration }
       | null = null;
@@ -231,6 +264,7 @@ export default function DropPage() {
         ...base,
         kind: "raster",
         underlay: png?.dataUrl,
+        sheets,
         pages: pages.length,
         pageCount: pages.length,
         problem: png
@@ -269,6 +303,7 @@ export default function DropPage() {
         ...base,
         pages: pages.length,
         page: best.page,
+        sheets,
         pageCount: pages.length,
         scale: { perMetre: ptPerM, source: best.cal.source ?? "measured" },
         problem: "No closed footprint could be found.",
@@ -308,6 +343,7 @@ export default function DropPage() {
         ...base,
         kind: "raster",
         underlay: png?.dataUrl,
+        sheets,
         pages: pages.length,
         page: best.page,
         pageCount: pages.length,
@@ -325,6 +361,10 @@ export default function DropPage() {
        * from the outside. */
       return {
         ...base,
+        kind: "vector",
+        page: best.page,
+        sheets,
+        scale: { perMetre: ptPerM, source: best.cal.source ?? "measured" },
         pages: pages.length,
         problem:
           `The traced shape does not read as a building: ${complaint}. ` +
@@ -377,6 +417,7 @@ export default function DropPage() {
       pages: pages.length,
       kind: "vector",
       page: best.page,
+      sheets,
       pageCount: pages.length,
       scale: { perMetre: ptPerM, source: best.cal.source ?? "measured" },
       blocks: turned,
@@ -486,14 +527,52 @@ export default function DropPage() {
    * the page's own scale, so somebody else's approved drawing can
    * be opened in CAD and edited rather than redrawn.
    */
+  /**
+   * Points per metre for a file, from the sheet or from the person.
+   *
+   * A CAD export often states its scale only in outlined text,
+   * which is no longer text: the 1432 sheet had six readable
+   * characters in the whole file, and the page refused a perfect
+   * drawing because it could not answer a question the person
+   * holding it answers in a second.
+   */
+  const ptPerMFor = useCallback(
+    (f: Dropped): number | null => {
+      const typed = scales[f.name];
+      if (typed) {
+        const denom = Number(typed);
+        /* 1:50 means a metre of building is 20 mm of paper, and a
+         * millimetre is 72/25.4 points. */
+        if (denom > 0) return (1000 / denom) * (72 / 25.4);
+      }
+      return f.scale?.perMetre ?? null;
+    },
+    [scales],
+  );
+
+  const sheetFor = useCallback(
+    (f: Dropped) => {
+      const want = sheetOf[f.name];
+      const chosen = f.sheets?.find((sh) => sh.index === want);
+      return chosen?.page ?? f.page ?? f.sheets?.[0]?.page ?? null;
+    },
+    [sheetOf],
+  );
+
   const convert = useCallback((f: Dropped) => {
-    if (!f.page || !f.scale) return;
+    const page = sheetFor(f);
+    const ptPerM = ptPerMFor(f);
+    if (!page || !ptPerM) return;
     setPack(null);
+    const n = sheetOf[f.name];
     setView({
-      name: f.name.replace(/\.pdf$/i, "") + ".dxf",
-      dxf: pdfToDxf(f.page, { ptPerM: f.scale.perMetre }),
+      name:
+        f.name.replace(/\.pdf$/i, "") +
+        (f.sheets && f.sheets.length > 1 && n != null ? `-p${n + 1}` : "") +
+        ".dxf",
+      dxf: pdfToDxf(page, { ptPerM }),
     });
-  }, []);
+  }, [sheetFor, ptPerMFor, sheetOf]);
 
   /**
    * An elevation for the files with nothing in them to convert.
@@ -597,19 +676,84 @@ export default function DropPage() {
                   no footprint and is most of what arrives, so the
                   button sits on the card rather than behind a
                   successful trace. */}
-              {f.page && (f.page.lines.length > 0) && f.scale && (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
+              {(f.sheets?.length ?? 0) > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  {/* Which sheet. Tracing takes the busiest; converting
+                      takes the one the person asked for, and a nine-page
+                      set has nine answers. */}
+                  {f.sheets!.length > 1 && (
+                    <label className="flex items-center gap-1.5">
+                      <span className="font-bold uppercase tracking-widest text-on-surface-variant">
+                        Sheet
+                      </span>
+                      <select
+                        value={sheetOf[f.name] ?? f.sheets![0].index}
+                        onChange={(e) =>
+                          setSheetOf((m) => ({ ...m, [f.name]: Number(e.target.value) }))
+                        }
+                        className="rounded-full border border-[#b89650] px-3 py-2"
+                      >
+                        {f.sheets!.map((sh) => (
+                          <option key={sh.index} value={sh.index}>
+                            {sh.index + 1} — {sh.lines.toLocaleString()} lines
+                            {sh.ptPerM ? ` · 1:${Math.round(1000 / (sh.ptPerM / (72 / 25.4)))}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+
+                  {/* The scale, read where it can be and asked for
+                      where it cannot. An override is offered even
+                      when one was read: Beverstone stated 1:50 and
+                      the inference said 29.6, and the drawing that
+                      came out of that was useless in a way nothing
+                      on the page could see. */}
+                  <label className="flex items-center gap-1.5">
+                    <span className="font-bold uppercase tracking-widest text-on-surface-variant">
+                      Scale 1:
+                    </span>
+                    <input
+                      inputMode="numeric"
+                      value={
+                        scales[f.name] ??
+                        (f.scale
+                          ? String(Math.round(1000 / (f.scale.perMetre / (72 / 25.4))))
+                          : "")
+                      }
+                      onChange={(e) =>
+                        setScales((m) => ({ ...m, [f.name]: e.target.value }))
+                      }
+                      placeholder="50"
+                      className="w-20 rounded-full border border-[#b89650] px-3 py-2"
+                    />
+                  </label>
+                  {[20, 50, 100, 200].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setScales((m) => ({ ...m, [f.name]: String(d) }))}
+                      className="rounded-full border border-[#b89650] px-3 py-2 font-semibold text-[#7a6128]"
+                    >
+                      1:{d}
+                    </button>
+                  ))}
+
                   <button
                     type="button"
                     onClick={() => convert(f)}
-                    className="rounded-full bg-[#b89650] px-4 py-2 text-xs font-bold uppercase tracking-widest text-white"
+                    disabled={!ptPerMFor(f)}
+                    className="rounded-full bg-[#b89650] px-4 py-2 font-bold uppercase tracking-widest text-white disabled:opacity-40"
                   >
                     Convert to DXF
                   </button>
-                  <span className="text-xs text-on-surface-variant">
-                    {f.page.lines.length} lines at 1:
-                    {Math.round(1000 / (f.scale.perMetre / (72 / 25.4)))}
-                    {f.scale.source === "stated" ? " (read off the sheet)" : " (inferred)"}
+                  <span className="text-on-surface-variant">
+                    {(sheetFor(f)?.lines.length ?? 0).toLocaleString()} lines
+                    {f.scale
+                      ? f.scale.source === "stated"
+                        ? " · scale read off the sheet"
+                        : " · scale inferred from dimensions"
+                      : " · no scale on the sheet, so choose one"}
                   </span>
                 </div>
               )}
