@@ -21,6 +21,7 @@ import { scaleFromText } from "./src/pdfPlan.ts";
 import { pdfToDxf } from "./src/pdfToDxf.ts";
 import { countMismatches, facadeToHouse, facadeToPlanes, MENDIP_ROAD } from "./src/facade.ts";
 import { planeElevationDxf, strayOpenings, visibleSpans } from "./src/wallPlane.ts";
+import { traceWalls } from "./src/rasterTrace.ts";
 import { blockPlanDxf, buildBlockPlan } from "./src/blockPlan.ts";
 import { buildSectionView, sectionDxf } from "./src/section.ts";
 import { buildRoofPlan, roofPlanDxf } from "./src/roofPlan.ts";
@@ -9882,4 +9883,92 @@ test("an opening that does not fit its plane is reported", () => {
   assert.match(stray[0].why, /span/);
   assert.match(stray[1].why, /above or below/);
   assert.match(stray[2].why, /no size/);
+});
+
+/* ───────────── Wall outlines traced off a plan image ───────────
+ *
+ * The other half of the problem. A vector PDF converts exactly;
+ * an estate agent's plan is pixels, and the walls have to be
+ * found. They are findable because they are the only thing on
+ * the sheet that is both DARK and BIG -- so no rule about what a
+ * wall looks like is needed, and the room labels, the furniture
+ * and the heart icon fall away without a decision being made.
+ */
+function planImage() {
+  const W = 400, H = 300;
+  const data = new Uint8ClampedArray(W * H * 4).fill(255);
+  const set = (x: number, y: number, v: number[]) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const p = (y * W + x) * 4;
+    data[p] = v[0]; data[p + 1] = v[1]; data[p + 2] = v[2]; data[p + 3] = 255;
+  };
+  const fill = (x0: number, y0: number, x1: number, y1: number, v: number[]) => {
+    for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) set(x, y, v);
+  };
+  fill(0, 0, W, H, [255, 255, 255]);
+  fill(30, 30, 370, 270, [242, 240, 214]); // a pale room fill
+  const black = [12, 12, 12];
+  fill(20, 20, 380, 28, black);   // walls
+  fill(20, 272, 380, 280, black);
+  fill(20, 20, 28, 280, black);
+  fill(372, 20, 380, 280, black);
+  for (let i = 0; i < 10; i += 1) fill(60 + i * 7, 120, 64 + i * 7, 128, [20, 20, 20]); // text
+  fill(250, 180, 300, 182, [150, 150, 150]); // furniture
+  return { width: W, height: H, data };
+}
+
+test("a traced plan keeps the walls and drops the writing", () => {
+  const plan = traceWalls(planImage(), 10);
+  /* The four walls meet, so they are one connected component
+   * with an outer and an inner loop -- a wall seen as its two
+   * faces, which is what a wall is in CAD. */
+  assert.ok(plan.loops.length >= 1 && plan.loops.length <= 3, `${plan.loops.length} loops`);
+
+  const all = plan.loops.flat();
+  assert.ok(all.length < 40, `${all.length} points -- the staircase was not simplified`);
+
+  /* Nothing from the middle of the sheet, where the text and
+   * the furniture were. A loop there means a letter survived. */
+  for (const loop of plan.loops) {
+    const xs = loop.map((p) => p.x), ys = loop.map((p) => p.y);
+    const w = Math.max(...xs) - Math.min(...xs);
+    const h = Math.max(...ys) - Math.min(...ys);
+    assert.ok(w > 1000 || h > 1000, `a ${w} x ${h} mm loop is not a wall`);
+  }
+});
+
+test("traced walls are square, not nearly square", () => {
+  /* A traced edge follows a staircase of pixels and comes out a
+   * degree or two off. Left alone every wall is slightly skew:
+   * it looks right and will not snap, which is worse than
+   * looking wrong. */
+  const plan = traceWalls(planImage(), 10);
+  for (const loop of plan.loops) {
+    for (let i = 0; i < loop.length; i += 1) {
+      const a = loop[i], b = loop[(i + 1) % loop.length];
+      const dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y);
+      if (dx < 1 && dy < 1) continue;
+      assert.ok(dx < 1 || dy < 1, `a segment ${dx} x ${dy} is neither horizontal nor vertical`);
+    }
+  }
+});
+
+test("the scale is applied and the drawing is not upside down", () => {
+  const img = planImage();
+  const coarse = traceWalls(img, 10);
+  const fine = traceWalls(img, 20);
+  const span = (p: typeof coarse) => {
+    const xs = p.loops.flat().map((q) => q.x);
+    return Math.max(...xs) - Math.min(...xs);
+  };
+  assert.ok(
+    Math.abs(span(fine) - 2 * span(coarse)) < 1,
+    "twice the millimetres per pixel is twice the drawing",
+  );
+  /* An image counts down the page and a drawing counts up.
+   * Getting this wrong mirrors the plan, which survives a glance
+   * and fails the first dimension anyone takes off it. */
+  const ys = coarse.loops.flat().map((p) => p.y);
+  assert.ok(Math.min(...ys) >= 0, "the plan sits above the origin");
+  assert.ok(Math.max(...ys) <= img.height * 10 + 1, "and inside the sheet");
 });

@@ -44,6 +44,7 @@ export * from "./zipPack";
 export * from "./facade";
 export * from "./wallPlane";
 export * from "./massing";
+export * from "./rasterTrace";
 export * from "./pdfToDxf";
 export * from "./footprint";
 export * from "./blockPlan";
