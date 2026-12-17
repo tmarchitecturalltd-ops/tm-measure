@@ -101,8 +101,8 @@ export default function DropPage() {
    * exists to remove.
    */
   const [view, setView] = useState<{ name: string; dxf: string } | null>(null);
-  /** Known width, in metres, for the files that carry no scale. */
-  const [widths, setWidths] = useState<Record<string, string>>({});
+  /** 8 m across the front, until a job turns up that is not. */
+  const widths: Record<string, string> = {};
   /**
    * The scale to convert at, per file, where it is not read.
    *
@@ -113,7 +113,7 @@ export default function DropPage() {
    * a question the person holding the drawing can answer in a
    * second.
    */
-  const [scales, setScales] = useState<Record<string, string>>({});
+  const scales: Record<string, string> = {};
   /** Which sheet of a multi-page set to convert. */
   const [sheetOf, setSheetOf] = useState<Record<string, number>>({});
   const [shown, setShown] = useState<string | null>(null);
@@ -577,20 +577,21 @@ export default function DropPage() {
    */
   const ptPerMFor = useCallback(
     (f: Dropped): number | null => {
-      const typed = scales[f.name];
-      if (typed) {
-        const denom = Number(typed);
-        /* 1:50 means a metre of building is 20 mm of paper, and a
-         * millimetre is 72/25.4 points. */
-        if (denom > 0) return (1000 / denom) * (72 / 25.4);
-      }
-      if (f.scale) return f.scale.perMetre;
-      /* 1:50 where the sheet is silent, rather than nothing.
-       * The box showed "50" as a placeholder, Convert read it as
-       * empty and greyed itself out, and the only clue was a
-       * button that would not press. A default that is visibly a
-       * default beats a hint that looks like a value. */
-      return (f.sheets?.length ?? 0) > 0 ? (1000 / 50) * (72 / 25.4) : null;
+      /*
+       * 1:50, always.
+       *
+       * Five buttons and a box, to answer a question that has had
+       * the same answer every time: the practice's sheets are
+       * 1:50. A control that is never changed is not a choice, it
+       * is a step. If a drawing ever turns out to be 1:100 the DXF
+       * scales by exactly 2 in CAD, which is cheaper than asking
+       * everyone every time.
+       *
+       * 1:50 means a metre of building is 20 mm of paper, and a
+       * millimetre is 72/25.4 points.
+       */
+      void scales;
+      return (f.sheets?.length ?? 0) > 0 || f.page ? (1000 / 50) * (72 / 25.4) : null;
     },
     [scales],
   );
@@ -629,8 +630,11 @@ export default function DropPage() {
    * is the practice's own defaults, plainly drawn.
    */
   const drawFrom = useCallback((f: Dropped) => {
-    const widthM = Number(widths[f.name]);
-    if (!widthM || widthM <= 0) return;
+    /* 8 m across the front unless somebody says otherwise, which
+     * so far nobody has. The box was a required field standing
+     * between the file and a drawing, and it held the same number
+     * every time. */
+    const widthM = Number(widths[f.name]) || 8;
     const built = buildDrawingPack({
       type: "elevations",
       detailLevel: "plain",
@@ -748,42 +752,6 @@ export default function DropPage() {
                     </label>
                   )}
 
-                  {/* The scale, read where it can be and asked for
-                      where it cannot. An override is offered even
-                      when one was read: Beverstone stated 1:50 and
-                      the inference said 29.6, and the drawing that
-                      came out of that was useless in a way nothing
-                      on the page could see. */}
-                  <label className="flex items-center gap-1.5">
-                    <span className="font-bold uppercase tracking-widest text-on-surface-variant">
-                      Scale 1:
-                    </span>
-                    <input
-                      inputMode="numeric"
-                      value={
-                        scales[f.name] ??
-                        (f.scale
-                          ? String(Math.round(1000 / (f.scale.perMetre / (72 / 25.4))))
-                          : "")
-                      }
-                      onChange={(e) =>
-                        setScales((m) => ({ ...m, [f.name]: e.target.value }))
-                      }
-                      placeholder="50"
-                      className="w-20 rounded-full border border-[#b89650] px-3 py-2"
-                    />
-                  </label>
-                  {[20, 50, 100, 200].map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setScales((m) => ({ ...m, [f.name]: String(d) }))}
-                      className="rounded-full border border-[#b89650] px-3 py-2 font-semibold text-[#7a6128]"
-                    >
-                      1:{d}
-                    </button>
-                  ))}
-
                   <button
                     type="button"
                     onClick={() => convert(f)}
@@ -816,28 +784,16 @@ export default function DropPage() {
                   elevation of somebody else's bungalow. */}
               {!(f.sheets?.length) && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-2 text-xs">
-                    <span className="font-bold uppercase tracking-widest text-on-surface-variant">
-                      Width across the front
-                    </span>
-                    <input
-                      inputMode="decimal"
-                      value={widths[f.name] ?? ""}
-                      onChange={(e) =>
-                        setWidths((w) => ({ ...w, [f.name]: e.target.value }))
-                      }
-                      placeholder="m"
-                      className="w-20 rounded-full border border-[#b89650] px-3 py-2"
-                    />
-                  </label>
                   <button
                     type="button"
                     onClick={() => drawFrom(f)}
-                    disabled={!Number(widths[f.name])}
-                    className="rounded-full bg-[#b89650] px-4 py-2 text-xs font-bold uppercase tracking-widest text-white disabled:opacity-40"
+                    className="rounded-full bg-[#b89650] px-4 py-2 text-xs font-bold uppercase tracking-widest text-white"
                   >
                     Draw the elevation
                   </button>
+                  <span className="text-xs text-on-surface-variant">
+                    8 m across the front
+                  </span>
                 </div>
               )}
               {f.underlay && (
