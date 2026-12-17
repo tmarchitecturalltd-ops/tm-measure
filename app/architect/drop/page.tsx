@@ -236,6 +236,41 @@ export default function DropPage() {
       const walls = paths.length ? paths : detectWalls(page, cal.ptPerM);
       if (!best || walls.length > best.walls.length) best = { page, walls, cal };
     }
+    /*
+     * Vectors decide the route, not the scale.
+     *
+     * This branch fired whenever no sheet stated a scale, which
+     * on Harry's 1432 file meant a drawing with 70,721 lines in
+     * it was announced as "a picture of a drawing, no linework"
+     * -- on a card that said 70,721 lines two rows above. Both
+     * cannot be true, and the one that sent him down the
+     * generated-house route was the wrong one.
+     *
+     * A sheet with line work converts. Whether anybody printed
+     * the scale on it is a separate question with its own answer
+     * box.
+     */
+    const withLines = sheets.filter((sh) => sh.lines > 200);
+    if (!best && withLines.length) {
+      const pick = withLines.reduce((a, b) => (b.lines > a.lines ? b : a));
+      /* Render it as well as converting it. Harry was downloading
+       * the underlay and opening it on a DXF viewer's website to
+       * see what the sheet was -- a picture we had already made
+       * and then hidden behind a download. */
+      const png = await renderPdfPagePng(fresh(), pick.index + 1).catch(() => null);
+      return {
+        ...base,
+        kind: "vector",
+        underlay: png?.dataUrl,
+        page: pick.page,
+        sheets,
+        pageCount: pages.length,
+        pages: pages.length,
+        problem:
+          `No scale printed on the sheet — ${pick.lines.toLocaleString()} lines are there to convert, so choose the scale and convert. ` +
+          `A CAD export often turns its labels into outlines, which leaves nothing to read a scale from.`,
+      };
+    }
     if (!best) {
       /*
        * No scale, but still a picture worth having.
@@ -416,6 +451,10 @@ export default function DropPage() {
       ...base,
       pages: pages.length,
       kind: "vector",
+      underlay: (await renderPdfPagePng(
+        fresh(),
+        pages.indexOf(best.page) + 1,
+      ).catch(() => null))?.dataUrl,
       page: best.page,
       sheets,
       pageCount: pages.length,
@@ -545,7 +584,13 @@ export default function DropPage() {
          * millimetre is 72/25.4 points. */
         if (denom > 0) return (1000 / denom) * (72 / 25.4);
       }
-      return f.scale?.perMetre ?? null;
+      if (f.scale) return f.scale.perMetre;
+      /* 1:50 where the sheet is silent, rather than nothing.
+       * The box showed "50" as a placeholder, Convert read it as
+       * empty and greyed itself out, and the only clue was a
+       * button that would not press. A default that is visibly a
+       * default beats a hint that looks like a value. */
+      return (f.sheets?.length ?? 0) > 0 ? (1000 / 50) * (72 / 25.4) : null;
     },
     [scales],
   );
@@ -765,7 +810,11 @@ export default function DropPage() {
                   the right size. Offered wherever there is nothing
                   to convert, which is where it is the only route
                   left. */}
-              {!(f.page && f.page.lines.length > 0 && f.scale) && (
+              {/* The generated house is for files with nothing in
+                  them. Offering it beside 70,000 lines of real
+                  drawing is how Harry ended up with a blanket
+                  elevation of somebody else's bungalow. */}
+              {!(f.sheets?.length) && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <label className="flex items-center gap-2 text-xs">
                     <span className="font-bold uppercase tracking-widest text-on-surface-variant">
@@ -792,17 +841,28 @@ export default function DropPage() {
                 </div>
               )}
               {f.underlay && (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <a
-                    href={f.underlay}
-                    download={f.name.replace(/\.[^.]+$/, "") + "-underlay.png"}
-                    className="rounded-full border border-[#b89650] px-4 py-2 text-xs font-bold uppercase tracking-widest text-[#7a6128]"
-                  >
-                    Download underlay
-                  </a>
-                  <span className="text-xs text-on-surface-variant">
-                    300 dpi, to trace over in CAD
-                  </span>
+                <div className="mt-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={f.underlay}
+                      download={f.name.replace(/\.[^.]+$/, "") + "-underlay.png"}
+                      className="rounded-full border border-[#b89650] px-4 py-2 text-xs font-bold uppercase tracking-widest text-[#7a6128]"
+                    >
+                      Download underlay
+                    </a>
+                    <span className="text-xs text-on-surface-variant">
+                      300 dpi, to trace over in CAD
+                    </span>
+                  </div>
+                  {/* On the page, not in another tab. Harry was
+                      downloading this and opening it on a DXF
+                      viewer's website to find out what it was --
+                      for a picture we had already rendered. */}
+                  <img
+                    src={f.underlay}
+                    alt={`${f.name} rendered`}
+                    className="mt-2 w-full rounded-xl border border-outline-variant/30 bg-white"
+                  />
                 </div>
               )}
               {f.problem ? (
