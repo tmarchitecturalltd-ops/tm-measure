@@ -596,6 +596,20 @@ export default function DropPage() {
     [scales],
   );
 
+  /**
+   * Enough line work to be a drawing, rather than any at all.
+   *
+   * A printed web page carries about a hundred lines: a header
+   * rule, a border, an icon. Lychgate House came through with
+   * 111 and was offered as a conversion, and the DXF that came
+   * out was those hundred lines -- a frame around nothing, while
+   * the floor plan sat in the file as a picture.
+   *
+   * 200 is comfortably above page furniture and far below any
+   * real sheet. The 1432 drawing has 70,721.
+   */
+  const DRAWING_MIN_LINES = 200;
+
   const sheetFor = useCallback(
     (f: Dropped) => {
       const want = sheetOf[f.name];
@@ -725,29 +739,35 @@ export default function DropPage() {
                   no footprint and is most of what arrives, so the
                   button sits on the card rather than behind a
                   successful trace. */}
-              {(f.sheets?.length ?? 0) > 0 && (
+              {(f.sheets ?? []).some((sh) => sh.lines >= DRAWING_MIN_LINES) && (
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                   {/* Which sheet. Tracing takes the busiest; converting
                       takes the one the person asked for, and a nine-page
                       set has nine answers. */}
-                  {f.sheets!.length > 1 && (
+                  {f.sheets!.filter((sh) => sh.lines >= DRAWING_MIN_LINES).length > 1 && (
                     <label className="flex items-center gap-1.5">
                       <span className="font-bold uppercase tracking-widest text-on-surface-variant">
                         Sheet
                       </span>
                       <select
-                        value={sheetOf[f.name] ?? f.sheets![0].index}
+                        value={
+                          sheetOf[f.name] ??
+                          f.sheets!.filter((sh) => sh.lines >= DRAWING_MIN_LINES)[0]
+                            ?.index
+                        }
                         onChange={(e) =>
                           setSheetOf((m) => ({ ...m, [f.name]: Number(e.target.value) }))
                         }
                         className="rounded-full border border-[#b89650] px-3 py-2"
                       >
-                        {f.sheets!.map((sh) => (
+                        {f.sheets!
+                          .filter((sh) => sh.lines >= DRAWING_MIN_LINES)
+                          .map((sh) => (
                           <option key={sh.index} value={sh.index}>
                             {sh.index + 1} — {sh.lines.toLocaleString()} lines
                             {sh.ptPerM ? ` · 1:${Math.round(1000 / (sh.ptPerM / (72 / 25.4)))}` : ""}
                           </option>
-                        ))}
+                          ))}
                       </select>
                     </label>
                   )}
@@ -782,7 +802,7 @@ export default function DropPage() {
                   them. Offering it beside 70,000 lines of real
                   drawing is how Harry ended up with a blanket
                   elevation of somebody else's bungalow. */}
-              {!(f.sheets?.length) && (
+              {!(f.sheets ?? []).some((sh) => sh.lines >= DRAWING_MIN_LINES) && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
