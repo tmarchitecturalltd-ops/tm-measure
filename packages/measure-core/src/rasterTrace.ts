@@ -36,6 +36,8 @@ export type TraceOptions = {
   darkness?: number;
   /** Components smaller than this many pixels are not walls. */
   minAreaPx?: number;
+  /** Nor is anything whose longest side is shorter than this. */
+  minSpanPx?: number;
   /** Corner tolerance for simplification, in pixels. */
   tolerancePx?: number;
   /**
@@ -80,6 +82,21 @@ export function components(
   width: number,
   height: number,
   minAreaPx: number,
+  /**
+   * How long a run has to be, in pixels, to count as a wall.
+   *
+   * Area alone does not separate a wall from a word. The
+   * heading on the Lychgate plan -- MANCHESTER M34 2DW, bold
+   * capitals -- has letters of several hundred pixels each, so
+   * they cleared the area filter and were traced as carefully
+   * as the building was.
+   *
+   * A wall is LONG. A letter is compact however heavy it is.
+   * Measuring the longer side of the bounding box separates
+   * them without any rule about the shape of letters, which is
+   * the same move as dark-and-big and for the same reason.
+   */
+  minSpanPx = 0,
 ): Uint8Array {
   const label = new Int32Array(mask.length).fill(0);
   const keep = new Uint8Array(mask.length);
@@ -89,6 +106,7 @@ export function components(
     if (!mask[start] || label[start]) continue;
     const id = next++;
     const cells: number[] = [];
+    let minX = width, maxX = 0, minY = height, maxY = 0;
     stack.push(start);
     label[start] = id;
     while (stack.length) {
@@ -96,6 +114,10 @@ export function components(
       cells.push(i);
       const x = i % width;
       const y = (i - x) / width;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
       /* Four-connected, not eight. Diagonally touching pixels
        * are how a letter welds itself to a wall it is sitting
        * near, and one such bridge drags the whole label back in. */
@@ -104,7 +126,10 @@ export function components(
       if (y > 0 && mask[i - width] && !label[i - width]) { label[i - width] = id; stack.push(i - width); }
       if (y + 1 < height && mask[i + width] && !label[i + width]) { label[i + width] = id; stack.push(i + width); }
     }
-    if (cells.length >= minAreaPx) for (const c of cells) keep[c] = 1;
+    const span = Math.max(maxX - minX, maxY - minY);
+    if (cells.length >= minAreaPx && span >= minSpanPx) {
+      for (const c of cells) keep[c] = 1;
+    }
   }
   return keep;
 }
@@ -280,11 +305,12 @@ export function traceWalls(
 ): TracedPlan {
   const darkness = opts.darkness ?? 100;
   const minAreaPx = opts.minAreaPx ?? 400;
+  const minSpanPx = opts.minSpanPx ?? 0;
   const tolerance = opts.tolerancePx ?? 1.5;
   const snapDeg = opts.snapDeg ?? 6;
 
   const mask = wallMask(img, darkness);
-  const kept = components(mask, img.width, img.height, minAreaPx);
+  const kept = components(mask, img.width, img.height, minAreaPx, minSpanPx);
   const raw = outlines(kept, img.width, img.height);
 
   let points = 0;
@@ -303,8 +329,16 @@ export function traceWalls(
   };
 }
 
-/** Traced outlines as a DXF, on one layer because that is the truth. */
-export function tracedPlanDxf(plan: TracedPlan): string {
+/**
+ * Traced outlines as a DXF, on one layer because that is the truth.
+ *
+ * `stamp` writes a note into the drawing itself. A traced plan
+ * looks exactly like surveyed geometry once it is open in CAD,
+ * and the one thing that cannot be recovered from the file is
+ * that nobody measured it. The note travels with the drawing;
+ * a filename does not survive being saved as something else.
+ */
+export function tracedPlanDxf(plan: TracedPlan, stamp?: string): string {
   const rows: string[] = [];
   const n = (v: number) => (Math.round(v * 10) / 10).toFixed(1);
   for (const loop of plan.loops) {
@@ -317,13 +351,36 @@ export function tracedPlanDxf(plan: TracedPlan): string {
       );
     }
   }
+  if (stamp) {
+    let minX = Infinity, maxY = -Infinity;
+    for (const loop of plan.loops) for (const p of loop) {
+      if (p.x < minX) minX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    if (Number.isFinite(minX)) {
+      const h = Math.max(40, (maxY - minY(plan)) / 40);
+      rows.push(
+        "0\nTEXT\n8\nA-TRACE-NOTE\n10\n" + n(minX) +
+        "\n20\n" + n(maxY + h * 1.6) + "\n30\n0\n40\n" + n(h) + "\n1\n" + stamp,
+      );
+    }
+  }
   return [
     "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC",
-    "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n1",
+    "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2",
     "0\nLAYER\n2\nA-WALL-TRACED\n70\n0\n62\n7\n6\nCONTINUOUS",
+    "0\nLAYER\n2\nA-TRACE-NOTE\n70\n0\n62\n1\n6\nCONTINUOUS",
     "0\nENDTAB\n0\nENDSEC",
     "0\nSECTION\n2\nENTITIES",
     ...rows,
     "0\nENDSEC\n0\nEOF",
   ].join("\n") + "\n";
+}
+
+
+/** Lowest point in a traced plan, for placing the note above it. */
+function minY(plan: TracedPlan): number {
+  let m = Infinity;
+  for (const loop of plan.loops) for (const p of loop) if (p.y < m) m = p.y;
+  return Number.isFinite(m) ? m : 0;
 }
