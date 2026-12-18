@@ -80,6 +80,17 @@ type Dropped = {
    */
   page?: PdfPage;
   pageCount?: number;
+  /**
+   * Lines that survived wall detection, where that was run.
+   *
+   * Not the same quantity as the page's line count, and the
+   * difference is the whole story on a rasterised sheet: 347
+   * path operators, of which 10 are drawing rather than
+   * dimension leaders and title-block rules. Showing the raw
+   * count beside a warning about the other one put two numbers
+   * on one card that flatly disagreed.
+   */
+  traceable?: number;
   /** Why we cannot use it, when we cannot. */
   problem?: string;
   pages?: number;
@@ -406,6 +417,7 @@ export default function DropPage() {
         page: best.page,
         pageCount: pages.length,
         scale: { perMetre: ptPerM, source: best.cal.source ?? "measured" },
+        traceable: best.walls.length,
         problem:
           `This is a picture of a drawing, not a drawing: the sheet paints ${best.page.images} image${best.page.images === 1 ? "" : "s"} and carries only ${best.walls.length} traceable line${best.walls.length === 1 ? "" : "s"}. ` +
           `Scans, photographs and CAD exports that rasterise the linework all look like this. ` +
@@ -850,7 +862,10 @@ export default function DropPage() {
                           .filter((sh) => sh.lines >= DRAWING_MIN_LINES)
                           .map((sh) => (
                           <option key={sh.index} value={sh.index}>
-                            {sh.index + 1} — {sh.lines.toLocaleString()} lines
+                            {sh.index + 1}
+                            {f.traceable == null
+                              ? ` — ${sh.lines.toLocaleString()} lines`
+                              : ""}
                             {sh.ptPerM ? ` · 1:${Math.round(1000 / (sh.ptPerM / (72 / 25.4)))}` : ""}
                           </option>
                           ))}
@@ -900,7 +915,16 @@ export default function DropPage() {
                     Convert to DXF
                   </button>
                   <span className="text-on-surface-variant">
-                    {(sheetFor(f)?.lines.length ?? 0).toLocaleString()} lines
+                    {/* One number per card, and it has to be the
+                        same quantity the warning underneath is
+                        talking about. A rasterised sheet carries
+                        hundreds of path operators and almost no
+                        drawing; saying "347 lines" above "10
+                        traceable lines" is two answers to one
+                        question. */}
+                    {f.traceable != null
+                      ? `${f.traceable.toLocaleString()} traceable line${f.traceable === 1 ? "" : "s"}`
+                      : `${(sheetFor(f)?.lines.length ?? 0).toLocaleString()} lines`}
                     {f.scale
                       ? f.scale.source === "stated"
                         ? " · scale read off the sheet"
