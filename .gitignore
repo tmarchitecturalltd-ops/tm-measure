@@ -76,3 +76,57 @@ store-assets/screenshots/fonts/*.woff2
 
 # Per-machine: which Apps Script project to push to.
 .clasp.json
+
+# ── Not source ───────────────────────────────────────────────
+#
+# Everything below was sitting untracked in the working tree and
+# stopping `git add -A` from being a safe thing to type. None of
+# it is code: it is build output, store artwork, signing
+# material, and business paperwork that has no business in a
+# repository that gets pushed.
+
+# mobile/ is an embedded git repo with no commits in it, which
+# is what made `git add -A` fail outright. A repo with nothing
+# committed cannot become a submodule, and nothing here is under
+# version control today, so it is ignored rather than adopted.
+# If that Expo app matters, it wants its own repository and a
+# first commit before anything can reference it.
+/mobile/
+
+# Builds and installables
+/Builds/
+*.aab
+*.apk
+*.apks
+*.ipa
+App.ipa*
+/Apple App/
+bundletool.jar
+/tm-measure-extracted/
+*.zip
+
+# Signing material. Never in a repository.
+*.keystore
+*.jks
+/certificates/
+
+# Store listing artwork
+/App Store Screenshots/
+/store-assets/appstore-screenshots/
+/store-assets/appstore-screenshots-ipad/
+/canva background photos/
+
+# Business paperwork, not product
+/leads/
+/content/
+*.docx
+*.xlsx
+LINKEDIN-STATUS-*.txt
+OUTREACH-STATUS-*.txt
+SCHEDULING-INSTRUCTIONS.txt
+README-FROM-CLAUDE.txt
+
+# Scratch
+/_prd_extract/
+/_stitch_extract/
+_prd_text.txt
