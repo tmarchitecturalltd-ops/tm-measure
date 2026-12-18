@@ -103,6 +103,8 @@ export default function DropPage() {
   const [view, setView] = useState<{ name: string; dxf: string } | null>(null);
   /** 8 m across the front, until a job turns up that is not. */
   const widths: Record<string, string> = {};
+  /** The scale to convert at, per file. Never assumed. */
+  const [scales, setScales] = useState<Record<string, string>>({});
   /**
    * The scale to convert at, per file, where it is not read.
    *
@@ -113,7 +115,6 @@ export default function DropPage() {
    * a question the person holding the drawing can answer in a
    * second.
    */
-  const scales: Record<string, string> = {};
   /** Which sheet of a multi-page set to convert. */
   const [sheetOf, setSheetOf] = useState<Record<string, number>>({});
   const [shown, setShown] = useState<string | null>(null);
@@ -578,20 +579,29 @@ export default function DropPage() {
   const ptPerMFor = useCallback(
     (f: Dropped): number | null => {
       /*
-       * 1:50, always.
+       * Nothing is assumed. The scale has to be said.
        *
-       * Five buttons and a box, to answer a question that has had
-       * the same answer every time: the practice's sheets are
-       * 1:50. A control that is never changed is not a choice, it
-       * is a step. If a drawing ever turns out to be 1:100 the DXF
-       * scales by exactly 2 in CAD, which is cheaper than asking
-       * everyone every time.
+       * I argued for hard-coding 1:50 -- a control nobody changes
+       * is a step, not a choice -- and then the very sheet I had
+       * converted turned out to say "scale: 1:100 @ A2" in its
+       * own title block. Every drawing that route produced was
+       * half size, and nothing anywhere said so: a DXF at the
+       * wrong scale opens cleanly, looks right, and fails the
+       * first dimension taken off it.
        *
-       * 1:50 means a metre of building is 20 mm of paper, and a
+       * So a scale is chosen or read, never guessed. The cost of
+       * asking is one click; the cost of assuming is a drawing
+       * that is wrong in the one way nobody checks.
+       *
+       * 1:100 means a metre of building is 10 mm of paper, and a
        * millimetre is 72/25.4 points.
        */
-      void scales;
-      return (f.sheets?.length ?? 0) > 0 || f.page ? (1000 / 50) * (72 / 25.4) : null;
+      const typed = scales[f.name];
+      if (typed) {
+        const denom = Number(typed);
+        if (denom > 0) return (1000 / denom) * (72 / 25.4);
+      }
+      return f.scale?.perMetre ?? null;
     },
     [scales],
   );
@@ -772,6 +782,39 @@ export default function DropPage() {
                     </label>
                   )}
 
+                  {/* Say the scale before converting.
+                      The 1432 sheet prints "1:100 @ A2" in its
+                      title block and I converted it at 1:50, so
+                      every drawing that came out was half size --
+                      which opens cleanly, looks right, and fails
+                      the first dimension taken off it. */}
+                  <span className="font-bold uppercase tracking-widest text-on-surface-variant">
+                    Scale 1:
+                  </span>
+                  {[50, 100, 200].map((d) => {
+                    const on = (scales[f.name] ?? "") === String(d);
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setScales((m) => ({ ...m, [f.name]: String(d) }))}
+                        className={`rounded-full border px-3 py-2 font-semibold ${
+                          on
+                            ? "border-[#b89650] bg-[#b89650] text-white"
+                            : "border-[#b89650] text-[#7a6128]"
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    );
+                  })}
+                  <input
+                    inputMode="numeric"
+                    value={scales[f.name] ?? ""}
+                    onChange={(e) => setScales((m) => ({ ...m, [f.name]: e.target.value }))}
+                    placeholder="other"
+                    className="w-20 rounded-full border border-[#b89650] px-3 py-2"
+                  />
                   <button
                     type="button"
                     onClick={() => convert(f)}
@@ -786,7 +829,9 @@ export default function DropPage() {
                       ? f.scale.source === "stated"
                         ? " · scale read off the sheet"
                         : " · scale inferred from dimensions"
-                      : " · no scale on the sheet, so choose one"}
+                      : ptPerMFor(f)
+                        ? " · converting at the scale you chose"
+                        : " · the sheet states no scale — say which before converting"}
                   </span>
                 </div>
               )}
