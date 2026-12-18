@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { routeJob, linksInBody, traceCandidates } from "./src/jobTriage.ts";
 import { scaleFromText } from "./src/pdfPlan.ts";
 import { pdfToDxf } from "./src/pdfToDxf.ts";
+import { traceRegion, mergeSegments, segmentsToDxf } from "./src/rasterTrace.ts";
 import { countMismatches, facadeToHouse, facadeToPlanes, MENDIP_ROAD } from "./src/facade.ts";
 import { planeElevationDxf, strayOpenings, visibleSpans } from "./src/wallPlane.ts";
 import { traceWalls } from "./src/rasterTrace.ts";
@@ -9972,3 +9973,50 @@ test("the scale is applied and the drawing is not upside down", () => {
   assert.ok(Math.min(...ys) >= 0, "the plan sits above the origin");
   assert.ok(Math.max(...ys) <= img.height * 10 + 1, "and inside the sheet");
 });
+
+/* ───────────── Regions ─────────────
+ *
+ * The Hill Farm sheet needed three different settings on one
+ * drawing. These are the two mistakes that version could have
+ * made invisibly: a region spliced back upside down, and a
+ * re-trace doubling every line it found.
+ */
+{
+  /* A page with a mark near the top, so flipping shows. */
+  const W = 60, H = 40;
+  const data = new Uint8ClampedArray(W * H * 4).fill(255);
+  const dark = (x: number, y: number) => {
+    const i = (y * W + x) * 4;
+    data[i] = 0; data[i + 1] = 0; data[i + 2] = 0; data[i + 3] = 255;
+  };
+  for (let y = 4; y < 10; y++) for (let x = 20; x < 40; x++) dark(x, y);
+  const img = { width: W, height: H, data };
+
+  test("a region comes back in the page's own coordinates", () => {
+    const whole = traceRegion(img, { x: 0, y: 0, w: W, h: H }, { minAreaPx: 4, minSpanPx: 2 });
+    const part = traceRegion(img, { x: 15, y: 0, w: 30, h: 20 }, { minAreaPx: 4, minSpanPx: 2 });
+    assert.ok(whole.length > 0 && part.length > 0);
+    const top = (ss: typeof whole) => Math.max(...ss.map((s) => Math.max(s.y1, s.y2)));
+    /* The mark is near the top of the page either way. A crop
+       traced in its own frame would come back near y = 20. */
+    assert.ok(Math.abs(top(whole) - top(part)) < 2,
+      `region flipped or offset: whole ${top(whole)}, part ${top(part)}`);
+    assert.ok(top(part) > H - 12, "mark should be near the top of the page");
+  });
+
+  test("re-tracing a region does not double the lines", () => {
+    const first = traceRegion(img, { x: 0, y: 0, w: W, h: H }, { minAreaPx: 4, minSpanPx: 2 });
+    const again = traceRegion(img, { x: 15, y: 0, w: 30, h: 20 }, { minAreaPx: 4, minSpanPx: 2 });
+    const merged = mergeSegments(first, again);
+    assert.equal(merged.length, first.length,
+      "the second pass found the same lines and they were kept twice");
+  });
+
+  test("a stamped DXF carries one note and no images", () => {
+    const segs = traceRegion(img, { x: 0, y: 0, w: W, h: H }, { minAreaPx: 4, minSpanPx: 2 });
+    const dxf = segmentsToDxf(segs, { layer: "A-ELEV-TRACED", stamp: "DRAFT TRACE" });
+    assert.equal((dxf.match(/\nTEXT\n/g) ?? []).length, 1);
+    assert.equal((dxf.match(/\nIMAGE\n/g) ?? []).length, 0);
+    assert.equal((dxf.match(/\nLINE\n/g) ?? []).length, segs.length);
+  });
+}

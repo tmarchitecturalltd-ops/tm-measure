@@ -29,6 +29,7 @@
 import Link from "next/link";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { readPdfPages, renderPdfPagePng } from "@/lib/readPdfPages";
+import { imagePixels } from "@/lib/imagePixels";
 import { pdfToDxf } from "@tm-designs/measure-core";
 import {
   blocksFromRooms,
@@ -39,6 +40,10 @@ import {
   detectWalls,
   detectWallsInPaths,
   dxfToSvg,
+  mergeSegments,
+  segmentsToDxf,
+  traceRegion,
+  TRACE_PRESETS,
   faceOpeningsFromPlan,
   frontFaceFromPlan,
   largestPrintedDimensionM,
@@ -52,6 +57,8 @@ import {
   type Calibration,
   type MassBlock,
   type PdfPage,
+  type Region,
+  type Segment,
 } from "@tm-designs/measure-core";
 
 type Dropped = {
@@ -118,6 +125,21 @@ export default function DropPage() {
   /** Which sheet of a multi-page set to convert. */
   const [sheetOf, setSheetOf] = useState<Record<string, number>>({});
   const [shown, setShown] = useState<string | null>(null);
+  /**
+   * What has been traced off each raster sheet, so far.
+   *
+   * Tracing is not one answer. A sheet has parts, and the
+   * settings that suit the walls do not suit a hairline roof or
+   * a shaded gable, so the drawing is built up: a whole-sheet
+   * pass, then a box round whatever that pass got wrong.
+   */
+  const [traced, setTraced] = useState<Record<string, Segment[]>>({});
+  /** Which preset the next box will be traced with. */
+  const [preset, setPreset] = useState<Record<string, string>>({});
+  /** The box being dragged, in fractions of the picture. */
+  const [drag, setDrag] = useState<
+    { file: string; x0: number; y0: number; x1: number; y1: number } | null
+  >(null);
   const [zoom, setZoom] = useState(1);
   const [detail, setDetail] = useState<"plain" | "modern" | "detailed">("plain");
   const [project, setProject] = useState("");
@@ -644,6 +666,60 @@ export default function DropPage() {
     });
   }, [sheetFor, ptPerMFor, sheetOf]);
 
+  const STAMP =
+    "DRAFT TRACE - UNSCALED. VERIFY POSITIONS AND DIMENSIONS IN CAD.";
+
+  /** Put what has been traced so far on the page. */
+  const showTraced = useCallback((name: string, segs: Segment[]) => {
+    setPack(null);
+    setView({
+      name: name.replace(/\.[^.]+$/, "") + "-DRAFT-SCALE-UNVERIFIED.dxf",
+      dxf: segmentsToDxf(segs, { layer: "A-TRACED", stamp: STAMP }),
+    });
+  }, []);
+
+  /**
+   * Trace a box, or the whole sheet when none is given.
+   *
+   * A region is added to what is already there rather than
+   * replacing it, because the point of a region is that the
+   * first pass was right everywhere else. Near-duplicates are
+   * dropped on the way in: a re-trace finds everything in its
+   * box, most of which the first pass already had, and two
+   * coincident lines in CAD are worse than a missing one.
+   */
+  const traceInto = useCallback(
+    async (f: Dropped, region: Region | null) => {
+      if (!f.underlay) return;
+      setBusy(`Tracing ${f.name}…`);
+      try {
+        const img = await imagePixels(f.underlay);
+        const key = preset[f.name] ?? "sheet";
+        const opts = TRACE_PRESETS[key] ?? TRACE_PRESETS.sheet;
+        const box = region ?? { x: 0, y: 0, w: img.width, h: img.height };
+        const found = traceRegion(img, box, opts);
+        setTraced((t) => {
+          const next = region
+            ? mergeSegments(t[f.name] ?? [], found)
+            : found;
+          showTraced(f.name, next);
+          return { ...t, [f.name]: next };
+        });
+      } catch (e) {
+        setFiles((fs) =>
+          fs.map((x) =>
+            x.name === f.name
+              ? { ...x, problem: `Tracing failed: ${(e as Error).message}` }
+              : x,
+          ),
+        );
+      } finally {
+        setBusy(null);
+      }
+    },
+    [preset, showTraced],
+  );
+
   /**
    * An elevation for the files with nothing in them to convert.
    *
@@ -879,11 +955,109 @@ export default function DropPage() {
                       downloading this and opening it on a DXF
                       viewer's website to find out what it was --
                       for a picture we had already rendered. */}
-                  <img
-                    src={f.underlay}
-                    alt={`${f.name} rendered`}
-                    className="mt-2 w-full rounded-xl border border-outline-variant/30 bg-white"
-                  />
+                  {/* Drag a box over the part the whole-sheet
+                      pass got wrong. The settings that suit the
+                      walls do not suit a hairline roof, and on
+                      the Hill Farm sheet one drawing wanted
+                      three different ones. */}
+                  <div
+                    className="relative mt-2 select-none"
+                    onPointerDown={(e) => {
+                      const r = e.currentTarget.getBoundingClientRect();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      const x = (e.clientX - r.left) / r.width;
+                      const y = (e.clientY - r.top) / r.height;
+                      setDrag({ file: f.name, x0: x, y0: y, x1: x, y1: y });
+                    }}
+                    onPointerMove={(e) => {
+                      if (!drag || drag.file !== f.name) return;
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setDrag({
+                        ...drag,
+                        x1: (e.clientX - r.left) / r.width,
+                        y1: (e.clientY - r.top) / r.height,
+                      });
+                    }}
+                    onPointerUp={async () => {
+                      if (!drag || drag.file !== f.name) return;
+                      const d = drag;
+                      setDrag(null);
+                      const fx = Math.min(d.x0, d.x1), fy = Math.min(d.y0, d.y1);
+                      const fw = Math.abs(d.x1 - d.x0), fh = Math.abs(d.y1 - d.y0);
+                      /* A click is not a box. Below this it is
+                         almost certainly someone selecting the
+                         picture, and tracing 40 pixels of it
+                         would add nothing but confusion. */
+                      if (fw < 0.02 || fh < 0.02) return;
+                      const img = await imagePixels(f.underlay!);
+                      await traceInto(f, {
+                        x: fx * img.width, y: fy * img.height,
+                        w: fw * img.width, h: fh * img.height,
+                      });
+                    }}
+                  >
+                    <img
+                      src={f.underlay}
+                      alt={`${f.name} rendered`}
+                      draggable={false}
+                      className="w-full rounded-xl border border-outline-variant/30 bg-white"
+                    />
+                    {drag && drag.file === f.name && (
+                      <div
+                        className="pointer-events-none absolute border-2 border-[#c00] bg-[#c00]/10"
+                        style={{
+                          left: `${Math.min(drag.x0, drag.x1) * 100}%`,
+                          top: `${Math.min(drag.y0, drag.y1) * 100}%`,
+                          width: `${Math.abs(drag.x1 - drag.x0) * 100}%`,
+                          height: `${Math.abs(drag.y1 - drag.y0) * 100}%`,
+                        }}
+                      />
+                    )}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => traceInto(f, null)}
+                      className="rounded-full bg-[#1f1f1f] px-4 py-2 text-xs font-bold uppercase tracking-widest text-white"
+                    >
+                      Trace whole sheet
+                    </button>
+                    <select
+                      value={preset[f.name] ?? "sheet"}
+                      onChange={(e) =>
+                        setPreset((p) => ({ ...p, [f.name]: e.target.value }))
+                      }
+                      className="rounded-full border border-outline-variant/50 px-3 py-2 text-xs"
+                    >
+                      {Object.entries(TRACE_PRESETS).map(([k, v]) => (
+                        <option key={k} value={k}>{v.label}</option>
+                      ))}
+                    </select>
+                    {traced[f.name]?.length ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => showTraced(f.name, traced[f.name])}
+                          className="rounded-full border border-[#b89650] px-4 py-2 text-xs font-bold uppercase tracking-widest text-[#7a6128]"
+                        >
+                          Show {traced[f.name].length} lines
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTraced((t) => ({ ...t, [f.name]: [] }))
+                          }
+                          className="text-xs underline text-on-surface-variant"
+                        >
+                          Start again
+                        </button>
+                      </>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-xs text-on-surface-variant">
+                    {TRACE_PRESETS[preset[f.name] ?? "sheet"].why} Drag a box on
+                    the sheet to re-trace just that part with these settings.
+                  </p>
                 </div>
               )}
               {f.problem ? (

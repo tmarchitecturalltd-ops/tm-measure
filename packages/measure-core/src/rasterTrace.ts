@@ -384,3 +384,140 @@ function minY(plan: TracedPlan): number {
   for (const loop of plan.loops) for (const p of loop) if (p.y < m) m = p.y;
   return Number.isFinite(m) ? m : 0;
 }
+
+/* ── Regions ──────────────────────────────────────────────────
+ *
+ * One pass over a whole sheet cannot be right everywhere. The
+ * Hill Farm elevation proved it twice on the same drawing: the
+ * lean-to roof is a hairline, so the size filter that removes
+ * room labels removed the roof as well; and the porch gable is a
+ * shaded mass with white framing in it, which at the sheet's
+ * threshold read as background and came back as garbled edge
+ * fragments. Both were fixed the same way -- crop that part of
+ * the page, trace it on its own terms, and put the result back.
+ *
+ * So a region is not a refinement of the whole-sheet pass. It is
+ * the admission that a drawing has parts, and that the settings
+ * which suit the walls do not suit the roof.
+ */
+
+export type Segment = { x1: number; y1: number; x2: number; y2: number };
+
+/** A box on the image, in image pixels, y down from the top. */
+export type Region = { x: number; y: number; w: number; h: number };
+
+/** Settings that earned their numbers on a real sheet. */
+export const TRACE_PRESETS: Record<string, TraceOptions & { label: string; why: string }> = {
+  sheet: {
+    label: "Whole sheet",
+    why: "Walls are dark and big. Removes labels, furniture and icons without deciding what they were.",
+    darkness: 128, minAreaPx: 30, minSpanPx: 20, tolerancePx: 1.2, snapDeg: 4,
+  },
+  hairline: {
+    label: "Hairline",
+    why: "A thin roof line or cill. Its pixels straddle the threshold, so the walk breaks it into specks the size filter then drops. Lower the floor, not the darkness.",
+    darkness: 175, minAreaPx: 8, minSpanPx: 10, tolerancePx: 1.2, snapDeg: 4,
+  },
+  shaded: {
+    label: "Shaded mass",
+    why: "A grey panel with white framing in it. At the sheet threshold the grey reads as background and only its edge specks survive. Take the grey as solid and the framing becomes clean holes.",
+    darkness: 200, minAreaPx: 12, minSpanPx: 6, tolerancePx: 1.0, snapDeg: 4,
+  },
+};
+
+/** Crop one box out of an image. */
+export function cropImage(img: RasterImage, r: Region): RasterImage {
+  const x0 = Math.max(0, Math.round(r.x)), y0 = Math.max(0, Math.round(r.y));
+  const w = Math.min(Math.round(r.w), img.width - x0);
+  const h = Math.min(Math.round(r.h), img.height - y0);
+  const data = new Uint8ClampedArray(Math.max(0, w * h * 4));
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const s = ((y + y0) * img.width + (x + x0)) * 4, d = (y * w + x) * 4;
+      data[d] = img.data[s]; data[d + 1] = img.data[s + 1];
+      data[d + 2] = img.data[s + 2]; data[d + 3] = 255;
+    }
+  return { width: Math.max(0, w), height: Math.max(0, h), data };
+}
+
+/**
+ * Trace one box, in the whole sheet's coordinates.
+ *
+ * `traceWalls` puts its origin at the bottom left of whatever it
+ * was handed and counts up, so a crop comes back in the crop's
+ * own frame. Putting it back on the page is the step that is
+ * easy to get wrong and impossible to see afterwards: a region
+ * spliced in upside down still looks like a drawing.
+ */
+export function traceRegion(
+  img: RasterImage,
+  region: Region,
+  opts: TraceOptions = {},
+): Segment[] {
+  const crop = cropImage(img, region);
+  if (crop.width < 2 || crop.height < 2) return [];
+  const plan = traceWalls(crop, 1, opts);
+  const x0 = Math.max(0, Math.round(region.x));
+  const y0 = Math.max(0, Math.round(region.y));
+  /* Bottom of the crop, measured from the bottom of the page. */
+  const base = img.height - y0 - crop.height;
+  const out: Segment[] = [];
+  for (const loop of plan.loops)
+    for (let i = 0; i < loop.length; i++) {
+      const a = loop[i], b = loop[(i + 1) % loop.length];
+      if (Math.hypot(b.x - a.x, b.y - a.y) <= 0.5) continue;
+      out.push({ x1: a.x + x0, y1: base + a.y, x2: b.x + x0, y2: base + b.y });
+    }
+  return out;
+}
+
+/** Is this box wholly inside that one? */
+export function segmentInside(s: Segment, r: Region, pageHeight: number): boolean {
+  const y0 = pageHeight - r.y - r.h, y1 = pageHeight - r.y;
+  return Math.min(s.x1, s.x2) >= r.x && Math.max(s.x1, s.x2) <= r.x + r.w &&
+    Math.min(s.y1, s.y2) >= y0 && Math.max(s.y1, s.y2) <= y1;
+}
+
+/**
+ * Add new segments to old, dropping the ones already there.
+ *
+ * A re-trace of a region finds everything in it, most of which
+ * the first pass already found. Without this the file doubles up
+ * on every line, which in CAD is worse than missing one: two
+ * coincident lines look like one until something snaps to the
+ * wrong one.
+ */
+export function mergeSegments(into: Segment[], add: Segment[], tolPx = 2.5): Segment[] {
+  const near = (a: Segment, b: Segment) =>
+    (Math.hypot(a.x1 - b.x1, a.y1 - b.y1) < tolPx && Math.hypot(a.x2 - b.x2, a.y2 - b.y2) < tolPx) ||
+    (Math.hypot(a.x1 - b.x2, a.y1 - b.y2) < tolPx && Math.hypot(a.x2 - b.x1, a.y2 - b.y1) < tolPx);
+  const out = into.slice();
+  for (const n of add) if (!out.some((o) => near(n, o))) out.push(n);
+  return out;
+}
+
+/** Segments as a DXF, with the note that says what they are. */
+export function segmentsToDxf(
+  segs: Segment[],
+  opts: { layer?: string; noteLayer?: string; stamp?: string } = {},
+): string {
+  const layer = opts.layer ?? "A-TRACED";
+  const noteLayer = opts.noteLayer ?? "A-TRACE-NOTE";
+  const n = (v: number) => (Math.round(v * 10) / 10).toFixed(1);
+  const rows = segs.map((s) =>
+    `0\nLINE\n8\n${layer}\n10\n${n(s.x1)}\n20\n${n(s.y1)}\n30\n0\n11\n${n(s.x2)}\n21\n${n(s.y2)}\n31\n0`);
+  if (opts.stamp && segs.length) {
+    let minX = Infinity, maxY = -Infinity;
+    for (const s of segs) {
+      minX = Math.min(minX, s.x1, s.x2); maxY = Math.max(maxY, s.y1, s.y2);
+    }
+    rows.push(`0\nTEXT\n8\n${noteLayer}\n10\n${n(minX)}\n20\n${n(maxY + 40)}\n30\n0\n40\n20.0\n1\n${opts.stamp}`);
+  }
+  return [
+    "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC",
+    "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2",
+    `0\nLAYER\n2\n${layer}\n70\n0\n62\n7\n6\nCONTINUOUS`,
+    `0\nLAYER\n2\n${noteLayer}\n70\n0\n62\n1\n6\nCONTINUOUS`,
+    "0\nENDTAB\n0\nENDSEC", "0\nSECTION\n2\nENTITIES", ...rows, "0\nENDSEC\n0\nEOF",
+  ].join("\n") + "\n";
+}
